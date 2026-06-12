@@ -163,8 +163,21 @@ HRESULT WriteSelectionManifest(IShellItemArray* items, std::wstring& manifestPat
 
 HRESULT LaunchSafeOps(const std::wstring& manifestPath)
 {
+    wchar_t modulePath[MAX_PATH]{};
+    std::wstring executablePath = L"SafeOps.exe";
+    DWORD moduleLength = GetModuleFileNameW(g_module, modulePath, ARRAYSIZE(modulePath));
+    if (moduleLength > 0 && moduleLength < ARRAYSIZE(modulePath))
+    {
+        PathRemoveFileSpecW(modulePath);
+        std::wstring adjacentExe = std::wstring(modulePath) + L"\\SafeOps.exe";
+        if (PathFileExistsW(adjacentExe.c_str()))
+        {
+            executablePath = adjacentExe;
+        }
+    }
+
     std::wstring parameters = L"--from-explorer --manifest " + QuoteArgument(manifestPath);
-    HINSTANCE result = ShellExecuteW(nullptr, L"open", L"SafeOps.exe", parameters.c_str(), nullptr, SW_SHOWNORMAL);
+    HINSTANCE result = ShellExecuteW(nullptr, L"open", executablePath.c_str(), parameters.c_str(), nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32)
     {
         return HRESULT_FROM_WIN32(static_cast<DWORD>(reinterpret_cast<INT_PTR>(result)));

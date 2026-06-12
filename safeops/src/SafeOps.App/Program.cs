@@ -232,6 +232,57 @@ if (args is ["--self-test-journaled-copy"])
     return;
 }
 
+if (args is ["--self-test-journaled-replace"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.JournaledReplaceSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string replacement = Path.Combine(root, "replacement.txt");
+    string destination = Path.Combine(root, "replace-destination.txt");
+    File.WriteAllText(replacement, "journaled replacement bytes");
+    File.WriteAllText(destination, "original replace bytes");
+
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var payloads = new SqlitePayloadRepository(database);
+    var runner = new SafeReplaceOperationRunner(
+        new SafeReplaceService(new PayloadStoreManager(Path.Combine(root, "Payloads"))),
+        transactions,
+        steps,
+        payloads);
+
+    SafeReplaceOperationResult result = runner.Run(replacement, destination);
+    if (File.ReadAllText(destination) != "journaled replacement bytes")
+    {
+        throw new InvalidOperationException("Journaled replace smoke did not replace destination bytes.");
+    }
+
+    runner.Undo(result.Plan);
+
+    TransactionRecord transaction = transactions.Get(result.Transaction.Id)
+        ?? throw new InvalidOperationException("Journaled replace smoke transaction was not persisted.");
+    if (transaction.Status != TransactionStatus.Undone || transaction.UndoStatus != UndoStatus.Undone)
+    {
+        throw new InvalidOperationException($"Journaled replace smoke ended in {transaction.Status}/{transaction.UndoStatus}.");
+    }
+
+    if (transaction.OperationType != OperationType.Replace || steps.List(transaction.Id).Count != 3)
+    {
+        throw new InvalidOperationException("Journaled replace smoke did not persist replace transaction and steps.");
+    }
+
+    PayloadRecord payload = payloads.ListByTransaction(transaction.Id).Single();
+    if (payload.Status != "Restored" || File.ReadAllText(destination) != "original replace bytes")
+    {
+        throw new InvalidOperationException("Journaled replace smoke did not restore the original destination.");
+    }
+
+    Console.WriteLine("SafeOps journaled replace smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps never guesses what undo will do.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");

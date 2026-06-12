@@ -113,6 +113,17 @@ if (args is ["--from-explorer", "--manifest", var manifestPath])
         .Where(path => !string.IsNullOrWhiteSpace(path))
         .ToArray();
 
+    try
+    {
+        File.Delete(manifestPath);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+        Console.Error.WriteLine($"SafeOps Explorer manifest could not be removed after reading: {ex.Message}");
+        Environment.ExitCode = 1;
+        return;
+    }
+
     Console.WriteLine($"SafeOps Explorer activation: {selectedPaths.Length} selected item(s).");
     foreach (string selectedPath in selectedPaths)
     {

@@ -105,6 +105,9 @@ try {
     try {
         Set-Content -Path $manifest -Value @("C:\Temp\a.txt", "C:\Temp\b.txt")
         Invoke-Native { dotnet run --project $appProject --no-build -- --from-explorer --manifest $manifest }
+        if (Test-Path $manifest) {
+            throw "SafeOps Explorer activation did not remove the consumed manifest: $manifest"
+        }
     }
     finally {
         if (Test-Path $manifest) {

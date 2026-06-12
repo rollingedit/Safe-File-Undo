@@ -27,3 +27,13 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/dev-unreg
 ```
 
 These scripts are not the final shipping installer. They write per-user HKCU registry keys for development.
+
+## Developer Package
+
+Create a local development package and SHA256 checksums:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-dev.ps1
+```
+
+The package is written under `artifacts/`, which is ignored by Git. This is not signed and is not the final production installer.

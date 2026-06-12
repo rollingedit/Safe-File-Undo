@@ -53,14 +53,7 @@ public sealed class SqliteTransactionRepository : ITransactionRepository
             return null;
         }
 
-        return new TransactionRecord(
-            Guid.Parse(reader.GetString(0)),
-            DateTimeOffset.Parse(reader.GetString(1), System.Globalization.CultureInfo.InvariantCulture),
-            DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
-            Enum.Parse<OperationType>(reader.GetString(3)),
-            Enum.Parse<TransactionStatus>(reader.GetString(4)),
-            Enum.Parse<UndoStatus>(reader.GetString(5)),
-            reader.GetString(6));
+        return ReadTransaction(reader);
     }
 
     public void UpdateUndoStatus(Guid id, TransactionStatus transactionStatus, UndoStatus undoStatus, DateTimeOffset updatedAtUtc)
@@ -81,6 +74,61 @@ public sealed class SqliteTransactionRepository : ITransactionRepository
         command.ExecuteNonQuery();
     }
 
+    public IReadOnlyList<TransactionRecord> ListByStatuses(IReadOnlySet<TransactionStatus> statuses)
+    {
+        ArgumentNullException.ThrowIfNull(statuses);
+        if (statuses.Count == 0)
+        {
+            return [];
+        }
+
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        string[] parameterNames = statuses.Select((_, index) => $"$status{index}").ToArray();
+        command.CommandText = $"""
+            SELECT id, created_at_utc, updated_at_utc, operation_type, status, undo_status, summary_json
+            FROM transactions
+            WHERE status IN ({string.Join(", ", parameterNames)})
+            ORDER BY updated_at_utc;
+            """;
+
+        int index = 0;
+        foreach (TransactionStatus status in statuses)
+        {
+            command.Parameters.AddWithValue(parameterNames[index], status.ToString());
+            index++;
+        }
+
+        var transactions = new List<TransactionRecord>();
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            transactions.Add(ReadTransaction(reader));
+        }
+
+        return transactions;
+    }
+
+    public void SetPinned(Guid id, bool pinned)
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "UPDATE transactions SET pinned = $pinned WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString("D"));
+        command.Parameters.AddWithValue("$pinned", pinned ? 1 : 0);
+        command.ExecuteNonQuery();
+    }
+
+    public bool IsPinned(Guid id)
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT pinned FROM transactions WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString("D"));
+        object? value = command.ExecuteScalar();
+        return value is not null && Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture) != 0;
+    }
+
     private static void AddTransactionParameters(SqliteCommand command, TransactionRecord transaction)
     {
         command.Parameters.AddWithValue("$id", transaction.Id.ToString("D"));
@@ -92,5 +140,17 @@ public sealed class SqliteTransactionRepository : ITransactionRepository
         command.Parameters.AddWithValue("$sourceKind", "LocalFileSystem");
         command.Parameters.AddWithValue("$userSid", "test-user");
         command.Parameters.AddWithValue("$summaryJson", transaction.Summary);
+    }
+
+    private static TransactionRecord ReadTransaction(SqliteDataReader reader)
+    {
+        return new TransactionRecord(
+            Guid.Parse(reader.GetString(0)),
+            DateTimeOffset.Parse(reader.GetString(1), System.Globalization.CultureInfo.InvariantCulture),
+            DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture),
+            Enum.Parse<OperationType>(reader.GetString(3)),
+            Enum.Parse<TransactionStatus>(reader.GetString(4)),
+            Enum.Parse<UndoStatus>(reader.GetString(5)),
+            reader.GetString(6));
     }
 }

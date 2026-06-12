@@ -51,6 +51,37 @@ public sealed class SqliteTransactionRepositoryTests
         Assert.Equal(UndoStatus.Expired, stored.UndoStatus);
     }
 
+    [Fact]
+    public void ListByStatuses_ReturnsOnlyMatchingTransactions()
+    {
+        SqliteTransactionRepository repository = CreateRepository();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var executing = new TransactionRecord(Guid.NewGuid(), now, now, OperationType.Move, TransactionStatus.Executing, UndoStatus.UnavailableUnsupported, """{"text":"Move"}""");
+        var completed = new TransactionRecord(Guid.NewGuid(), now, now, OperationType.Move, TransactionStatus.Completed, UndoStatus.Available, """{"text":"Move"}""");
+        repository.Upsert(executing);
+        repository.Upsert(completed);
+
+        IReadOnlyList<TransactionRecord> matches = repository.ListByStatuses(new HashSet<TransactionStatus> { TransactionStatus.Executing });
+
+        Assert.Single(matches);
+        Assert.Equal(executing.Id, matches[0].Id);
+    }
+
+    [Fact]
+    public void SetPinned_ThenIsPinned_RoundTripsPinnedState()
+    {
+        SqliteTransactionRepository repository = CreateRepository();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var transaction = new TransactionRecord(Guid.NewGuid(), now, now, OperationType.Delete, TransactionStatus.Completed, UndoStatus.Available, """{"text":"Delete"}""");
+        repository.Upsert(transaction);
+
+        repository.SetPinned(transaction.Id, true);
+        Assert.True(repository.IsPinned(transaction.Id));
+
+        repository.SetPinned(transaction.Id, false);
+        Assert.False(repository.IsPinned(transaction.Id));
+    }
+
     private static SqliteTransactionRepository CreateRepository()
     {
         string directory = Path.Combine(Path.GetTempPath(), "SafeOps.Tests", Guid.NewGuid().ToString("N"));

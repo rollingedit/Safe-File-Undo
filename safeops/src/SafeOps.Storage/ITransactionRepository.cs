@@ -9,4 +9,10 @@ public interface ITransactionRepository
     TransactionRecord? Get(Guid id);
 
     void UpdateUndoStatus(Guid id, TransactionStatus transactionStatus, UndoStatus undoStatus, DateTimeOffset updatedAtUtc);
+
+    IReadOnlyList<TransactionRecord> ListByStatuses(IReadOnlySet<TransactionStatus> statuses);
+
+    void SetPinned(Guid id, bool pinned);
+
+    bool IsPinned(Guid id);
 }

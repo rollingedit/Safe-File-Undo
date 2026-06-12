@@ -73,6 +73,43 @@ public sealed class SafeDeleteOperationRunner
         return new SafeDeleteOperationResult(transaction, plan);
     }
 
+    public TransactionRecord Undo(SafeDeletePlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        TransactionRecord transaction = _transactions.Get(plan.TransactionId)
+            ?? throw new InvalidOperationException($"Transaction was not found: {plan.TransactionId}");
+
+        transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.UndoPlanning, _timeProvider.GetUtcNow());
+        _transactions.Upsert(transaction);
+
+        Guid stepId = Guid.NewGuid();
+        _steps.Add(new TransactionStepRecord(
+            stepId,
+            plan.TransactionId,
+            _steps.List(plan.TransactionId).Count + 1,
+            "RestoreFromPayload",
+            "Pending",
+            plan.PayloadPath,
+            plan.OriginalPath,
+            plan.PayloadPath));
+
+        transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undoing, _timeProvider.GetUtcNow());
+        _transactions.Upsert(transaction);
+        _steps.UpdateStatus(stepId, "Started");
+
+        _safeDelete.Undo(plan);
+
+        _steps.UpdateStatus(stepId, "Completed");
+        foreach (PayloadRecord payload in _payloads.ListByTransaction(plan.TransactionId))
+        {
+            _payloads.UpdateStatus(payload.Id, "Restored");
+        }
+
+        transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, _timeProvider.GetUtcNow());
+        _transactions.Upsert(transaction);
+        return transaction;
+    }
+
     private static string EscapeJson(string value)
     {
         return value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);

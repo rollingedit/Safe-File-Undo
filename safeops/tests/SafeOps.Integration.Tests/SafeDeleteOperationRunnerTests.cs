@@ -49,6 +49,44 @@ public sealed class SafeDeleteOperationRunnerTests
         Assert.Equal(new FileInfo(result.Plan.PayloadPath).Length, payload.Bytes);
     }
 
+    [Fact]
+    public void Undo_RestoresFileAndPersistsUndoStep()
+    {
+        string root = CreateRoot();
+        string databasePath = Path.Combine(root, "safeops.db");
+        string payloadRoot = Path.Combine(root, "payload-root");
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "journaled restore");
+
+        var database = new SafeOpsDatabase(databasePath);
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var runner = new SafeDeleteOperationRunner(
+            new SafeDeleteService(new PayloadStoreManager(payloadRoot)),
+            transactions,
+            steps,
+            payloads);
+        SafeDeleteOperationResult result = runner.Run(source);
+
+        TransactionRecord undone = runner.Undo(result.Plan);
+
+        Assert.True(File.Exists(source));
+        Assert.Equal("journaled restore", File.ReadAllText(source));
+        Assert.False(File.Exists(result.Plan.PayloadPath));
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal(UndoStatus.Undone, undone.UndoStatus);
+
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal(2, storedSteps.Count);
+        Assert.Equal("RestoreFromPayload", storedSteps[1].StepType);
+        Assert.Equal("Completed", storedSteps[1].Status);
+
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        Assert.Equal("Restored", payload.Status);
+    }
+
     private static string CreateRoot()
     {
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));

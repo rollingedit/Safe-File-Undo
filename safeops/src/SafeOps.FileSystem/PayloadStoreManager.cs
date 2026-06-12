@@ -3,6 +3,7 @@ namespace SafeOps.FileSystem;
 public sealed class PayloadStoreManager
 {
     private readonly string _localAppDataRoot;
+    private const string SidecarDirectoryName = ".safeops";
 
     public PayloadStoreManager(string localAppDataRoot)
     {
@@ -18,9 +19,76 @@ public sealed class PayloadStoreManager
             throw new NotSupportedException(support.Reason);
         }
 
-        string root = Path.Combine(_localAppDataRoot, "SafeOps", "Payloads", GetVolumeKey(sourcePath));
-        Directory.CreateDirectory(root);
-        return new PayloadStore(root);
+        string fullPath = Path.GetFullPath(sourcePath);
+        string? sidecarParent = GetSidecarParent(fullPath);
+        if (!string.IsNullOrWhiteSpace(sidecarParent))
+        {
+            string sidecarRoot = Path.Combine(sidecarParent, SidecarDirectoryName, "Payloads", GetVolumeKey(fullPath));
+            if (TryCreateWritableStore(sidecarRoot, hideRoot: Path.Combine(sidecarParent, SidecarDirectoryName)))
+            {
+                return new PayloadStore(sidecarRoot);
+            }
+        }
+
+        string fallbackRoot = Path.Combine(_localAppDataRoot, "SafeOps", "Payloads", GetVolumeKey(fullPath));
+        Directory.CreateDirectory(fallbackRoot);
+        EnsureWritable(fallbackRoot);
+        return new PayloadStore(fallbackRoot);
+    }
+
+    private static string? GetSidecarParent(string fullPath)
+    {
+        if (File.Exists(fullPath))
+        {
+            return Path.GetDirectoryName(fullPath);
+        }
+
+        if (Directory.Exists(fullPath))
+        {
+            return Directory.GetParent(fullPath)?.FullName;
+        }
+
+        return Path.GetDirectoryName(fullPath);
+    }
+
+    private static bool TryCreateWritableStore(string root, string hideRoot)
+    {
+        try
+        {
+            Directory.CreateDirectory(root);
+            HideDirectory(hideRoot);
+            EnsureWritable(root);
+            return true;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    private static void HideDirectory(string path)
+    {
+        if (!Directory.Exists(path))
+        {
+            return;
+        }
+
+        FileAttributes attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.Hidden) == 0)
+        {
+            File.SetAttributes(path, attributes | FileAttributes.Hidden);
+        }
+    }
+
+    private static void EnsureWritable(string root)
+    {
+        string probe = Path.Combine(root, $".probe-{Guid.NewGuid():N}");
+        File.WriteAllText(probe, string.Empty);
+        File.Delete(probe);
     }
 
     private static string GetVolumeKey(string sourcePath)

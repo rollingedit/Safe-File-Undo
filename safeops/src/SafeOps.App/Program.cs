@@ -102,37 +102,37 @@ if (args is ["--transaction", var transactionIdText])
 
 if (args is ["--safe-delete", var deletePath])
 {
-    WriteCompletedTransaction(RunSafeDelete(GetLocalAppDataRoot(), deletePath), Console.Out);
+    Environment.ExitCode = RunCliOperation(() => RunSafeDelete(GetLocalAppDataRoot(), deletePath), Console.Out, Console.Error);
     return;
 }
 
 if (args is ["--safe-move", var moveSource, var moveDestination])
 {
-    WriteCompletedTransaction(RunSafeMove(GetLocalAppDataRoot(), moveSource, moveDestination), Console.Out);
+    Environment.ExitCode = RunCliOperation(() => RunSafeMove(GetLocalAppDataRoot(), moveSource, moveDestination), Console.Out, Console.Error);
     return;
 }
 
 if (args is ["--safe-copy", var copySource, var copyDestination])
 {
-    WriteCompletedTransaction(RunSafeCopy(GetLocalAppDataRoot(), copySource, copyDestination), Console.Out);
+    Environment.ExitCode = RunCliOperation(() => RunSafeCopy(GetLocalAppDataRoot(), copySource, copyDestination), Console.Out, Console.Error);
     return;
 }
 
 if (args is ["--safe-replace", var replacementPath, var replaceDestination])
 {
-    WriteCompletedTransaction(RunSafeReplace(GetLocalAppDataRoot(), replacementPath, replaceDestination), Console.Out);
+    Environment.ExitCode = RunCliOperation(() => RunSafeReplace(GetLocalAppDataRoot(), replacementPath, replaceDestination), Console.Out, Console.Error);
     return;
 }
 
 if (args is ["--safe-rename", var renameSource, var newName])
 {
-    WriteCompletedTransaction(RunSafeRename(GetLocalAppDataRoot(), renameSource, newName), Console.Out);
+    Environment.ExitCode = RunCliOperation(() => RunSafeRename(GetLocalAppDataRoot(), renameSource, newName), Console.Out, Console.Error);
     return;
 }
 
 if (args is ["--safe-folder-merge", var mergeSource, var mergeDestination])
 {
-    WriteCompletedTransaction(RunSafeFolderMerge(GetLocalAppDataRoot(), mergeSource, mergeDestination), Console.Out);
+    Environment.ExitCode = RunCliOperation(() => RunSafeFolderMerge(GetLocalAppDataRoot(), mergeSource, mergeDestination), Console.Out, Console.Error);
     return;
 }
 
@@ -214,6 +214,25 @@ if (args is ["--self-test-cli-operations"])
     }
 
     Console.WriteLine("SafeOps CLI operation smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
+if (args is ["--self-test-cli-failure"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.CliFailureSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    using var output = new StringWriter();
+    using var error = new StringWriter();
+    int exitCode = RunCliOperation(() => RunSafeDelete(root, Path.Combine(root, "missing.txt")), output, error);
+    if (exitCode == 0 ||
+        !error.ToString().Contains("SafeOps operation failed:", StringComparison.Ordinal) ||
+        output.ToString().Length != 0)
+    {
+        throw new InvalidOperationException("CLI failure smoke did not return a clean operation error.");
+    }
+
+    Console.WriteLine("SafeOps CLI failure smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -672,6 +691,20 @@ static void WriteCompletedTransaction(TransactionRecord transaction, TextWriter 
     writer.WriteLine($"Operation: {transaction.OperationType}");
     writer.WriteLine($"Status: {transaction.Status}");
     writer.WriteLine($"Undo: {transaction.UndoStatus}");
+}
+
+static int RunCliOperation(Func<TransactionRecord> operation, TextWriter output, TextWriter error)
+{
+    try
+    {
+        WriteCompletedTransaction(operation(), output);
+        return 0;
+    }
+    catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+    {
+        error.WriteLine($"SafeOps operation failed: {ex.Message}");
+        return 1;
+    }
 }
 
 static void AssertCliTransaction(TransactionRecord transaction, OperationType expectedOperation)

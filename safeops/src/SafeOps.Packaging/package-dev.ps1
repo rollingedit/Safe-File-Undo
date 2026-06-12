@@ -180,7 +180,7 @@ try {
     Copy-PackageDocument -Source (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $publishRoot "LICENSE.txt")
 
     $packageDocsRoot = Join-Path $publishRoot "docs"
-    foreach ($doc in @("privacy.md", "troubleshooting.md", "installer.md", "uninstall.md", "supported-filesystems.md", "exactness-contract.md")) {
+    foreach ($doc in @("privacy.md", "troubleshooting.md", "installer.md", "uninstall.md", "supported-filesystems.md", "exactness-contract.md", "platform.md")) {
         Copy-PackageDocument -Source (Join-Path $repoRoot "safeops\docs\$doc") -Destination (Join-Path $packageDocsRoot $doc)
     }
 

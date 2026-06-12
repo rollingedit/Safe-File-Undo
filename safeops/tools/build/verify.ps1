@@ -68,6 +68,7 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\docs\exactness-contract.md"),
         (Join-Path $repoRoot "safeops\docs\installer.md"),
         (Join-Path $repoRoot "safeops\docs\privacy.md"),
+        (Join-Path $repoRoot "safeops\docs\platform.md"),
         (Join-Path $repoRoot "safeops\docs\supported-filesystems.md"),
         (Join-Path $repoRoot "safeops\docs\troubleshooting.md"),
         (Join-Path $repoRoot "safeops\docs\uninstall.md"),
@@ -85,6 +86,40 @@ function Assert-NoProhibitedUndoLanguage {
     }
 }
 
+function Assert-PlatformStack {
+    $projectFiles = Get-ChildItem -Path (Join-Path $repoRoot "safeops") -Recurse -Filter *.csproj
+    foreach ($projectFile in $projectFiles) {
+        [xml]$project = Get-Content -Raw -Path $projectFile.FullName
+        $targetFramework = $project.Project.PropertyGroup.TargetFramework | Select-Object -First 1
+        if ($targetFramework -ne "net9.0") {
+            throw "Unexpected target framework '$targetFramework' in $($projectFile.FullName)."
+        }
+    }
+
+    [xml]$shellProjectXml = Get-Content -Raw -Path $shellProject
+    $projectConfigurations = @($shellProjectXml.Project.ItemGroup.ProjectConfiguration.Include)
+    if ($projectConfigurations.Count -eq 0 -or ($projectConfigurations | Where-Object { $_ -notlike "*|x64" })) {
+        throw "SafeOps shell extension must only define x64 project configurations."
+    }
+
+    $languageStandards = @($shellProjectXml.Project.ItemDefinitionGroup.ClCompile.LanguageStandard)
+    if ($languageStandards.Count -eq 0 -or ($languageStandards | Where-Object { $_ -ne "stdcpp20" })) {
+        throw "SafeOps shell extension must compile as C++20."
+    }
+
+    $storageDatabase = Join-Path $repoRoot "safeops\src\SafeOps.Storage\SafeOpsDatabase.cs"
+    $storageDatabaseContent = Get-Content -Raw -Path $storageDatabase
+    if ($storageDatabaseContent.IndexOf("schema_migrations", [StringComparison]::Ordinal) -lt 0) {
+        throw "SafeOps storage must keep explicit SQLite schema migrations."
+    }
+
+    $autoHotkeyFiles = Get-ChildItem -Path $repoRoot -Recurse -File -Include *.ahk,*.ahk2 -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notlike "*\.git\*" -and $_.FullName -notlike "*\artifacts\*" }
+    if ($autoHotkeyFiles.Count -gt 0) {
+        throw "AutoHotkey files are not allowed in the shipping product."
+    }
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Get-VsTool $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 $dumpbin = Get-ChildItem -Path (Join-Path $vsInstallationPath "VC\Tools\MSVC") -Recurse -Filter dumpbin.exe |
@@ -98,6 +133,7 @@ if ([string]::IsNullOrWhiteSpace($dumpbin)) {
 Push-Location $repoRoot
 try {
     Assert-NoProhibitedUndoLanguage
+    Assert-PlatformStack
     Invoke-Native { dotnet build $solution }
     Invoke-Native { dotnet test $solution --no-build }
 

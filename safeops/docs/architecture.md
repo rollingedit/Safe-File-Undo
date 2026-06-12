@@ -22,3 +22,5 @@ The transaction engine is the source of truth for exact undo. Native Explorer un
 - Repair and uninstall flows.
 
 The native shell extension currently builds as a DLL and exports COM entry points, but final Explorer registration and packaged installer integration are not complete.
+
+See `platform.md` for target Windows, .NET, SQLite, C++20, and planned WinUI constraints.

@@ -13,7 +13,21 @@ public sealed class SafeOpsDatabaseTests
 
         database.Migrate();
 
-        Assert.Equal(StorageConstants.InitialSchemaVersion, database.GetCurrentSchemaVersion());
+        Assert.Equal(StorageConstants.CurrentSchemaVersion, database.GetCurrentSchemaVersion());
+    }
+
+    [Fact]
+    public void Migrate_AddsTransactionItemModifiedAfterColumn()
+    {
+        string path = CreateDatabasePath();
+        var database = new SafeOpsDatabase(path);
+
+        database.Migrate();
+
+        using SqliteConnection connection = database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT modified_utc_after FROM transaction_items LIMIT 0;";
+        command.ExecuteNonQuery();
     }
 
     [Fact]

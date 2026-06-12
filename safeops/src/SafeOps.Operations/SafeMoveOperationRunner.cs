@@ -9,17 +9,20 @@ public sealed class SafeMoveOperationRunner
     private readonly SafeMoveService _safeMove;
     private readonly ITransactionRepository _transactions;
     private readonly ITransactionStepRepository _steps;
+    private readonly ITransactionItemRepository? _items;
     private readonly TimeProvider _timeProvider;
 
     public SafeMoveOperationRunner(
         SafeMoveService safeMove,
         ITransactionRepository transactions,
         ITransactionStepRepository steps,
+        ITransactionItemRepository? items = null,
         TimeProvider? timeProvider = null)
     {
         _safeMove = safeMove;
         _transactions = transactions;
         _steps = steps;
+        _items = items;
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
@@ -63,6 +66,7 @@ public sealed class SafeMoveOperationRunner
         }
 
         _steps.UpdateStatus(stepId, "Completed");
+        AddUndoMetadata(plan);
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Completed, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);
         return new SafeMoveOperationResult(transaction, plan);
@@ -112,5 +116,37 @@ public sealed class SafeMoveOperationRunner
     private static string EscapeJson(string value)
     {
         return value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    }
+
+    private void AddUndoMetadata(SafeMovePlan plan)
+    {
+        if (_items is null)
+        {
+            return;
+        }
+
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            plan.TransactionId,
+            plan.IsDirectory ? "Directory" : "File",
+            plan.SourcePath,
+            plan.DestinationPath,
+            plan.SourcePath,
+            plan.DestinationPath,
+            plan.PreservedDestinationPayloadPath,
+            true,
+            plan.DestinationExistedBefore,
+            null,
+            plan.DestinationSnapshotAfterMove?.Length,
+            null,
+            null,
+            plan.DestinationSnapshotAfterMove is null ? null : new DateTimeOffset(plan.DestinationSnapshotAfterMove.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
     }
 }

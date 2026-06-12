@@ -19,6 +19,6 @@ public sealed class SafeOpsRepairServiceTests
         Assert.All(results, result => Assert.True(result.Repaired));
         Assert.True(File.Exists(databasePath));
         Assert.True(Directory.Exists(payloadRoot));
-        Assert.Equal(StorageConstants.InitialSchemaVersion, database.GetCurrentSchemaVersion());
+        Assert.Equal(StorageConstants.CurrentSchemaVersion, database.GetCurrentSchemaVersion());
     }
 }

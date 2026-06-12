@@ -45,7 +45,8 @@ public sealed class SafeOpsDatabase
             );
             """);
 
-        if (GetSchemaVersion(connection, transaction) < StorageConstants.InitialSchemaVersion)
+        int schemaVersion = GetSchemaVersion(connection, transaction);
+        if (schemaVersion < StorageConstants.InitialSchemaVersion)
         {
             ApplyInitialSchema(connection, transaction);
             Execute(
@@ -55,6 +56,21 @@ public sealed class SafeOpsDatabase
                 command =>
                 {
                     command.Parameters.AddWithValue("$version", StorageConstants.InitialSchemaVersion);
+                    command.Parameters.AddWithValue("$appliedAtUtc", DateTimeOffset.UtcNow.ToString("O"));
+                });
+            schemaVersion = StorageConstants.InitialSchemaVersion;
+        }
+
+        if (schemaVersion < 2)
+        {
+            ApplySchemaVersion2(connection, transaction);
+            Execute(
+                connection,
+                transaction,
+                "INSERT INTO schema_migrations (version, applied_at_utc) VALUES ($version, $appliedAtUtc);",
+                command =>
+                {
+                    command.Parameters.AddWithValue("$version", 2);
                     command.Parameters.AddWithValue("$appliedAtUtc", DateTimeOffset.UtcNow.ToString("O"));
                 });
         }
@@ -167,6 +183,11 @@ public sealed class SafeOpsDatabase
                 details_json TEXT NULL
             );
             """);
+    }
+
+    private static void ApplySchemaVersion2(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, "ALTER TABLE transaction_items ADD COLUMN modified_utc_after TEXT NULL;");
     }
 
     private static void Execute(

@@ -276,6 +276,40 @@ if (args is ["--self-test-cli-undo-delete"])
     return;
 }
 
+if (args is ["--self-test-cli-undo-move-rename"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.CliUndoMoveRenameSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+
+    string undoMoveSource = Path.Combine(root, "move.txt");
+    string undoMoveDestination = Path.Combine(root, "moved.txt");
+    File.WriteAllText(undoMoveSource, "persistent move bytes");
+    TransactionRecord moved = RunSafeMove(root, undoMoveSource, undoMoveDestination);
+    TransactionRecord moveUndone = RunUndo(root, moved.Id);
+    if (moveUndone.Status != TransactionStatus.Undone ||
+        File.ReadAllText(undoMoveSource) != "persistent move bytes" ||
+        File.Exists(undoMoveDestination))
+    {
+        throw new InvalidOperationException("CLI move undo smoke did not restore the moved file.");
+    }
+
+    string undoRenameSource = Path.Combine(root, "rename.txt");
+    string undoRenameDestination = Path.Combine(root, "renamed.txt");
+    File.WriteAllText(undoRenameSource, "persistent rename bytes");
+    TransactionRecord renamed = RunSafeRename(root, undoRenameSource, "renamed.txt");
+    TransactionRecord renameUndone = RunUndo(root, renamed.Id);
+    if (renameUndone.Status != TransactionStatus.Undone ||
+        File.ReadAllText(undoRenameSource) != "persistent rename bytes" ||
+        File.Exists(undoRenameDestination))
+    {
+        throw new InvalidOperationException("CLI rename undo smoke did not restore the original name.");
+    }
+
+    Console.WriteLine("SafeOps CLI move/rename undo smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 if (args is ["--self-test-history"])
 {
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.HistorySmoke", Guid.NewGuid().ToString("N"));
@@ -648,7 +682,7 @@ Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNam
 
 static TransactionRecord RunSafeDelete(string root, string path)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
     var runner = new SafeDeleteOperationRunner(
         new SafeDeleteService(new PayloadStoreManager(GetPayloadRoot(root))),
         transactions,
@@ -659,13 +693,15 @@ static TransactionRecord RunSafeDelete(string root, string path)
 
 static TransactionRecord RunUndo(string root, Guid transactionId)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items) = CreateRepositories(root);
     TransactionRecord transaction = transactions.Get(transactionId)
         ?? throw new InvalidOperationException($"Transaction was not found: {transactionId:D}");
 
     return transaction.OperationType switch
     {
         OperationType.Delete => RunDeleteUndo(root, transaction, transactions, steps, payloads),
+        OperationType.Move => RunMoveUndo(transaction, transactions, steps, items),
+        OperationType.Rename => RunRenameUndo(transaction, transactions, steps, items),
         _ => throw new NotSupportedException($"Undo by transaction id is not available for {transaction.OperationType}.")
     };
 }
@@ -702,16 +738,69 @@ static TransactionRecord RunDeleteUndo(
     return runner.Undo(plan);
 }
 
+static TransactionRecord RunMoveUndo(
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqliteTransactionItemRepository items)
+{
+    SafeMovePlan plan = ReconstructMovePlan(transaction, items);
+    var runner = new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps, items);
+    return runner.Undo(plan);
+}
+
+static TransactionRecord RunRenameUndo(
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqliteTransactionItemRepository items)
+{
+    SafeMovePlan plan = ReconstructMovePlan(transaction, items);
+    var runner = new SafeRenameOperationRunner(new SafeRenameService(), transactions, steps, items);
+    return runner.Undo(plan);
+}
+
+static SafeMovePlan ReconstructMovePlan(TransactionRecord transaction, SqliteTransactionItemRepository items)
+{
+    TransactionItemRecord item = items.List(transaction.Id).SingleOrDefault()
+        ?? throw new InvalidOperationException($"Transaction is missing exact undo metadata: {transaction.Id:D}");
+    if (string.IsNullOrWhiteSpace(item.OriginalPath) || string.IsNullOrWhiteSpace(item.CurrentPath))
+    {
+        throw new InvalidOperationException($"Transaction is missing exact undo paths: {transaction.Id:D}");
+    }
+
+    bool isDirectory = string.Equals(item.ItemKind, "Directory", StringComparison.OrdinalIgnoreCase);
+    FileSnapshot? snapshot = null;
+    if (!isDirectory)
+    {
+        if (item.SizeAfter is null || item.ModifiedUtcAfter is null)
+        {
+            throw new InvalidOperationException($"Transaction is missing exact file snapshot: {transaction.Id:D}");
+        }
+
+        snapshot = new FileSnapshot(item.SizeAfter.Value, item.ModifiedUtcAfter.Value.UtcDateTime);
+    }
+
+    return new SafeMovePlan(
+        transaction.Id,
+        item.OriginalPath,
+        item.CurrentPath,
+        isDirectory,
+        snapshot,
+        item.DestinationExistedBefore,
+        item.PayloadPath);
+}
+
 static TransactionRecord RunSafeMove(string root, string sourcePath, string destinationPath)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _) = CreateRepositories(root);
-    var runner = new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SqliteTransactionItemRepository items) = CreateRepositories(root);
+    var runner = new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps, items);
     return runner.Run(sourcePath, destinationPath).Transaction;
 }
 
 static TransactionRecord RunSafeCopy(string root, string sourcePath, string destinationPath)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
     var runner = new SafeCopyOperationRunner(
         new SafeCopyService(new PayloadStoreManager(GetPayloadRoot(root))),
         transactions,
@@ -722,7 +811,7 @@ static TransactionRecord RunSafeCopy(string root, string sourcePath, string dest
 
 static TransactionRecord RunSafeReplace(string root, string replacementPath, string destinationPath)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
     var runner = new SafeReplaceOperationRunner(
         new SafeReplaceService(new PayloadStoreManager(GetPayloadRoot(root))),
         transactions,
@@ -733,14 +822,14 @@ static TransactionRecord RunSafeReplace(string root, string replacementPath, str
 
 static TransactionRecord RunSafeRename(string root, string sourcePath, string newName)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _) = CreateRepositories(root);
-    var runner = new SafeRenameOperationRunner(new SafeRenameService(), transactions, steps);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SqliteTransactionItemRepository items) = CreateRepositories(root);
+    var runner = new SafeRenameOperationRunner(new SafeRenameService(), transactions, steps, items);
     return runner.Run(sourcePath, newName).Transaction;
 }
 
 static TransactionRecord RunSafeFolderMerge(string root, string sourceDirectory, string destinationDirectory)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
     var runner = new FolderMergeOperationRunner(
         new FolderMergePlanner(),
         new PayloadStoreManager(GetPayloadRoot(root)),
@@ -753,14 +842,16 @@ static TransactionRecord RunSafeFolderMerge(string root, string sourceDirectory,
 static (
     SqliteTransactionRepository Transactions,
     SqliteTransactionStepRepository Steps,
-    SqlitePayloadRepository Payloads) CreateRepositories(string root)
+    SqlitePayloadRepository Payloads,
+    SqliteTransactionItemRepository Items) CreateRepositories(string root)
 {
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     database.Migrate();
     return (
         new SqliteTransactionRepository(database),
         new SqliteTransactionStepRepository(database),
-        new SqlitePayloadRepository(database));
+        new SqlitePayloadRepository(database),
+        new SqliteTransactionItemRepository(database));
 }
 
 static string GetPayloadRoot(string root)

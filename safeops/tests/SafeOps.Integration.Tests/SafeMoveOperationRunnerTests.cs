@@ -14,7 +14,7 @@ public sealed class SafeMoveOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "journaled move");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeMoveOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqliteTransactionItemRepository items, SafeMoveOperationRunner runner) = CreateRunner(root);
 
         SafeMoveOperationResult result = runner.Run(source, destination);
 
@@ -30,6 +30,14 @@ public sealed class SafeMoveOperationRunnerTests
         Assert.Equal("Completed", step.Status);
         Assert.Equal(source, step.FromPath);
         Assert.Equal(destination, step.ToPath);
+
+        TransactionItemRecord item = Assert.Single(items.List(result.Transaction.Id));
+        Assert.Equal("File", item.ItemKind);
+        Assert.Equal(source, item.OriginalPath);
+        Assert.Equal(destination, item.CurrentPath);
+        Assert.Equal("Completed", item.Status);
+        Assert.NotNull(item.SizeAfter);
+        Assert.NotNull(item.ModifiedUtcAfter);
     }
 
     [Fact]
@@ -39,7 +47,7 @@ public sealed class SafeMoveOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "journaled move undo");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeMoveOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SafeMoveOperationRunner runner) = CreateRunner(root);
         SafeMoveOperationResult result = runner.Run(source, destination);
 
         TransactionRecord undone = runner.Undo(result.Plan);
@@ -65,7 +73,7 @@ public sealed class SafeMoveOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "journaled move conflict");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeMoveOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SafeMoveOperationRunner runner) = CreateRunner(root);
         SafeMoveOperationResult result = runner.Run(source, destination);
         File.WriteAllText(source, "conflict");
 
@@ -79,13 +87,18 @@ public sealed class SafeMoveOperationRunnerTests
         Assert.Equal("Failed", storedSteps[1].Status);
     }
 
-    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SafeMoveOperationRunner Runner) CreateRunner(string root)
+    private static (
+        SqliteTransactionRepository Transactions,
+        SqliteTransactionStepRepository Steps,
+        SqliteTransactionItemRepository Items,
+        SafeMoveOperationRunner Runner) CreateRunner(string root)
     {
         var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
         database.Migrate();
         var transactions = new SqliteTransactionRepository(database);
         var steps = new SqliteTransactionStepRepository(database);
-        return (transactions, steps, new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps));
+        var items = new SqliteTransactionItemRepository(database);
+        return (transactions, steps, items, new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps, items));
     }
 
     private static string CreateRoot()

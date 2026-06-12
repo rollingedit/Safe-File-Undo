@@ -25,6 +25,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SafeOps.Operations", "src\S
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SafeOps.Integration.Tests", "tests\SafeOps.Integration.Tests\SafeOps.Integration.Tests.csproj", "{5681E046-688C-41C0-A8E4-6C57AFAFED86}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "SafeOps.Recovery.Tests", "tests\SafeOps.Recovery.Tests\SafeOps.Recovery.Tests.csproj", "{2460B3F3-E4B2-4F72-945B-302D50538706}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -70,6 +72,10 @@ Global
 		{5681E046-688C-41C0-A8E4-6C57AFAFED86}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{5681E046-688C-41C0-A8E4-6C57AFAFED86}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{5681E046-688C-41C0-A8E4-6C57AFAFED86}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2460B3F3-E4B2-4F72-945B-302D50538706}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2460B3F3-E4B2-4F72-945B-302D50538706}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2460B3F3-E4B2-4F72-945B-302D50538706}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2460B3F3-E4B2-4F72-945B-302D50538706}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{3B9F7439-06BF-4A58-ABAD-EE53F1D30E7E} = {D1C51EE3-260D-4FEB-9F0E-F73816C217DD}
@@ -81,5 +87,6 @@ Global
 		{C294B5EC-18A0-4A33-ABDE-B0B3D35B1724} = {04666E4A-77C8-47EF-BC3B-8E6C5F897C83}
 		{6E87A7C0-FE68-4ADF-BB47-39F81F8B106F} = {D1C51EE3-260D-4FEB-9F0E-F73816C217DD}
 		{5681E046-688C-41C0-A8E4-6C57AFAFED86} = {04666E4A-77C8-47EF-BC3B-8E6C5F897C83}
+		{2460B3F3-E4B2-4F72-945B-302D50538706} = {04666E4A-77C8-47EF-BC3B-8E6C5F897C83}
 	EndGlobalSection
 EndGlobal

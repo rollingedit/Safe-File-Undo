@@ -1,0 +1,81 @@
+using SafeOps.FileSystem;
+
+namespace SafeOps.FileSystem.Tests;
+
+public sealed class SafeDeleteServiceTests
+{
+    [Fact]
+    public void Execute_MovesFileToPayload_AndUndoRestoresBytes()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string payloadRoot = Path.Combine(root, "payload-root");
+        File.WriteAllText(source, "exact bytes");
+        SafeDeleteService service = CreateService(payloadRoot);
+
+        SafeDeletePlan plan = service.Preflight(source);
+        service.Execute(plan);
+
+        Assert.False(File.Exists(source));
+        Assert.True(File.Exists(plan.PayloadPath));
+
+        service.Undo(plan);
+
+        Assert.True(File.Exists(source));
+        Assert.Equal("exact bytes", File.ReadAllText(source));
+        Assert.False(File.Exists(plan.PayloadPath));
+    }
+
+    [Fact]
+    public void Execute_MovesFolderToPayload_AndUndoRestoresTree()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "folder");
+        Directory.CreateDirectory(Path.Combine(source, "nested"));
+        File.WriteAllText(Path.Combine(source, "nested", "file.txt"), "folder bytes");
+        SafeDeleteService service = CreateService(Path.Combine(root, "payload-root"));
+
+        SafeDeletePlan plan = service.Preflight(source);
+        service.Execute(plan);
+        service.Undo(plan);
+
+        Assert.True(Directory.Exists(source));
+        Assert.Equal("folder bytes", File.ReadAllText(Path.Combine(source, "nested", "file.txt")));
+    }
+
+    [Fact]
+    public void Undo_BlocksWhenOriginalPathIsOccupied()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "original");
+        SafeDeleteService service = CreateService(Path.Combine(root, "payload-root"));
+
+        SafeDeletePlan plan = service.Preflight(source);
+        service.Execute(plan);
+        File.WriteAllText(source, "new file");
+
+        IOException error = Assert.Throws<IOException>(() => service.Undo(plan));
+        Assert.Contains("Undo blocked", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Preflight_RejectsMissingPath()
+    {
+        SafeDeleteService service = CreateService(Path.Combine(CreateRoot(), "payload-root"));
+
+        Assert.Throws<NotSupportedException>(() => service.Preflight(Path.Combine(CreateRoot(), "missing.txt")));
+    }
+
+    private static SafeDeleteService CreateService(string payloadRoot)
+    {
+        return new SafeDeleteService(new PayloadStoreManager(payloadRoot));
+    }
+
+    private static string CreateRoot()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SafeOps.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
+}

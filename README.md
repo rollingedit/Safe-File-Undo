@@ -39,12 +39,19 @@ dotnet test safeops/SafeOps.sln --no-build
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-operations
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 ```
 
 Developer operation commands:
 
 ```powershell
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --preview-delete <path>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --preview-move <source> <destination>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --preview-copy <source> <destination>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --preview-replace <replacement> <destination>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --preview-rename <path> <new-name>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --preview-folder-merge <source-directory> <destination-directory>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-delete <path>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-move <source> <destination>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-copy <source> <destination>
@@ -54,6 +61,8 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-folder
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --undo <transaction-id>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --retention-sweep
 ```
+
+Preview commands print the exact source, destination, payload path, undo state, and unsupported reason before any operation is executed.
 
 `--undo` supports persisted Safe Delete, Safe Move, Safe Copy, Safe Replace, Safe Rename, and Folder Merge transactions.
 

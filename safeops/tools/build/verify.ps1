@@ -160,6 +160,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-history }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-operations }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-failure }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-preview }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-delete }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-move-rename }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-copy-replace }

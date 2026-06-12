@@ -151,6 +151,42 @@ if (args is ["--retention-sweep"])
     return;
 }
 
+if (args is ["--preview-delete", var previewDeletePath])
+{
+    Environment.ExitCode = RunPreviewOperation("Delete", writer => WriteDeletePreview(GetLocalAppDataRoot(), previewDeletePath, writer), Console.Out);
+    return;
+}
+
+if (args is ["--preview-move", var previewMoveSource, var previewMoveDestination])
+{
+    Environment.ExitCode = RunPreviewOperation("Move", writer => WriteMovePreview(previewMoveSource, previewMoveDestination, writer), Console.Out);
+    return;
+}
+
+if (args is ["--preview-copy", var previewCopySource, var previewCopyDestination])
+{
+    Environment.ExitCode = RunPreviewOperation("Copy", writer => WriteCopyPreview(GetLocalAppDataRoot(), previewCopySource, previewCopyDestination, writer), Console.Out);
+    return;
+}
+
+if (args is ["--preview-replace", var previewReplacement, var previewReplaceDestination])
+{
+    Environment.ExitCode = RunPreviewOperation("Replace", writer => WriteReplacePreview(GetLocalAppDataRoot(), previewReplacement, previewReplaceDestination, writer), Console.Out);
+    return;
+}
+
+if (args is ["--preview-rename", var previewRenameSource, var previewNewName])
+{
+    Environment.ExitCode = RunPreviewOperation("Rename", writer => WriteRenamePreview(previewRenameSource, previewNewName, writer), Console.Out);
+    return;
+}
+
+if (args is ["--preview-folder-merge", var previewMergeSource, var previewMergeDestination])
+{
+    Environment.ExitCode = RunPreviewOperation("FolderMerge", writer => WriteFolderMergePreview(previewMergeSource, previewMergeDestination, writer), Console.Out);
+    return;
+}
+
 if (args is ["--safe-delete", var deletePath])
 {
     Environment.ExitCode = RunCliOperation(() => RunSafeDelete(GetLocalAppDataRoot(), deletePath), Console.Out, Console.Error);
@@ -367,6 +403,102 @@ if (args is ["--self-test-cli-failure"])
     }
 
     Console.WriteLine("SafeOps CLI failure smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
+if (args is ["--self-test-preview"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.PreviewSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+
+    string previewSmokeDeletePath = Path.Combine(root, "delete.txt");
+    File.WriteAllText(previewSmokeDeletePath, "delete");
+    AssertPreview(
+        "Delete",
+        writer => WriteDeletePreview(root, previewSmokeDeletePath, writer),
+        "Preview: Delete",
+        "ExactUndo: Available",
+        $"Source: {previewSmokeDeletePath}",
+        "Payload:",
+        "Bytes:");
+
+    string previewSmokeMoveSource = Path.Combine(root, "move.txt");
+    string previewSmokeMoveDestination = Path.Combine(root, "moved.txt");
+    File.WriteAllText(previewSmokeMoveSource, "move");
+    AssertPreview(
+        "Move",
+        writer => WriteMovePreview(previewSmokeMoveSource, previewSmokeMoveDestination, writer),
+        "Preview: Move",
+        "ExactUndo: Available",
+        $"Source: {previewSmokeMoveSource}",
+        $"Destination: {previewSmokeMoveDestination}");
+
+    string previewSmokeCopySource = Path.Combine(root, "copy-source.txt");
+    string previewSmokeCopyDestination = Path.Combine(root, "copy-destination.txt");
+    File.WriteAllText(previewSmokeCopySource, "copy");
+    File.WriteAllText(previewSmokeCopyDestination, "existing");
+    AssertPreview(
+        "Copy",
+        writer => WriteCopyPreview(root, previewSmokeCopySource, previewSmokeCopyDestination, writer),
+        "Preview: Copy",
+        "ExactUndo: Available",
+        $"Source: {previewSmokeCopySource}",
+        $"Destination: {previewSmokeCopyDestination}",
+        "DestinationExistedBefore: True",
+        "Payload:");
+
+    string replacement = Path.Combine(root, "replacement.txt");
+    string previewSmokeReplaceDestination = Path.Combine(root, "replace-destination.txt");
+    File.WriteAllText(replacement, "replacement");
+    File.WriteAllText(previewSmokeReplaceDestination, "destination");
+    AssertPreview(
+        "Replace",
+        writer => WriteReplacePreview(root, replacement, previewSmokeReplaceDestination, writer),
+        "Preview: Replace",
+        "ExactUndo: Available",
+        $"Source: {replacement}",
+        $"Destination: {previewSmokeReplaceDestination}",
+        "DestinationExistedBefore: True");
+
+    string previewSmokeRenameSource = Path.Combine(root, "rename.txt");
+    string renamedPath = Path.Combine(root, "renamed.txt");
+    File.WriteAllText(previewSmokeRenameSource, "rename");
+    AssertPreview(
+        "Rename",
+        writer => WriteRenamePreview(previewSmokeRenameSource, "renamed.txt", writer),
+        "Preview: Rename",
+        "ExactUndo: Available",
+        $"Source: {previewSmokeRenameSource}",
+        $"Destination: {renamedPath}");
+
+    string previewSmokeMergeSource = Path.Combine(root, "merge-source");
+    string previewSmokeMergeDestination = Path.Combine(root, "merge-destination");
+    Directory.CreateDirectory(previewSmokeMergeSource);
+    Directory.CreateDirectory(previewSmokeMergeDestination);
+    File.WriteAllText(Path.Combine(previewSmokeMergeSource, "copied.txt"), "copy");
+    File.WriteAllText(Path.Combine(previewSmokeMergeSource, "blocked.txt"), "blocked");
+    Directory.CreateDirectory(Path.Combine(previewSmokeMergeDestination, "blocked.txt"));
+    AssertPreview(
+        "FolderMerge",
+        writer => WriteFolderMergePreview(previewSmokeMergeSource, previewSmokeMergeDestination, writer),
+        "Preview: FolderMerge",
+        "ExactUndo: NonReversible",
+        "Action: CopyFile",
+        "Action: Unsupported",
+        "Reason: Destination path is a directory.");
+
+    using var unavailableOutput = new StringWriter();
+    int unavailableExit = RunPreviewOperation("Delete", writer => WriteDeletePreview(root, Path.Combine(root, "missing.txt"), writer), unavailableOutput);
+    string unavailableText = unavailableOutput.ToString();
+    if (unavailableExit == 0 ||
+        unavailableText.IndexOf("ExactUndo: Unavailable", StringComparison.Ordinal) < 0 ||
+        unavailableText.IndexOf("Reason:", StringComparison.Ordinal) < 0)
+    {
+        throw new InvalidOperationException("Preview smoke did not report an unavailable operation.");
+    }
+
+    Console.WriteLine("SafeOps preview smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -919,6 +1051,128 @@ if (args is ["--self-test-journaled-folder-merge"])
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps reports only owned, verified operation states.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");
+
+static void WriteDeletePreview(string root, string path, TextWriter writer)
+{
+    var service = new SafeDeleteService(new PayloadStoreManager(GetPayloadRoot(root)));
+    SafeDeletePlan plan = service.Preflight(path);
+
+    writer.WriteLine("Preview: Delete");
+    writer.WriteLine("ExactUndo: Available");
+    writer.WriteLine($"Transaction: {plan.TransactionId:D}");
+    writer.WriteLine($"Source: {plan.OriginalPath}");
+    writer.WriteLine($"Destination: ");
+    writer.WriteLine($"Payload: {plan.PayloadPath}");
+    writer.WriteLine($"Type: {(plan.IsDirectory ? "Directory" : "File")}");
+    writer.WriteLine($"Bytes: {plan.Bytes}");
+}
+
+static void WriteMovePreview(string sourcePath, string destinationPath, TextWriter writer)
+{
+    SafeMovePlan plan = new SafeMoveService().Preflight(sourcePath, destinationPath);
+    WriteMoveLikePreview("Move", plan, writer);
+}
+
+static void WriteCopyPreview(string root, string sourcePath, string destinationPath, TextWriter writer)
+{
+    var service = new SafeCopyService(new PayloadStoreManager(GetPayloadRoot(root)));
+    SafeCopyPlan plan = service.Preflight(sourcePath, destinationPath);
+    WriteCopyLikePreview("Copy", plan, writer);
+}
+
+static void WriteReplacePreview(string root, string replacementPath, string destinationPath, TextWriter writer)
+{
+    var service = new SafeReplaceService(new PayloadStoreManager(GetPayloadRoot(root)));
+    SafeCopyPlan plan = service.Preflight(replacementPath, destinationPath);
+    WriteCopyLikePreview("Replace", plan, writer);
+}
+
+static void WriteRenamePreview(string sourcePath, string newName, TextWriter writer)
+{
+    SafeMovePlan plan = new SafeRenameService().Preflight(sourcePath, newName);
+    WriteMoveLikePreview("Rename", plan, writer);
+}
+
+static void WriteFolderMergePreview(string sourceDirectory, string destinationDirectory, TextWriter writer)
+{
+    FolderMergePlan plan = new FolderMergePlanner().Plan(sourceDirectory, destinationDirectory);
+
+    writer.WriteLine("Preview: FolderMerge");
+    writer.WriteLine($"ExactUndo: {(plan.SupportsExactUndo ? "Available" : "NonReversible")}");
+    writer.WriteLine($"Source: {Path.GetFullPath(sourceDirectory)}");
+    writer.WriteLine($"Destination: {Path.GetFullPath(destinationDirectory)}");
+    writer.WriteLine($"Creates: {plan.Creates}");
+    writer.WriteLine($"Overwrites: {plan.Overwrites}");
+    writer.WriteLine($"Skipped: {plan.Skipped}");
+    writer.WriteLine($"Unsupported: {plan.Unsupported}");
+
+    foreach (FolderMergeItem item in plan.Items)
+    {
+        writer.WriteLine($"Action: {item.Action}");
+        writer.WriteLine($"Source: {Path.GetFullPath(item.SourcePath)}");
+        writer.WriteLine($"Destination: {Path.GetFullPath(item.DestinationPath)}");
+        writer.WriteLine($"Reason: {item.Reason ?? ""}");
+    }
+}
+
+static void WriteMoveLikePreview(string operation, SafeMovePlan plan, TextWriter writer)
+{
+    writer.WriteLine($"Preview: {operation}");
+    writer.WriteLine("ExactUndo: Available");
+    writer.WriteLine($"Transaction: {plan.TransactionId:D}");
+    writer.WriteLine($"Source: {plan.SourcePath}");
+    writer.WriteLine($"Destination: {plan.DestinationPath}");
+    writer.WriteLine($"Payload: {plan.PreservedDestinationPayloadPath ?? ""}");
+    writer.WriteLine($"Type: {(plan.IsDirectory ? "Directory" : "File")}");
+    writer.WriteLine($"DestinationExistedBefore: {plan.DestinationExistedBefore}");
+}
+
+static void WriteCopyLikePreview(string operation, SafeCopyPlan plan, TextWriter writer)
+{
+    writer.WriteLine($"Preview: {operation}");
+    writer.WriteLine("ExactUndo: Available");
+    writer.WriteLine($"Transaction: {plan.TransactionId:D}");
+    writer.WriteLine($"Source: {plan.SourcePath}");
+    writer.WriteLine($"Destination: {plan.DestinationPath}");
+    writer.WriteLine($"Payload: {plan.PreservedDestinationPayloadPath ?? ""}");
+    writer.WriteLine($"Type: {(plan.IsDirectory ? "Directory" : "File")}");
+    writer.WriteLine($"DestinationExistedBefore: {plan.DestinationExistedBefore}");
+}
+
+static int RunPreviewOperation(string operation, Action<TextWriter> preview, TextWriter output)
+{
+    try
+    {
+        preview(output);
+        return 0;
+    }
+    catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+    {
+        output.WriteLine($"Preview: {operation}");
+        output.WriteLine("ExactUndo: Unavailable");
+        output.WriteLine($"Reason: {ex.Message}");
+        return 1;
+    }
+}
+
+static void AssertPreview(string operation, Action<TextWriter> preview, params string[] expected)
+{
+    using var output = new StringWriter();
+    int exitCode = RunPreviewOperation(operation, preview, output);
+    string text = output.ToString();
+    if (exitCode != 0)
+    {
+        throw new InvalidOperationException($"Preview smoke failed for {operation}: {text}");
+    }
+
+    foreach (string snippet in expected)
+    {
+        if (text.IndexOf(snippet, StringComparison.Ordinal) < 0)
+        {
+            throw new InvalidOperationException($"Preview smoke for {operation} did not include: {snippet}");
+        }
+    }
+}
 
 static TransactionRecord RunSafeDelete(string root, string path)
 {

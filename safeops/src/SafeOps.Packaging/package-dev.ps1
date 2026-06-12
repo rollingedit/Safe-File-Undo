@@ -172,7 +172,7 @@ try {
 
     Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "SafeOps.ShellExt.dll") -Force
     $packageToolsRoot = Join-Path $publishRoot "tools"
-    foreach ($tool in @("dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-startup.ps1", "unregister-startup.ps1", "install-dev.ps1", "uninstall-dev.ps1")) {
+    foreach ($tool in @("dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install-dev.ps1", "uninstall-dev.ps1")) {
         Copy-PackageDocument -Source (Join-Path $PSScriptRoot $tool) -Destination (Join-Path $packageToolsRoot $tool)
     }
 

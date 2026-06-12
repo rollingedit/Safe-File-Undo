@@ -24,6 +24,7 @@ function Assert-RegistryValue {
         [string]$Name,
 
         [Parameter(Mandatory)]
+        [AllowEmptyString()]
         [string]$Expected
     )
 
@@ -97,6 +98,12 @@ try {
         Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
     }
 
+    $protocolRoot = Join-Path $registryRoot "safeops"
+    Assert-RegistryValue -Path $protocolRoot -Name "(default)" -Expected "URL:SafeOps"
+    Assert-RegistryValue -Path $protocolRoot -Name "URL Protocol" -Expected ""
+    Assert-RegistryValue -Path (Join-Path $protocolRoot "DefaultIcon") -Name "(default)" -Expected "`"$installedExe`",0"
+    Assert-RegistryValue -Path (Join-Path $protocolRoot "shell\open\command") -Name "(default)" -Expected "`"$installedExe`" --handle-notification `"%1`""
+
     Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedExe`" --tray"
 
     & $uninstallScript `
@@ -110,7 +117,8 @@ try {
     foreach ($removedPath in @(
         (Join-Path $registryRoot "*\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shell\SafeOps"),
-        (Join-Path $registryRoot "CLSID\$clsid")
+        (Join-Path $registryRoot "CLSID\$clsid"),
+        (Join-Path $registryRoot "safeops")
     )) {
         if (Test-Path $removedPath) {
             throw "Developer uninstall left registry key behind: $removedPath"

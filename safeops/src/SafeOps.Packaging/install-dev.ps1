@@ -38,6 +38,10 @@ $installedShellDll = Join-Path $InstallRoot "SafeOps.ShellExt.dll"
     -ShellDll $installedShellDll `
     -RegistryRoot $RegistryRoot
 
+& (Join-Path $PSScriptRoot "register-protocol.ps1") `
+    -SafeOpsExe $installedExe `
+    -RegistryRoot $RegistryRoot
+
 if (-not $NoStartup) {
     & (Join-Path $PSScriptRoot "register-startup.ps1") `
         -SafeOpsExe $installedExe `

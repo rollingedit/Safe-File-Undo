@@ -44,7 +44,7 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-d
 
 The package is written under `artifacts/`, which is ignored by Git. This is not signed and is not the final production installer.
 
-The developer package includes the shell and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
+The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
 Install the developer package locally:
 
@@ -58,7 +58,7 @@ Uninstall the developer package:
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/uninstall-dev.ps1
 ```
 
-The developer install flow copies the package to `%LocalAppData%\SafeOps\App`, registers the per-user Explorer command, and writes a per-user startup entry that runs `SafeOps.exe --tray`. It is still not a signed production installer.
+The developer install flow copies the package to `%LocalAppData%\SafeOps\App`, registers the per-user Explorer command, registers the `safeops://` protocol for notification actions, and writes a per-user startup entry that runs `SafeOps.exe --tray`. It is still not a signed production installer.
 
 Skip developer startup registration during local install:
 

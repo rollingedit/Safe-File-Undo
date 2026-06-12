@@ -9,6 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 & (Join-Path $PSScriptRoot "dev-unregister-shell.ps1") -RegistryRoot $RegistryRoot
+& (Join-Path $PSScriptRoot "unregister-protocol.ps1") -RegistryRoot $RegistryRoot
 & (Join-Path $PSScriptRoot "unregister-startup.ps1") -RegistryRoot $StartupRegistryRoot
 
 if (-not $KeepFiles -and (Test-Path $InstallRoot)) {

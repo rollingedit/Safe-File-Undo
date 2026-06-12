@@ -1,0 +1,13 @@
+[CmdletBinding()]
+param(
+    [string]$RegistryRoot = "HKCU:\Software\Classes"
+)
+
+$ErrorActionPreference = "Stop"
+
+$protocolRoot = Join-Path $RegistryRoot "safeops"
+if (Test-Path $protocolRoot) {
+    Remove-Item -Path $protocolRoot -Recurse -Force
+}
+
+Write-Host "SafeOps protocol registration removed."

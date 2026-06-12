@@ -38,7 +38,7 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/repair-sh
 
 The repair script validates the expected HKCU development registration values and rewrites them when they are missing or mismatched.
 
-The developer package also includes `tools/install-dev.ps1`, `tools/uninstall-dev.ps1`, `tools/register-startup.ps1`, and `tools/unregister-startup.ps1`. The full verification gate tests these scripts in a temporary install root and isolated HKCU registry sandbox.
+The developer package also includes `tools/install-dev.ps1`, `tools/uninstall-dev.ps1`, `tools/register-protocol.ps1`, `tools/unregister-protocol.ps1`, `tools/register-startup.ps1`, and `tools/unregister-startup.ps1`. The full verification gate tests these scripts in a temporary install root and isolated HKCU registry sandbox.
 
 Check the developer status mode that startup registration runs:
 

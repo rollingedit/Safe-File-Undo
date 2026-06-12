@@ -117,6 +117,30 @@ public sealed class SafeDeleteServiceTests
         Assert.True(File.GetAttributes(source).HasFlag(FileAttributes.ReadOnly));
     }
 
+    [Fact]
+    public void Execute_LongNestedPath_AndUndoRestoresFile()
+    {
+        string root = CreateRoot();
+        string nested = root;
+        for (int index = 0; index < 6; index++)
+        {
+            nested = Path.Combine(nested, $"long-segment-{index:00}-safeops");
+        }
+
+        Directory.CreateDirectory(nested);
+        string source = Path.Combine(nested, "safeops-long-path-file.txt");
+        File.WriteAllText(source, "long path bytes");
+        Assert.True(source.Length > 180);
+        SafeDeleteService service = CreateService(Path.Combine(root, "payload-root"));
+
+        SafeDeletePlan plan = service.Preflight(source);
+        service.Execute(plan);
+        service.Undo(plan);
+
+        Assert.True(File.Exists(source));
+        Assert.Equal("long path bytes", File.ReadAllText(source));
+    }
+
     private static SafeDeleteService CreateService(string payloadRoot)
     {
         return new SafeDeleteService(new PayloadStoreManager(payloadRoot));

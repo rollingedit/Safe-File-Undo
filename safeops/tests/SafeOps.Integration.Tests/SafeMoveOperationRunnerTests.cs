@@ -87,6 +87,81 @@ public sealed class SafeMoveOperationRunnerTests
         Assert.Equal("Failed", storedSteps[1].Status);
     }
 
+    [Fact]
+    public void Recovery_WhenMoveFinishedBeforeStepCommit_CompletesTransactionAndUndoMetadata()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "move recovery");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqliteTransactionItemRepository items, SafeMoveOperationRunner runner) = CreateRunner(root);
+        Guid transactionId = Guid.NewGuid();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        transactions.Upsert(new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.Move,
+            TransactionStatus.Executing,
+            UndoStatus.UnavailableUnsupported,
+            """{"text":"Move recovery"}"""));
+        Guid stepId = Guid.NewGuid();
+        steps.Add(new TransactionStepRecord(stepId, transactionId, 1, "Move", "Started", source, destination, null));
+        File.Move(source, destination);
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items).RecoverMoveAndRenameTransactions());
+
+        Assert.Equal(transactionId, recovered.Id);
+        Assert.Equal(TransactionStatus.Completed, recovered.Status);
+        Assert.Equal(UndoStatus.Available, recovered.UndoStatus);
+        Assert.Equal("Completed", Assert.Single(steps.List(transactionId)).Status);
+        TransactionItemRecord item = Assert.Single(items.List(transactionId));
+        Assert.Equal(source, item.OriginalPath);
+        Assert.Equal(destination, item.CurrentPath);
+        Assert.NotNull(item.SizeAfter);
+
+        var plan = new SafeMovePlan(
+            transactionId,
+            source,
+            destination,
+            false,
+            new FileSnapshot(item.SizeAfter!.Value, item.ModifiedUtcAfter!.Value.UtcDateTime),
+            false,
+            null);
+        TransactionRecord undone = runner.Undo(plan);
+
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal("move recovery", File.ReadAllText(source));
+        Assert.False(File.Exists(destination));
+    }
+
+    [Fact]
+    public void Recovery_WhenMoveUndoFinishedBeforeStepCommit_CompletesUndoTransaction()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "move undo recovery");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SafeMoveOperationRunner runner) = CreateRunner(root);
+        SafeMoveOperationResult result = runner.Run(source, destination);
+        TransactionRecord undoPlanning = TransactionStateMachine.Transition(result.Transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoPlanning);
+        TransactionRecord undoing = TransactionStateMachine.Transition(undoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoing);
+        Guid undoStepId = Guid.NewGuid();
+        steps.Add(new TransactionStepRecord(undoStepId, result.Transaction.Id, 2, "UndoMove", "Started", destination, source, null));
+        File.Move(destination, source);
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, new SqliteTransactionItemRepository(new SafeOpsDatabase(Path.Combine(root, "safeops.db")))).RecoverMoveAndRenameTransactions());
+
+        Assert.Equal(TransactionStatus.Undone, recovered.Status);
+        Assert.Equal(UndoStatus.Undone, recovered.UndoStatus);
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal("Completed", storedSteps[1].Status);
+        Assert.Equal("move undo recovery", File.ReadAllText(source));
+        Assert.False(File.Exists(destination));
+    }
+
     private static (
         SqliteTransactionRepository Transactions,
         SqliteTransactionStepRepository Steps,

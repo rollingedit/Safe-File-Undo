@@ -14,7 +14,7 @@ public static class TransactionStateMachine
             [TransactionStatus.UndoPlanning] = [TransactionStatus.Undoing, TransactionStatus.Invalidated, TransactionStatus.Failed],
             [TransactionStatus.Undoing] = [TransactionStatus.Undone, TransactionStatus.Failed, TransactionStatus.Recovering],
             [TransactionStatus.Failed] = [TransactionStatus.Recovering],
-            [TransactionStatus.Recovering] = [TransactionStatus.Recovered, TransactionStatus.Failed],
+            [TransactionStatus.Recovering] = [TransactionStatus.Recovered, TransactionStatus.Completed, TransactionStatus.Undone, TransactionStatus.Failed],
             [TransactionStatus.Recovered] = [TransactionStatus.Completed, TransactionStatus.Invalidated],
             [TransactionStatus.Expired] = [],
             [TransactionStatus.Invalidated] = [],

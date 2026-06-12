@@ -20,6 +20,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-restart
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-recovery
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-operation-recovery
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --health
@@ -31,6 +32,8 @@ The preview smoke command checks exact source, destination, payload, undo-state,
 Preview commands also accept `--export <path>` to write the displayed preview text to a file.
 
 The application recovery smoke command verifies Windows recovery callback registration and cleanup for the current process.
+
+The operation recovery smoke command simulates interrupted Safe Move execution and undo states, then verifies status mode recovers them.
 
 The native shell extension can be built with Visual Studio Build Tools:
 

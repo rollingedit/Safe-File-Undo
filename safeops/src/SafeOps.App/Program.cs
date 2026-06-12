@@ -405,6 +405,68 @@ if (args is ["--self-test-application-recovery"])
     return;
 }
 
+if (args is ["--self-test-operation-recovery"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.OperationRecoverySmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string executionSource = Path.Combine(root, "execution-source.txt");
+    string executionDestination = Path.Combine(root, "execution-destination.txt");
+    File.WriteAllText(executionSource, "execution recovery");
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, _) = CreateRepositories(root);
+
+    Guid executionTransactionId = Guid.NewGuid();
+    DateTimeOffset now = DateTimeOffset.UtcNow;
+    transactions.Upsert(new TransactionRecord(
+        executionTransactionId,
+        now,
+        now,
+        OperationType.Move,
+        TransactionStatus.Executing,
+        UndoStatus.UnavailableUnsupported,
+        """{"text":"Move execution recovery"}"""));
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), executionTransactionId, 1, "Move", "Started", executionSource, executionDestination, null));
+    File.Move(executionSource, executionDestination);
+
+    using var executionOutput = new StringWriter();
+    int executionExit = RunStatusMode(root, executionOutput);
+    TransactionRecord executionRecovered = transactions.Get(executionTransactionId)
+        ?? throw new InvalidOperationException("Operation recovery smoke lost execution transaction.");
+    if (executionExit != 0 ||
+        executionRecovered.Status != TransactionStatus.Completed ||
+        executionRecovered.UndoStatus != UndoStatus.Available ||
+        executionOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Operation recovery smoke did not recover moved execution state.");
+    }
+
+    string undoSource = Path.Combine(root, "undo-source.txt");
+    string undoDestination = Path.Combine(root, "undo-destination.txt");
+    File.WriteAllText(undoSource, "undo recovery");
+    TransactionRecord moved = RunSafeMove(root, undoSource, undoDestination);
+    TransactionRecord undoPlanning = TransactionStateMachine.Transition(moved, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+    transactions.Upsert(undoPlanning);
+    TransactionRecord undoing = TransactionStateMachine.Transition(undoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+    transactions.Upsert(undoing);
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), moved.Id, 2, "UndoMove", "Started", undoDestination, undoSource, null));
+    File.Move(undoDestination, undoSource);
+
+    using var undoOutput = new StringWriter();
+    int undoExit = RunStatusMode(root, undoOutput);
+    TransactionRecord undoRecovered = transactions.Get(moved.Id)
+        ?? throw new InvalidOperationException("Operation recovery smoke lost undo transaction.");
+    if (undoExit != 0 ||
+        undoRecovered.Status != TransactionStatus.Undone ||
+        undoRecovered.UndoStatus != UndoStatus.Undone ||
+        undoOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Operation recovery smoke did not recover moved undo state.");
+    }
+
+    Console.WriteLine("SafeOps operation recovery smoke passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 if (args is ["--self-test-cli-operations"])
 {
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.CliSmoke", Guid.NewGuid().ToString("N"));
@@ -1619,6 +1681,9 @@ static IReadOnlyList<HealthCheckResult> RunHealthCheck(string root, DateTimeOffs
     RunRetentionSweep(root, nowUtc);
     var healthEvents = new SqliteHealthEventRepository(database);
     var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var items = new SqliteTransactionItemRepository(database);
+    new OperationRecoveryService(transactions, steps, items).RecoverMoveAndRenameTransactions();
     var checker = new SafeOpsHealthChecker(database, healthEvents, transactions, GetPayloadRoot(root));
     return checker.Run(nowUtc);
 }

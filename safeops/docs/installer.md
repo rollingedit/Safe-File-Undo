@@ -37,3 +37,19 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-d
 ```
 
 The package is written under `artifacts/`, which is ignored by Git. This is not signed and is not the final production installer.
+
+## Signing Readiness
+
+Check that package artifacts are present and signable:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CheckOnly
+```
+
+Sign with a certificate thumbprint:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CertificateThumbprint <thumbprint>
+```
+
+Production release must use real code signing. The check-only mode does not make artifacts shippable.

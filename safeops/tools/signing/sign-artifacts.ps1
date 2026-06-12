@@ -10,6 +10,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $packagePath = Join-Path $repoRoot $PackageRoot
 $checksumsPath = Join-Path $repoRoot "artifacts\SHA256SUMS.txt"
+$symbolsPath = Join-Path $repoRoot "artifacts\SafeOps-win-x64-symbols.zip"
 
 if (-not (Test-Path $packagePath)) {
     throw "Package root was not found: $packagePath. Run safeops/src/SafeOps.Packaging/package-dev.ps1 first."
@@ -17,6 +18,10 @@ if (-not (Test-Path $packagePath)) {
 
 if (-not (Test-Path $checksumsPath)) {
     throw "SHA256 checksums were not found: $checksumsPath."
+}
+
+if (-not (Test-Path $symbolsPath)) {
+    throw "Symbols archive was not found: $symbolsPath."
 }
 
 $signTargets = Get-ChildItem -Path $packagePath -File -Recurse |
@@ -30,6 +35,7 @@ if ($signTargets.Count -eq 0) {
 if ($CheckOnly) {
     Write-Host "Signing readiness check passed."
     Write-Host "Signable binaries: $($signTargets.Count)"
+    Write-Host "Symbols: $symbolsPath"
     Write-Host "Checksums: $checksumsPath"
     return
 }

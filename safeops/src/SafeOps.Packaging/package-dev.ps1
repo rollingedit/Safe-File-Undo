@@ -14,6 +14,7 @@ $outputRootPath = Join-Path $repoRoot $OutputRoot
 $publishRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
 $releaseNotesPath = Join-Path $publishRoot "RELEASE_NOTES.txt"
+$symbolsArchivePath = Join-Path $outputRootPath "SafeOps-$Runtime-symbols.zip"
 
 function Invoke-Native {
     param(
@@ -101,6 +102,42 @@ function Write-ReleaseNotes {
     Set-Content -Path $Destination -Value $lines
 }
 
+function New-SymbolsArchive {
+    param(
+        [Parameter(Mandatory)]
+        [string]$PackageRoot,
+
+        [Parameter(Mandatory)]
+        [string]$Destination
+    )
+
+    $symbols = Get-ChildItem -Path $PackageRoot -File -Recurse -Filter *.pdb | Sort-Object FullName
+    if ($symbols.Count -eq 0) {
+        throw "No PDB symbol files were found under package root: $PackageRoot"
+    }
+
+    $symbolsRoot = Join-Path (Split-Path -Parent $Destination) "symbols-staging"
+    if (Test-Path $symbolsRoot) {
+        Remove-Item -LiteralPath $symbolsRoot -Recurse -Force
+    }
+
+    New-Item -ItemType Directory -Path $symbolsRoot -Force | Out-Null
+    foreach ($symbol in $symbols) {
+        $packageRootFull = (Resolve-Path $PackageRoot).Path.TrimEnd('\')
+        $relative = $symbol.FullName.Substring($packageRootFull.Length).TrimStart('\')
+        $target = Join-Path $symbolsRoot $relative
+        New-Item -ItemType Directory -Path (Split-Path -Parent $target) -Force | Out-Null
+        Copy-Item -LiteralPath $symbol.FullName -Destination $target -Force
+    }
+
+    if (Test-Path $Destination) {
+        Remove-Item -LiteralPath $Destination -Force
+    }
+
+    Compress-Archive -Path (Join-Path $symbolsRoot "*") -DestinationPath $Destination -Force
+    Remove-Item -LiteralPath $symbolsRoot -Recurse -Force
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Join-Path $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 if (-not (Test-Path $msbuild)) {
@@ -109,6 +146,10 @@ if (-not (Test-Path $msbuild)) {
 
 if (Test-Path $publishRoot) {
     Remove-Item -LiteralPath $publishRoot -Recurse -Force
+}
+
+if (Test-Path $symbolsArchivePath) {
+    Remove-Item -LiteralPath $symbolsArchivePath -Force
 }
 
 New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
@@ -133,8 +174,12 @@ try {
     }
 
     Write-ReleaseNotes -Destination $releaseNotesPath -Runtime $Runtime -Configuration $Configuration
+    New-SymbolsArchive -PackageRoot $publishRoot -Destination $symbolsArchivePath
 
-    $files = Get-ChildItem -Path $publishRoot -File -Recurse | Sort-Object FullName
+    $files = @(
+        Get-ChildItem -Path $publishRoot -File -Recurse
+        Get-Item -LiteralPath $symbolsArchivePath
+    ) | Sort-Object FullName
     $lines = foreach ($file in $files) {
         $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName
         $relative = Resolve-Path -Relative $file.FullName
@@ -145,6 +190,7 @@ try {
     Set-Content -Path $checksumsPath -Value $lines
 
     Write-Host "SafeOps dev package created: $publishRoot"
+    Write-Host "Symbols: $symbolsArchivePath"
     Write-Host "Checksums: $checksumsPath"
 }
 finally {

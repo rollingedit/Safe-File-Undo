@@ -1,0 +1,33 @@
+# Local planning / agent handoff files. These may contain private context.
+plan.md
+todo.md
+changelog.md
+agents.md
+AGENTS.md
+
+# Build outputs
+bin/
+obj/
+out/
+artifacts/
+TestResults/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDE/editor
+.vs/
+.vscode/
+.idea/
+
+# Logs and local runtime data
+*.log
+*.dmp
+*.etl
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

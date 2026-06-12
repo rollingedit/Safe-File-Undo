@@ -67,6 +67,56 @@ public sealed class SafeDeleteServiceTests
         Assert.Throws<NotSupportedException>(() => service.Preflight(Path.Combine(CreateRoot(), "missing.txt")));
     }
 
+    [Fact]
+    public void Execute_UnicodeFileName_AndUndoRestoresFile()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "safeops-unicode-नमस्ते-例.txt");
+        File.WriteAllText(source, "unicode bytes");
+        SafeDeleteService service = CreateService(Path.Combine(root, "payload-root"));
+
+        SafeDeletePlan plan = service.Preflight(source);
+        service.Execute(plan);
+        service.Undo(plan);
+
+        Assert.True(File.Exists(source));
+        Assert.Equal("unicode bytes", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public void Execute_HiddenFile_AndUndoRestoresHiddenAttribute()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "hidden.txt");
+        File.WriteAllText(source, "hidden bytes");
+        File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.Hidden);
+        SafeDeleteService service = CreateService(Path.Combine(root, "payload-root"));
+
+        SafeDeletePlan plan = service.Preflight(source);
+        service.Execute(plan);
+        service.Undo(plan);
+
+        Assert.True(File.Exists(source));
+        Assert.True(File.GetAttributes(source).HasFlag(FileAttributes.Hidden));
+    }
+
+    [Fact]
+    public void Execute_ReadOnlyFile_AndUndoRestoresReadOnlyAttribute()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "readonly.txt");
+        File.WriteAllText(source, "readonly bytes");
+        File.SetAttributes(source, File.GetAttributes(source) | FileAttributes.ReadOnly);
+        SafeDeleteService service = CreateService(Path.Combine(root, "payload-root"));
+
+        SafeDeletePlan plan = service.Preflight(source);
+        service.Execute(plan);
+        service.Undo(plan);
+
+        Assert.True(File.Exists(source));
+        Assert.True(File.GetAttributes(source).HasFlag(FileAttributes.ReadOnly));
+    }
+
     private static SafeDeleteService CreateService(string payloadRoot)
     {
         return new SafeDeleteService(new PayloadStoreManager(payloadRoot));

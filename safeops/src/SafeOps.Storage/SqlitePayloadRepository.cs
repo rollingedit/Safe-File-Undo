@@ -49,6 +49,20 @@ public sealed class SqlitePayloadRepository : IPayloadRepository
         return reader.Read() ? ReadPayload(reader) : null;
     }
 
+    public IReadOnlyList<PayloadRecord> ListByTransaction(Guid transactionId)
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, transaction_id, path, bytes, created_at_utc, expires_at_utc, pinned, status
+            FROM payloads
+            WHERE transaction_id = $transactionId
+            ORDER BY created_at_utc;
+            """;
+        command.Parameters.AddWithValue("$transactionId", transactionId.ToString("D"));
+        return ReadAll(command);
+    }
+
     public IReadOnlyList<PayloadRecord> ListPurgeCandidates(DateTimeOffset nowUtc)
     {
         using SqliteConnection connection = _database.OpenConnection();

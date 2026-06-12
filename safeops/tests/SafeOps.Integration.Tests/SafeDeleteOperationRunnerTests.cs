@@ -1,0 +1,58 @@
+using SafeOps.Core;
+using SafeOps.FileSystem;
+using SafeOps.Operations;
+using SafeOps.Storage;
+
+namespace SafeOps.Integration.Tests;
+
+public sealed class SafeDeleteOperationRunnerTests
+{
+    [Fact]
+    public void Run_DeletesFileAndPersistsTransactionStepAndPayload()
+    {
+        string root = CreateRoot();
+        string databasePath = Path.Combine(root, "safeops.db");
+        string payloadRoot = Path.Combine(root, "payload-root");
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "journaled delete");
+
+        var database = new SafeOpsDatabase(databasePath);
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var runner = new SafeDeleteOperationRunner(
+            new SafeDeleteService(new PayloadStoreManager(payloadRoot)),
+            transactions,
+            steps,
+            payloads);
+
+        SafeDeleteOperationResult result = runner.Run(source);
+
+        Assert.False(File.Exists(source));
+        Assert.True(File.Exists(result.Plan.PayloadPath));
+
+        TransactionRecord? storedTransaction = transactions.Get(result.Transaction.Id);
+        Assert.NotNull(storedTransaction);
+        Assert.Equal(TransactionStatus.Completed, storedTransaction.Status);
+        Assert.Equal(UndoStatus.Available, storedTransaction.UndoStatus);
+
+        TransactionStepRecord step = Assert.Single(steps.List(result.Transaction.Id));
+        Assert.Equal("MoveToPayload", step.StepType);
+        Assert.Equal("Completed", step.Status);
+        Assert.Equal(source, step.FromPath);
+        Assert.Equal(result.Plan.PayloadPath, step.PayloadPath);
+
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        Assert.Equal(result.Plan.PayloadPath, payload.Path);
+        Assert.Equal("Active", payload.Status);
+        Assert.Equal(new FileInfo(result.Plan.PayloadPath).Length, payload.Bytes);
+    }
+
+    private static string CreateRoot()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
+}

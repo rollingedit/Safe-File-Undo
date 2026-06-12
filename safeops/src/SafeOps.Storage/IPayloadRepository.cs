@@ -8,6 +8,8 @@ public interface IPayloadRepository
 
     PayloadRecord? Get(Guid id);
 
+    IReadOnlyList<PayloadRecord> ListByTransaction(Guid transactionId);
+
     IReadOnlyList<PayloadRecord> ListPurgeCandidates(DateTimeOffset nowUtc);
 
     long GetUnpinnedActiveBytes();

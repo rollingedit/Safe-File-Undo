@@ -1,0 +1,80 @@
+using SafeOps.Core;
+using SafeOps.FileSystem;
+using SafeOps.Storage;
+
+namespace SafeOps.Operations;
+
+public sealed class SafeDeleteOperationRunner
+{
+    private readonly SafeDeleteService _safeDelete;
+    private readonly ITransactionRepository _transactions;
+    private readonly ITransactionStepRepository _steps;
+    private readonly IPayloadRepository _payloads;
+    private readonly TimeProvider _timeProvider;
+
+    public SafeDeleteOperationRunner(
+        SafeDeleteService safeDelete,
+        ITransactionRepository transactions,
+        ITransactionStepRepository steps,
+        IPayloadRepository payloads,
+        TimeProvider? timeProvider = null)
+    {
+        _safeDelete = safeDelete;
+        _transactions = transactions;
+        _steps = steps;
+        _payloads = payloads;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public SafeDeleteOperationResult Run(string path)
+    {
+        DateTimeOffset now = _timeProvider.GetUtcNow();
+        SafeDeletePlan plan = _safeDelete.Preflight(path);
+        var transaction = new TransactionRecord(
+            plan.TransactionId,
+            now,
+            now,
+            OperationType.Delete,
+            TransactionStatus.Preflighted,
+            UndoStatus.UnavailableUnsupported,
+            $$"""{"text":"Delete {{EscapeJson(plan.OriginalPath)}}"}""");
+        _transactions.Upsert(transaction);
+
+        Guid stepId = Guid.NewGuid();
+        _steps.Add(new TransactionStepRecord(
+            stepId,
+            plan.TransactionId,
+            1,
+            "MoveToPayload",
+            "Pending",
+            plan.OriginalPath,
+            null,
+            plan.PayloadPath));
+
+        transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Executing, _timeProvider.GetUtcNow());
+        _transactions.Upsert(transaction);
+        _steps.UpdateStatus(stepId, "Started");
+
+        _safeDelete.Execute(plan);
+
+        _steps.UpdateStatus(stepId, "Completed");
+        _payloads.Upsert(new PayloadRecord(
+            Guid.NewGuid(),
+            plan.TransactionId,
+            plan.PayloadPath,
+            plan.Bytes,
+            _timeProvider.GetUtcNow(),
+            _timeProvider.GetUtcNow().Add(RetentionSettings.Default.PayloadRetention),
+            false,
+            "Active"));
+
+        transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Completed, _timeProvider.GetUtcNow());
+        _transactions.Upsert(transaction);
+        return new SafeDeleteOperationResult(transaction, plan);
+    }
+
+    private static string EscapeJson(string value)
+    {
+        return value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    }
+}

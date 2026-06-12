@@ -1,0 +1,15 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\SafeOps.Core\SafeOps.Core.csproj" />
+    <ProjectReference Include="..\SafeOps.FileSystem\SafeOps.FileSystem.csproj" />
+    <ProjectReference Include="..\SafeOps.Storage\SafeOps.Storage.csproj" />
+  </ItemGroup>
+
+  <PropertyGroup>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+</Project>

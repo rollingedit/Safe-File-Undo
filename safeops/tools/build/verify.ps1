@@ -88,6 +88,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-move }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-copy }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-replace }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
 
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")
     try {

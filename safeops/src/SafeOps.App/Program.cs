@@ -283,6 +283,53 @@ if (args is ["--self-test-journaled-replace"])
     return;
 }
 
+if (args is ["--self-test-journaled-rename"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.JournaledRenameSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string source = Path.Combine(root, "rename-source.txt");
+    string destination = Path.Combine(root, "rename-destination.txt");
+    File.WriteAllText(source, "journaled rename bytes");
+
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var runner = new SafeRenameOperationRunner(
+        new SafeRenameService(),
+        transactions,
+        steps);
+
+    SafeRenameOperationResult result = runner.Run(source, "rename-destination.txt");
+    if (File.ReadAllText(destination) != "journaled rename bytes")
+    {
+        throw new InvalidOperationException("Journaled rename smoke did not rename the source.");
+    }
+
+    runner.Undo(result.Plan);
+
+    TransactionRecord transaction = transactions.Get(result.Transaction.Id)
+        ?? throw new InvalidOperationException("Journaled rename smoke transaction was not persisted.");
+    if (transaction.Status != TransactionStatus.Undone || transaction.UndoStatus != UndoStatus.Undone)
+    {
+        throw new InvalidOperationException($"Journaled rename smoke ended in {transaction.Status}/{transaction.UndoStatus}.");
+    }
+
+    if (transaction.OperationType != OperationType.Rename || steps.List(transaction.Id).Count != 2)
+    {
+        throw new InvalidOperationException("Journaled rename smoke did not persist rename transaction and steps.");
+    }
+
+    if (File.ReadAllText(source) != "journaled rename bytes" || File.Exists(destination))
+    {
+        throw new InvalidOperationException("Journaled rename smoke did not restore the original source name.");
+    }
+
+    Console.WriteLine("SafeOps journaled rename smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps never guesses what undo will do.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");

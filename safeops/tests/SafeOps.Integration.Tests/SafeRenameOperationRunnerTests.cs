@@ -1,0 +1,77 @@
+using SafeOps.Core;
+using SafeOps.FileSystem;
+using SafeOps.Operations;
+using SafeOps.Storage;
+
+namespace SafeOps.Integration.Tests;
+
+public sealed class SafeRenameOperationRunnerTests
+{
+    [Fact]
+    public void Run_RenamesFileAndPersistsTransactionAndStep()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "renamed.txt");
+        File.WriteAllText(source, "journaled rename");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeRenameOperationRunner runner) = CreateRunner(root);
+
+        SafeRenameOperationResult result = runner.Run(source, "renamed.txt");
+
+        Assert.False(File.Exists(source));
+        Assert.Equal("journaled rename", File.ReadAllText(destination));
+        TransactionRecord? storedTransaction = transactions.Get(result.Transaction.Id);
+        Assert.NotNull(storedTransaction);
+        Assert.Equal(OperationType.Rename, storedTransaction.OperationType);
+        Assert.Equal(TransactionStatus.Completed, storedTransaction.Status);
+        Assert.Equal(UndoStatus.Available, storedTransaction.UndoStatus);
+
+        TransactionStepRecord step = Assert.Single(steps.List(result.Transaction.Id));
+        Assert.Equal("Rename", step.StepType);
+        Assert.Equal("Completed", step.Status);
+        Assert.Equal(source, step.FromPath);
+        Assert.Equal(destination, step.ToPath);
+    }
+
+    [Fact]
+    public void Undo_RestoresOriginalNameAndPersistsUndoStep()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "renamed.txt");
+        File.WriteAllText(source, "journaled rename undo");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeRenameOperationRunner runner) = CreateRunner(root);
+        SafeRenameOperationResult result = runner.Run(source, "renamed.txt");
+
+        TransactionRecord undone = runner.Undo(result.Plan);
+
+        Assert.Equal("journaled rename undo", File.ReadAllText(source));
+        Assert.False(File.Exists(destination));
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal(UndoStatus.Undone, undone.UndoStatus);
+
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal(2, storedSteps.Count);
+        Assert.Equal("UndoRename", storedSteps[1].StepType);
+        Assert.Equal("Completed", storedSteps[1].Status);
+        Assert.Equal(destination, storedSteps[1].FromPath);
+        Assert.Equal(source, storedSteps[1].ToPath);
+        Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
+    }
+
+    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SafeRenameOperationRunner Runner) CreateRunner(string root)
+    {
+        var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        return (transactions, steps, new SafeRenameOperationRunner(new SafeRenameService(), transactions, steps));
+    }
+
+    private static string CreateRoot()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
+}

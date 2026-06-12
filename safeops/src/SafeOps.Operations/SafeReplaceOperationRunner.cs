@@ -11,19 +11,22 @@ public sealed class SafeReplaceOperationRunner
     private readonly ITransactionStepRepository _steps;
     private readonly IPayloadRepository _payloads;
     private readonly TimeProvider _timeProvider;
+    private readonly RetentionSettings _retentionSettings;
 
     public SafeReplaceOperationRunner(
         SafeReplaceService safeReplace,
         ITransactionRepository transactions,
         ITransactionStepRepository steps,
         IPayloadRepository payloads,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        RetentionSettings? retentionSettings = null)
     {
         _safeReplace = safeReplace;
         _transactions = transactions;
         _steps = steps;
         _payloads = payloads;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _retentionSettings = retentionSettings ?? RetentionSettings.Default;
     }
 
     public SafeReplaceOperationResult Run(string replacementPath, string destinationPath)
@@ -39,6 +42,14 @@ public sealed class SafeReplaceOperationRunner
             UndoStatus.UnavailableUnsupported,
             $$"""{"text":"Replace {{EscapeJson(plan.DestinationPath)}} with {{EscapeJson(plan.SourcePath)}}"}""");
         _transactions.Upsert(transaction);
+
+        long preservedDestinationBytes = GetPathBytes(plan.DestinationPath);
+        if (!new RetentionManager(_payloads, _transactions).IsWithinQuota(preservedDestinationBytes, _retentionSettings))
+        {
+            transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.NonReversible, _timeProvider.GetUtcNow());
+            _transactions.Upsert(transaction);
+            throw new InvalidOperationException("SafeOps cannot preserve the existing destination because the payload quota would be exceeded.");
+        }
 
         Guid preserveStepId = Guid.NewGuid();
         _steps.Add(new TransactionStepRecord(
@@ -138,9 +149,7 @@ public sealed class SafeReplaceOperationRunner
             throw new InvalidOperationException("Replace requires a preserved destination payload path.");
         }
 
-        long bytes = File.Exists(plan.PreservedDestinationPayloadPath)
-            ? new FileInfo(plan.PreservedDestinationPayloadPath).Length
-            : 0;
+        long bytes = GetPathBytes(plan.PreservedDestinationPayloadPath);
         _payloads.Upsert(new PayloadRecord(
             Guid.NewGuid(),
             plan.TransactionId,
@@ -155,5 +164,21 @@ public sealed class SafeReplaceOperationRunner
     private static string EscapeJson(string value)
     {
         return value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    }
+
+    private static long GetPathBytes(string path)
+    {
+        if (File.Exists(path))
+        {
+            return new FileInfo(path).Length;
+        }
+
+        if (Directory.Exists(path))
+        {
+            return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)
+                .Sum(file => new FileInfo(file).Length);
+        }
+
+        return 0;
     }
 }

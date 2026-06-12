@@ -11,19 +11,22 @@ public sealed class SafeCopyOperationRunner
     private readonly ITransactionStepRepository _steps;
     private readonly IPayloadRepository _payloads;
     private readonly TimeProvider _timeProvider;
+    private readonly RetentionSettings _retentionSettings;
 
     public SafeCopyOperationRunner(
         SafeCopyService safeCopy,
         ITransactionRepository transactions,
         ITransactionStepRepository steps,
         IPayloadRepository payloads,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        RetentionSettings? retentionSettings = null)
     {
         _safeCopy = safeCopy;
         _transactions = transactions;
         _steps = steps;
         _payloads = payloads;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _retentionSettings = retentionSettings ?? RetentionSettings.Default;
     }
 
     public SafeCopyOperationResult Run(string sourcePath, string destinationPath)
@@ -39,6 +42,14 @@ public sealed class SafeCopyOperationRunner
             UndoStatus.UnavailableUnsupported,
             $$"""{"text":"Copy {{EscapeJson(plan.SourcePath)}} to {{EscapeJson(plan.DestinationPath)}}"}""");
         _transactions.Upsert(transaction);
+
+        long preservedDestinationBytes = plan.DestinationExistedBefore ? GetPathBytes(plan.DestinationPath) : 0;
+        if (preservedDestinationBytes > 0 && !new RetentionManager(_payloads, _transactions).IsWithinQuota(preservedDestinationBytes, _retentionSettings))
+        {
+            transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.NonReversible, _timeProvider.GetUtcNow());
+            _transactions.Upsert(transaction);
+            throw new InvalidOperationException("SafeOps cannot preserve the existing destination because the payload quota would be exceeded.");
+        }
 
         int stepOrder = 1;
         Guid? preserveStepId = null;
@@ -155,9 +166,7 @@ public sealed class SafeCopyOperationRunner
             throw new InvalidOperationException("Overwrite copy did not produce a preserved destination payload path.");
         }
 
-        long bytes = File.Exists(plan.PreservedDestinationPayloadPath)
-            ? new FileInfo(plan.PreservedDestinationPayloadPath).Length
-            : 0;
+        long bytes = GetPathBytes(plan.PreservedDestinationPayloadPath);
         _payloads.Upsert(new PayloadRecord(
             Guid.NewGuid(),
             plan.TransactionId,
@@ -172,5 +181,21 @@ public sealed class SafeCopyOperationRunner
     private static string EscapeJson(string value)
     {
         return value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    }
+
+    private static long GetPathBytes(string path)
+    {
+        if (File.Exists(path))
+        {
+            return new FileInfo(path).Length;
+        }
+
+        if (Directory.Exists(path))
+        {
+            return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)
+                .Sum(file => new FileInfo(file).Length);
+        }
+
+        return 0;
     }
 }

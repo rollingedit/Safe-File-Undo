@@ -111,7 +111,32 @@ public sealed class SafeCopyOperationRunnerTests
         Assert.Equal("Failed", storedSteps[1].Status);
     }
 
-    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeCopyOperationRunner Runner) CreateRunner(string root)
+    [Fact]
+    public void Run_OverwriteWhenPayloadQuotaWouldBeExceeded_MarksNonReversibleAndDoesNotCopy()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "new bytes");
+        File.WriteAllText(destination, "original bytes");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(
+            root,
+            new RetentionSettings(TimeSpan.FromDays(30), 1));
+
+        Assert.Throws<InvalidOperationException>(() => runner.Run(source, destination));
+
+        Assert.Equal("new bytes", File.ReadAllText(source));
+        Assert.Equal("original bytes", File.ReadAllText(destination));
+        TransactionRecord stored = Assert.Single(transactions.ListRecent(10));
+        Assert.Equal(TransactionStatus.NonReversible, stored.Status);
+        Assert.Equal(UndoStatus.NonReversible, stored.UndoStatus);
+        Assert.Empty(steps.List(stored.Id));
+        Assert.Empty(payloads.ListByTransaction(stored.Id));
+    }
+
+    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeCopyOperationRunner Runner) CreateRunner(
+        string root,
+        RetentionSettings? retentionSettings = null)
     {
         var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
         database.Migrate();
@@ -122,7 +147,8 @@ public sealed class SafeCopyOperationRunnerTests
             new SafeCopyService(new PayloadStoreManager(Path.Combine(root, "payload-root"))),
             transactions,
             steps,
-            payloads);
+            payloads,
+            retentionSettings: retentionSettings);
         return (transactions, steps, payloads, runner);
     }
 

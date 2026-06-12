@@ -119,6 +119,37 @@ public sealed class SafeDeleteOperationRunnerTests
         Assert.Equal("Failed", storedSteps[1].Status);
     }
 
+    [Fact]
+    public void Run_WhenPayloadQuotaWouldBeExceeded_MarksNonReversibleAndDoesNotDelete()
+    {
+        string root = CreateRoot();
+        string databasePath = Path.Combine(root, "safeops.db");
+        string payloadRoot = Path.Combine(root, "payload-root");
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "too large");
+
+        var database = new SafeOpsDatabase(databasePath);
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var runner = new SafeDeleteOperationRunner(
+            new SafeDeleteService(new PayloadStoreManager(payloadRoot)),
+            transactions,
+            steps,
+            payloads,
+            retentionSettings: new RetentionSettings(TimeSpan.FromDays(30), 1));
+
+        Assert.Throws<InvalidOperationException>(() => runner.Run(source));
+
+        Assert.Equal("too large", File.ReadAllText(source));
+        TransactionRecord stored = Assert.Single(transactions.ListRecent(10));
+        Assert.Equal(TransactionStatus.NonReversible, stored.Status);
+        Assert.Equal(UndoStatus.NonReversible, stored.UndoStatus);
+        Assert.Empty(steps.List(stored.Id));
+        Assert.Empty(payloads.ListByTransaction(stored.Id));
+    }
+
     private static string CreateRoot()
     {
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));

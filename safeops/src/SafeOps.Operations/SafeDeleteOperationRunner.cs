@@ -11,19 +11,22 @@ public sealed class SafeDeleteOperationRunner
     private readonly ITransactionStepRepository _steps;
     private readonly IPayloadRepository _payloads;
     private readonly TimeProvider _timeProvider;
+    private readonly RetentionSettings _retentionSettings;
 
     public SafeDeleteOperationRunner(
         SafeDeleteService safeDelete,
         ITransactionRepository transactions,
         ITransactionStepRepository steps,
         IPayloadRepository payloads,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        RetentionSettings? retentionSettings = null)
     {
         _safeDelete = safeDelete;
         _transactions = transactions;
         _steps = steps;
         _payloads = payloads;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _retentionSettings = retentionSettings ?? RetentionSettings.Default;
     }
 
     public SafeDeleteOperationResult Run(string path)
@@ -39,6 +42,13 @@ public sealed class SafeDeleteOperationRunner
             UndoStatus.UnavailableUnsupported,
             $$"""{"text":"Delete {{EscapeJson(plan.OriginalPath)}}"}""");
         _transactions.Upsert(transaction);
+
+        if (!new RetentionManager(_payloads, _transactions).IsWithinQuota(plan.Bytes, _retentionSettings))
+        {
+            transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.NonReversible, _timeProvider.GetUtcNow());
+            _transactions.Upsert(transaction);
+            throw new InvalidOperationException("SafeOps cannot create an exact undo payload because the payload quota would be exceeded.");
+        }
 
         Guid stepId = Guid.NewGuid();
         _steps.Add(new TransactionStepRecord(

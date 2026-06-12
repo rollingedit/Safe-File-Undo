@@ -87,7 +87,32 @@ public sealed class SafeReplaceOperationRunnerTests
         Assert.Equal("Failed", storedSteps[2].Status);
     }
 
-    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeReplaceOperationRunner Runner) CreateRunner(string root)
+    [Fact]
+    public void Run_WhenPayloadQuotaWouldBeExceeded_MarksNonReversibleAndDoesNotReplace()
+    {
+        string root = CreateRoot();
+        string replacement = Path.Combine(root, "replacement.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(replacement, "replacement bytes");
+        File.WriteAllText(destination, "original bytes");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeReplaceOperationRunner runner) = CreateRunner(
+            root,
+            new RetentionSettings(TimeSpan.FromDays(30), 1));
+
+        Assert.Throws<InvalidOperationException>(() => runner.Run(replacement, destination));
+
+        Assert.Equal("replacement bytes", File.ReadAllText(replacement));
+        Assert.Equal("original bytes", File.ReadAllText(destination));
+        TransactionRecord stored = Assert.Single(transactions.ListRecent(10));
+        Assert.Equal(TransactionStatus.NonReversible, stored.Status);
+        Assert.Equal(UndoStatus.NonReversible, stored.UndoStatus);
+        Assert.Empty(steps.List(stored.Id));
+        Assert.Empty(payloads.ListByTransaction(stored.Id));
+    }
+
+    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeReplaceOperationRunner Runner) CreateRunner(
+        string root,
+        RetentionSettings? retentionSettings = null)
     {
         var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
         database.Migrate();
@@ -98,7 +123,8 @@ public sealed class SafeReplaceOperationRunnerTests
             new SafeReplaceService(new PayloadStoreManager(Path.Combine(root, "payload-root"))),
             transactions,
             steps,
-            payloads);
+            payloads,
+            retentionSettings: retentionSettings);
         return (transactions, steps, payloads, runner);
     }
 

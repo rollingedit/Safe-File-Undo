@@ -37,6 +37,21 @@ function Assert-RegistryValue {
     }
 }
 
+function Invoke-InstalledSafeOps {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Exe,
+
+        [Parameter(Mandatory)]
+        [string[]]$Arguments
+    )
+
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installed SafeOps command failed with exit code ${LASTEXITCODE}: $Exe $($Arguments -join ' ')"
+    }
+}
+
 if (-not (Test-Path $installScript)) {
     throw "Packaged install script was not found: $installScript"
 }
@@ -54,9 +69,18 @@ try {
 
     $installedExe = Join-Path $installRoot "SafeOps.exe"
     $installedShellDll = Join-Path $installRoot "SafeOps.ShellExt.dll"
-    if (-not (Test-Path $installedExe) -or -not (Test-Path $installedShellDll)) {
-        throw "Developer install did not copy SafeOps binaries to $installRoot"
+    $installedNotificationsDll = Join-Path $installRoot "SafeOps.Notifications.dll"
+    if (-not (Test-Path $installedExe) -or -not (Test-Path $installedShellDll) -or -not (Test-Path $installedNotificationsDll)) {
+        throw "Developer install did not copy required SafeOps binaries to $installRoot"
     }
+
+    $installedPlatformDoc = Join-Path $installRoot "docs\platform.md"
+    if (-not (Test-Path $installedPlatformDoc)) {
+        throw "Developer install did not copy platform documentation to $installedPlatformDoc"
+    }
+
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
 
     $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"
     $inproc = Join-Path $clsidRoot "InprocServer32"

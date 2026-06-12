@@ -67,6 +67,18 @@ if (args is ["--unregister-application-restart"])
     return;
 }
 
+if (args is ["--register-application-recovery"])
+{
+    Environment.ExitCode = RunApplicationRecoveryRegistration(Console.Out, Console.Error);
+    return;
+}
+
+if (args is ["--unregister-application-recovery"])
+{
+    Environment.ExitCode = RunApplicationRecoveryUnregistration(Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--history"])
 {
     string root = GetLocalAppDataRoot();
@@ -336,6 +348,24 @@ if (args is ["--self-test-application-restart"])
     }
 
     Console.WriteLine("SafeOps application restart registration smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-application-recovery"])
+{
+    using var output = new StringWriter();
+    using var error = new StringWriter();
+    int registerExitCode = RunApplicationRecoveryRegistration(output, error);
+    int unregisterExitCode = RunApplicationRecoveryUnregistration(output, error);
+
+    if (registerExitCode != 0 ||
+        unregisterExitCode != 0 ||
+        !output.ToString().Contains("SafeOps application recovery callback registration updated.", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Application recovery callback registration smoke failed.");
+    }
+
+    Console.WriteLine("SafeOps application recovery callback registration smoke passed.");
     return;
 }
 
@@ -1584,6 +1614,36 @@ static int RunApplicationRestartUnregistration(TextWriter output, TextWriter err
     catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
     {
         error.WriteLine($"SafeOps application restart unregistration failed: {ex.Message}");
+        return 1;
+    }
+}
+
+static int RunApplicationRecoveryRegistration(TextWriter output, TextWriter error)
+{
+    try
+    {
+        WindowsApplicationRecovery.Register();
+        output.WriteLine("SafeOps application recovery callback registration updated.");
+        return 0;
+    }
+    catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
+    {
+        error.WriteLine($"SafeOps application recovery callback registration failed: {ex.Message}");
+        return 1;
+    }
+}
+
+static int RunApplicationRecoveryUnregistration(TextWriter output, TextWriter error)
+{
+    try
+    {
+        WindowsApplicationRecovery.Unregister();
+        output.WriteLine("SafeOps application recovery callback registration removed.");
+        return 0;
+    }
+    catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
+    {
+        error.WriteLine($"SafeOps application recovery callback unregistration failed: {ex.Message}");
         return 1;
     }
 }

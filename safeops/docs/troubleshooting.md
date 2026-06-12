@@ -19,6 +19,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-restart
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-recovery
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --health
@@ -27,6 +28,8 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 The smoke command creates a temporary directory and performs safe delete, move, rename, copy, and replace, then undoes each operation.
 
 The preview smoke command checks exact source, destination, payload, undo-state, and unsupported-reason output for developer preview commands.
+
+The application recovery smoke command verifies Windows recovery callback registration and cleanup for the current process.
 
 The native shell extension can be built with Visual Studio Build Tools:
 

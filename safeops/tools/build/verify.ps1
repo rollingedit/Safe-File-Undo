@@ -156,6 +156,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-tray }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-notification-actions }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-application-restart }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-application-recovery }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-retention-sweep }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-history }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-operations }

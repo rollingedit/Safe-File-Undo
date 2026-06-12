@@ -26,6 +26,25 @@ public sealed class RetentionManagerTests
     }
 
     [Fact]
+    public void ExpireDuePayloads_KeepsTransactionMetadataInHistory()
+    {
+        Repositories repositories = CreateRepositories();
+        Guid transactionId = CreateTransaction(repositories.Transactions);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        repositories.Payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\expired", 100, now.AddDays(-40), now.AddDays(-1), false, "Active"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        retention.ExpireDuePayloads(now);
+
+        TransactionRecord historyItem = Assert.Single(repositories.Transactions.ListRecent(10));
+        Assert.Equal(transactionId, historyItem.Id);
+        Assert.Equal(OperationType.Delete, historyItem.OperationType);
+        Assert.Equal(TransactionStatus.Expired, historyItem.Status);
+        Assert.Equal(UndoStatus.Expired, historyItem.UndoStatus);
+        Assert.Equal("""{"text":"Delete 1 item"}""", historyItem.Summary);
+    }
+
+    [Fact]
     public void IsWithinQuota_UsesUnpinnedActivePayloadBytes()
     {
         Repositories repositories = CreateRepositories();

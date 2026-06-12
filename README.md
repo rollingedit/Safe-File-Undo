@@ -40,6 +40,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-operations
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-recovery
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-integration-repair
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-operation-recovery
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops

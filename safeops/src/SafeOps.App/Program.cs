@@ -4,6 +4,7 @@ using SafeOps.Notifications;
 using SafeOps.Operations;
 using SafeOps.Storage;
 using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 if (args.Length == 0)
 {
@@ -40,7 +41,9 @@ if (args is ["--repair"])
     string root = GetLocalAppDataRoot();
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     var repair = new SafeOpsRepairService(database, Path.Combine(root, "Payloads"));
-    IReadOnlyList<RepairResult> results = repair.Repair();
+    IReadOnlyList<RepairResult> results = repair.Repair()
+        .Concat([RunIntegrationRepair()])
+        .ToArray();
 
     foreach (RepairResult result in results)
     {
@@ -402,6 +405,48 @@ if (args is ["--self-test-application-recovery"])
     }
 
     Console.WriteLine("SafeOps application recovery callback registration smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-integration-repair"])
+{
+    if (!OperatingSystem.IsWindows())
+    {
+        Console.WriteLine("SafeOps integration repair smoke skipped on non-Windows platform.");
+        return;
+    }
+
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.IntegrationRepairSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string exe = Path.Combine(root, "SafeOps.exe");
+    string shellDll = Path.Combine(root, "SafeOps.ShellExt.dll");
+    File.WriteAllText(exe, "safeops");
+    File.WriteAllText(shellDll, "shell");
+    string classesRoot = $@"Software\Classes\SafeOpsIntegrationRepairSmoke-{Guid.NewGuid():N}";
+    string startupRoot = $@"Software\SafeOpsIntegrationRepairSmoke-{Guid.NewGuid():N}\Run";
+
+    try
+    {
+        WindowsIntegrationRepair.Repair(exe, shellDll, classesRoot, startupRoot);
+        AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}", "", "SafeOps Explorer Command");
+        AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}\InprocServer32", "", shellDll);
+        AssertRegistryValue(classesRoot + $@"\*\shell\SafeOps", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
+        AssertRegistryValue(classesRoot + $@"\Directory\shell\SafeOps", "SafeOpsExe", exe);
+        AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --handle-notification \"%1\"");
+        AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --tray");
+    }
+    finally
+    {
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(classesRoot, throwOnMissingSubKey: false);
+        string startupParent = startupRoot[..startupRoot.LastIndexOf('\\')];
+        Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(startupParent, throwOnMissingSubKey: false);
+        if (Directory.Exists(root))
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    Console.WriteLine("SafeOps integration repair smoke passed.");
     return;
 }
 
@@ -1803,6 +1848,30 @@ static int RunApplicationRecoveryUnregistration(TextWriter output, TextWriter er
     {
         error.WriteLine($"SafeOps application recovery callback unregistration failed: {ex.Message}");
         return 1;
+    }
+}
+
+static RepairResult RunIntegrationRepair()
+{
+    try
+    {
+        return WindowsIntegrationRepair.RepairAdjacentInstall();
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or System.Security.SecurityException)
+    {
+        return new RepairResult("Integration", false, $"Integration repair failed: {ex.Message}");
+    }
+}
+
+[SupportedOSPlatform("windows")]
+static void AssertRegistryValue(string subKey, string valueName, string expected)
+{
+    using Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(subKey)
+        ?? throw new InvalidOperationException($"Expected registry key was not found: {subKey}");
+    object? value = key.GetValue(valueName);
+    if (!string.Equals(value?.ToString(), expected, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException($"Registry value mismatch for {subKey} [{valueName}].");
     }
 }
 

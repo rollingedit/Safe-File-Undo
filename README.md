@@ -64,6 +64,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --retention-s
 ```
 
 Preview commands print the exact source, destination, payload path, undo state, and unsupported reason before any operation is executed.
+Append `--export <path>` to any preview command to write the same preview text to a file.
 
 `--undo` supports persisted Safe Delete, Safe Move, Safe Copy, Safe Replace, Safe Rename, and Folder Merge transactions.
 

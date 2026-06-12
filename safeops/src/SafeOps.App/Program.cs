@@ -163,6 +163,42 @@ if (args is ["--retention-sweep"])
     return;
 }
 
+if (args is ["--preview-delete", var exportDeletePath, "--export", var exportDeleteFile])
+{
+    Environment.ExitCode = RunPreviewOperation("Delete", writer => WriteDeletePreview(GetLocalAppDataRoot(), exportDeletePath, writer), Console.Out, exportDeleteFile);
+    return;
+}
+
+if (args is ["--preview-move", var exportMoveSource, var exportMoveDestination, "--export", var exportMoveFile])
+{
+    Environment.ExitCode = RunPreviewOperation("Move", writer => WriteMovePreview(exportMoveSource, exportMoveDestination, writer), Console.Out, exportMoveFile);
+    return;
+}
+
+if (args is ["--preview-copy", var exportCopySource, var exportCopyDestination, "--export", var exportCopyFile])
+{
+    Environment.ExitCode = RunPreviewOperation("Copy", writer => WriteCopyPreview(GetLocalAppDataRoot(), exportCopySource, exportCopyDestination, writer), Console.Out, exportCopyFile);
+    return;
+}
+
+if (args is ["--preview-replace", var exportReplacement, var exportReplaceDestination, "--export", var exportReplaceFile])
+{
+    Environment.ExitCode = RunPreviewOperation("Replace", writer => WriteReplacePreview(GetLocalAppDataRoot(), exportReplacement, exportReplaceDestination, writer), Console.Out, exportReplaceFile);
+    return;
+}
+
+if (args is ["--preview-rename", var exportRenameSource, var exportNewName, "--export", var exportRenameFile])
+{
+    Environment.ExitCode = RunPreviewOperation("Rename", writer => WriteRenamePreview(exportRenameSource, exportNewName, writer), Console.Out, exportRenameFile);
+    return;
+}
+
+if (args is ["--preview-folder-merge", var exportMergeSource, var exportMergeDestination, "--export", var exportMergeFile])
+{
+    Environment.ExitCode = RunPreviewOperation("FolderMerge", writer => WriteFolderMergePreview(exportMergeSource, exportMergeDestination, writer), Console.Out, exportMergeFile);
+    return;
+}
+
 if (args is ["--preview-delete", var previewDeletePath])
 {
     Environment.ExitCode = RunPreviewOperation("Delete", writer => WriteDeletePreview(GetLocalAppDataRoot(), previewDeletePath, writer), Console.Out);
@@ -517,6 +553,22 @@ if (args is ["--self-test-preview"])
         "Action: CopyFile",
         "Action: Unsupported",
         "Reason: Destination path is a directory.");
+
+    string previewSmokeExportPath = Path.Combine(root, "merge-preview.txt");
+    using var exportOutput = new StringWriter();
+    int exportExit = RunPreviewOperation(
+        "FolderMerge",
+        writer => WriteFolderMergePreview(previewSmokeMergeSource, previewSmokeMergeDestination, writer),
+        exportOutput,
+        previewSmokeExportPath);
+    string exportedText = File.Exists(previewSmokeExportPath) ? File.ReadAllText(previewSmokeExportPath) : "";
+    if (exportExit != 0 ||
+        exportedText.IndexOf("Preview: FolderMerge", StringComparison.Ordinal) < 0 ||
+        exportedText.IndexOf("Action: Unsupported", StringComparison.Ordinal) < 0 ||
+        exportOutput.ToString().IndexOf($"PreviewExport: {previewSmokeExportPath}", StringComparison.Ordinal) < 0)
+    {
+        throw new InvalidOperationException("Preview smoke did not export the operation plan.");
+    }
 
     using var unavailableOutput = new StringWriter();
     int unavailableExit = RunPreviewOperation("Delete", writer => WriteDeletePreview(root, Path.Combine(root, "missing.txt"), writer), unavailableOutput);
@@ -1169,18 +1221,53 @@ static void WriteCopyLikePreview(string operation, SafeCopyPlan plan, TextWriter
     writer.WriteLine($"DestinationExistedBefore: {plan.DestinationExistedBefore}");
 }
 
-static int RunPreviewOperation(string operation, Action<TextWriter> preview, TextWriter output)
+static int RunPreviewOperation(string operation, Action<TextWriter> preview, TextWriter output, string? exportPath = null)
 {
+    bool shouldExport = !string.IsNullOrWhiteSpace(exportPath);
+    TextWriter writer = shouldExport ? new StringWriter() : output;
+    int exitCode;
     try
     {
-        preview(output);
-        return 0;
+        preview(writer);
+        exitCode = 0;
     }
     catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
     {
-        output.WriteLine($"Preview: {operation}");
-        output.WriteLine("ExactUndo: Unavailable");
-        output.WriteLine($"Reason: {ex.Message}");
+        writer.WriteLine($"Preview: {operation}");
+        writer.WriteLine("ExactUndo: Unavailable");
+        writer.WriteLine($"Reason: {ex.Message}");
+        exitCode = 1;
+    }
+
+    if (!shouldExport)
+    {
+        return exitCode;
+    }
+
+    var buffered = (StringWriter)writer;
+    string text = buffered.ToString();
+    output.Write(text);
+    return WritePreviewExport(exportPath!, text, output) == 0 ? exitCode : 1;
+}
+
+static int WritePreviewExport(string exportPath, string text, TextWriter output)
+{
+    try
+    {
+        string fullPath = Path.GetFullPath(exportPath);
+        string? parent = Path.GetDirectoryName(fullPath);
+        if (!string.IsNullOrWhiteSpace(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        File.WriteAllText(fullPath, text);
+        output.WriteLine($"PreviewExport: {fullPath}");
+        return 0;
+    }
+    catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or NotSupportedException)
+    {
+        output.WriteLine($"Preview export failed: {ex.Message}");
         return 1;
     }
 }

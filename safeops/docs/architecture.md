@@ -10,12 +10,14 @@ The transaction engine is the source of truth for exact undo. Native Explorer un
 - `SafeOps.Storage`: SQLite bootstrap, schema migration, transaction repository, and transaction step repository.
 - `SafeOps.FileSystem`: path classification plus safe delete, move, rename, copy, and replace services.
 - `SafeOps.App`: developer console entrypoint and smoke command.
+- `SafeOps.ShellExt`: native C++ `IExplorerCommand` bridge that writes selected filesystem paths to a manifest and launches SafeOps with `--from-explorer --manifest`.
 
 ## Pending Native Components
 
 - WinUI 3 app shell.
-- C++ `IExplorerCommand` shell extension.
 - Notifications.
 - Startup/status process.
 - Installer/package/signing.
 - Repair and uninstall flows.
+
+The native shell extension currently builds as a DLL and exports COM entry points, but final Explorer registration and packaged installer integration are not complete.

@@ -11,6 +11,9 @@ obj/
 out/
 artifacts/
 TestResults/
+x64/
+Debug/
+Release/
 *.user
 *.suo
 *.userosscache

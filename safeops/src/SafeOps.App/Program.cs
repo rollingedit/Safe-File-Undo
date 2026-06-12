@@ -44,6 +44,28 @@ if (args is ["--repair"])
     return;
 }
 
+if (args is ["--from-explorer", "--manifest", var manifestPath])
+{
+    if (!File.Exists(manifestPath))
+    {
+        Console.Error.WriteLine($"SafeOps Explorer manifest was not found: {manifestPath}");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    string[] selectedPaths = File.ReadAllLines(manifestPath)
+        .Where(path => !string.IsNullOrWhiteSpace(path))
+        .ToArray();
+
+    Console.WriteLine($"SafeOps Explorer activation: {selectedPaths.Length} selected item(s).");
+    foreach (string selectedPath in selectedPaths)
+    {
+        Console.WriteLine(selectedPath);
+    }
+
+    return;
+}
+
 if (args is ["--self-test-file-ops"])
 {
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.Smoke", Guid.NewGuid().ToString("N"));

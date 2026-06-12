@@ -3,6 +3,12 @@ using SafeOps.FileSystem;
 using SafeOps.Operations;
 using SafeOps.Storage;
 
+if (args.Length == 0)
+{
+    Environment.ExitCode = RunDefaultLaunch(GetLocalAppDataRoot(), Console.Out);
+    return;
+}
+
 if (args is ["--health"])
 {
     string root = GetLocalAppDataRoot();
@@ -208,6 +214,23 @@ if (args is ["--self-test-tray"])
     }
 
     Console.WriteLine("SafeOps status mode smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-launch"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.LaunchSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    using var output = new StringWriter();
+    int exitCode = RunDefaultLaunch(root, output);
+    string text = output.ToString();
+
+    if (exitCode != 0 || !text.Contains("SafeOps developer launch completed.", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Default launch smoke failed.");
+    }
+
+    Console.WriteLine("SafeOps default launch smoke passed.");
     return;
 }
 
@@ -1170,6 +1193,12 @@ static int RunStatusMode(string root, TextWriter writer)
     }
 
     return results.Any(result => result.Status == HealthCheckStatus.Failed) ? 1 : 0;
+}
+
+static int RunDefaultLaunch(string root, TextWriter writer)
+{
+    writer.WriteLine("SafeOps developer launch completed.");
+    return RunStatusMode(root, writer);
 }
 
 static string GetPayloadRoot(string root)

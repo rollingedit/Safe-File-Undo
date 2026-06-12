@@ -152,6 +152,7 @@ try {
 
     Invoke-Native { dotnet run --project $appProject --no-build -- --repair }
     Invoke-Native { dotnet run --project $appProject --no-build -- --health }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-launch }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-tray }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-retention-sweep }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-history }

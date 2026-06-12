@@ -24,10 +24,11 @@ This repository currently contains the managed foundation:
 - Developer CLI commands for SafeOps-owned delete, move, copy, replace, rename, and folder-merge operations.
 - Native Explorer command handler and developer shell registration tooling.
 - Developer package install/uninstall scripts with per-user Explorer and startup registration.
+- Notification request contracts for operation completion, Undo, and View actions.
 - Tests covering core state, storage, and real temp-directory filesystem operations.
 - A developer smoke command for real file-operation execution.
 
-The WinUI app, final signed installer, production signing, rich tray UI, live Explorer validation, and full crash recovery are not complete yet.
+The WinUI app, Windows toast delivery, final signed installer, production signing, rich tray UI, live Explorer validation, and full crash recovery are not complete yet.
 
 ## Build and Test
 

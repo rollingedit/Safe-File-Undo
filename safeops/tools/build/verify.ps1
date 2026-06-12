@@ -71,7 +71,8 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\docs\supported-filesystems.md"),
         (Join-Path $repoRoot "safeops\docs\troubleshooting.md"),
         (Join-Path $repoRoot "safeops\docs\uninstall.md"),
-        (Join-Path $repoRoot "safeops\src\SafeOps.App\Program.cs")
+        (Join-Path $repoRoot "safeops\src\SafeOps.App\Program.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Notifications\SafeOpsNotificationFactory.cs")
     )
 
     foreach ($path in $paths) {

@@ -28,6 +28,8 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 
 The smoke command creates a temporary directory and performs safe delete, move, rename, copy, and replace, then undoes each operation.
 
+The retention sweep smoke command verifies due payloads are expired, physical payload files are purged, and transaction history remains queryable.
+
 The preview smoke command checks exact source, destination, payload, undo-state, and unsupported-reason output for developer preview commands.
 Preview commands also accept `--export <path>` to write the displayed preview text to a file.
 

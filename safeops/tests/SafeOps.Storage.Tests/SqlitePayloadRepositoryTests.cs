@@ -37,6 +37,23 @@ public sealed class SqlitePayloadRepositoryTests
         Assert.Equal(@"C:\expired", candidates[0].Path);
     }
 
+    [Fact]
+    public void ListByStatuses_ReturnsMatchingPayloadsOnly()
+    {
+        (SqliteTransactionRepository transactions, SqlitePayloadRepository payloads) = CreateRepositories();
+        Guid transactionId = CreateTransaction(transactions);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\expired", 1, now, now.AddDays(-1), false, "Expired"));
+        payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\purging", 1, now, now.AddDays(-1), false, "Purging"));
+        payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\active", 1, now, now.AddDays(1), false, "Active"));
+
+        IReadOnlyList<PayloadRecord> matches = payloads.ListByStatuses(new HashSet<string> { "Expired", "Purging" });
+
+        Assert.Equal(2, matches.Count);
+        Assert.Contains(matches, payload => payload.Path == @"C:\expired");
+        Assert.Contains(matches, payload => payload.Path == @"C:\purging");
+    }
+
     private static Guid CreateTransaction(SqliteTransactionRepository repository)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;

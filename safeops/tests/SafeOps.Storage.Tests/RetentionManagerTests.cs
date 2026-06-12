@@ -45,6 +45,62 @@ public sealed class RetentionManagerTests
     }
 
     [Fact]
+    public void PurgeExpiredPayloadFiles_RemovesFilesAndMarksPayloadPurged()
+    {
+        Repositories repositories = CreateRepositories();
+        Guid transactionId = CreateTransaction(repositories.Transactions);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        string payloadPath = Path.Combine(repositories.Root, "payload.txt");
+        File.WriteAllText(payloadPath, "expired payload");
+        Guid payloadId = Guid.NewGuid();
+        repositories.Payloads.Upsert(new PayloadRecord(payloadId, transactionId, payloadPath, 15, now.AddDays(-40), now.AddDays(-1), false, "Expired"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        IReadOnlyList<Guid> purged = retention.PurgeExpiredPayloadFiles();
+
+        Assert.Equal(payloadId, Assert.Single(purged));
+        Assert.False(File.Exists(payloadPath));
+        Assert.Equal("Purged", repositories.Payloads.Get(payloadId)?.Status);
+    }
+
+    [Fact]
+    public void PurgeExpiredPayloadFiles_ResumesPurgingPayloadAfterInterruption()
+    {
+        Repositories repositories = CreateRepositories();
+        Guid transactionId = CreateTransaction(repositories.Transactions);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        string payloadDirectory = Path.Combine(repositories.Root, "payload-directory");
+        Directory.CreateDirectory(payloadDirectory);
+        File.WriteAllText(Path.Combine(payloadDirectory, "payload.txt"), "expired payload");
+        Guid payloadId = Guid.NewGuid();
+        repositories.Payloads.Upsert(new PayloadRecord(payloadId, transactionId, payloadDirectory, 15, now.AddDays(-40), now.AddDays(-1), false, "Purging"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        IReadOnlyList<Guid> purged = retention.PurgeExpiredPayloadFiles();
+
+        Assert.Equal(payloadId, Assert.Single(purged));
+        Assert.False(Directory.Exists(payloadDirectory));
+        Assert.Equal("Purged", repositories.Payloads.Get(payloadId)?.Status);
+    }
+
+    [Fact]
+    public void PurgeExpiredPayloadFiles_CompletesPurgingStatusWhenPayloadPathAlreadyGone()
+    {
+        Repositories repositories = CreateRepositories();
+        Guid transactionId = CreateTransaction(repositories.Transactions);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        string payloadPath = Path.Combine(repositories.Root, "missing-payload.txt");
+        Guid payloadId = Guid.NewGuid();
+        repositories.Payloads.Upsert(new PayloadRecord(payloadId, transactionId, payloadPath, 15, now.AddDays(-40), now.AddDays(-1), false, "Purging"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        IReadOnlyList<Guid> purged = retention.PurgeExpiredPayloadFiles();
+
+        Assert.Equal(payloadId, Assert.Single(purged));
+        Assert.Equal("Purged", repositories.Payloads.Get(payloadId)?.Status);
+    }
+
+    [Fact]
     public void IsWithinQuota_UsesUnpinnedActivePayloadBytes()
     {
         Repositories repositories = CreateRepositories();
@@ -79,9 +135,10 @@ public sealed class RetentionManagerTests
         var database = new SafeOpsDatabase(Path.Combine(directory, StorageConstants.DatabaseFileName));
         database.Migrate();
         return new Repositories(
+            directory,
             new SqliteTransactionRepository(database),
             new SqlitePayloadRepository(database));
     }
 
-    private sealed record Repositories(SqliteTransactionRepository Transactions, SqlitePayloadRepository Payloads);
+    private sealed record Repositories(string Root, SqliteTransactionRepository Transactions, SqlitePayloadRepository Payloads);
 }

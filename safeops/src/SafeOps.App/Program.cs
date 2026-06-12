@@ -800,10 +800,12 @@ if (args is ["--self-test-retention-sweep"])
         UndoStatus.Available,
         """{"text":"Expired delete"}"""));
     Guid payloadId = Guid.NewGuid();
+    string expiredPayloadPath = Path.Combine(root, "expired-payload");
+    File.WriteAllText(expiredPayloadPath, "expired");
     payloads.Upsert(new PayloadRecord(
         payloadId,
         transactionId,
-        Path.Combine(root, "expired-payload"),
+        expiredPayloadPath,
         10,
         now.AddDays(-40),
         now.AddDays(-1),
@@ -814,11 +816,12 @@ if (args is ["--self-test-retention-sweep"])
     TransactionRecord transaction = transactions.Get(transactionId)
         ?? throw new InvalidOperationException("Retention smoke transaction was not persisted.");
     if (expired != 1 ||
-        payloads.Get(payloadId)?.Status != "Expired" ||
+        payloads.Get(payloadId)?.Status != "Purged" ||
+        File.Exists(expiredPayloadPath) ||
         transaction.Status != TransactionStatus.Expired ||
         transaction.UndoStatus != UndoStatus.Expired)
     {
-        throw new InvalidOperationException("Retention smoke did not expire payload and transaction undo state.");
+        throw new InvalidOperationException("Retention smoke did not expire and purge payload state.");
     }
 
     Console.WriteLine("SafeOps retention sweep smoke test passed.");
@@ -1671,7 +1674,10 @@ static (
 static int RunRetentionSweep(string root, DateTimeOffset nowUtc)
 {
     (SqliteTransactionRepository transactions, _, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
-    return new RetentionManager(payloads, transactions).ExpireDuePayloads(nowUtc).Count;
+    var retention = new RetentionManager(payloads, transactions);
+    int expired = retention.ExpireDuePayloads(nowUtc).Count;
+    retention.PurgeExpiredPayloadFiles();
+    return expired;
 }
 
 static IReadOnlyList<HealthCheckResult> RunHealthCheck(string root, DateTimeOffset nowUtc)

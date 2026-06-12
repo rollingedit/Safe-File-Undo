@@ -80,6 +80,34 @@ public sealed class SqlitePayloadRepository : IPayloadRepository
         return ReadAll(command);
     }
 
+    public IReadOnlyList<PayloadRecord> ListByStatuses(IReadOnlySet<string> statuses)
+    {
+        ArgumentNullException.ThrowIfNull(statuses);
+        if (statuses.Count == 0)
+        {
+            return [];
+        }
+
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        string[] parameterNames = statuses.Select((_, index) => $"$status{index}").ToArray();
+        command.CommandText = $"""
+            SELECT id, transaction_id, path, bytes, created_at_utc, expires_at_utc, pinned, status
+            FROM payloads
+            WHERE status IN ({string.Join(", ", parameterNames)})
+            ORDER BY expires_at_utc, created_at_utc;
+            """;
+
+        int index = 0;
+        foreach (string status in statuses)
+        {
+            command.Parameters.AddWithValue(parameterNames[index], status);
+            index++;
+        }
+
+        return ReadAll(command);
+    }
+
     public long GetUnpinnedActiveBytes()
     {
         using SqliteConnection connection = _database.OpenConnection();

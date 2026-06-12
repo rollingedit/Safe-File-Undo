@@ -12,6 +12,8 @@ public interface IPayloadRepository
 
     IReadOnlyList<PayloadRecord> ListPurgeCandidates(DateTimeOffset nowUtc);
 
+    IReadOnlyList<PayloadRecord> ListByStatuses(IReadOnlySet<string> statuses);
+
     long GetUnpinnedActiveBytes();
 
     void UpdateStatus(Guid id, string status);

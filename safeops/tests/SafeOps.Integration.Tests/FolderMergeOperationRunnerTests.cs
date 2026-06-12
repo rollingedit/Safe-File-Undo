@@ -122,6 +122,28 @@ public sealed class FolderMergeOperationRunnerTests
         Assert.Equal("Failed", steps.List(result.Transaction.Id).Last().Status);
     }
 
+    [Fact]
+    public void Undo_WhenPreservedMergePayloadExpired_BlocksBeforeChangingFiles()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string destination = Path.Combine(root, "destination");
+        CreateMergeFixture(source, destination);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, FolderMergeOperationRunner runner) = CreateRunner(root);
+        FolderMergeOperationResult result = runner.Run(source, destination);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        payloads.UpdateStatus(payload.Id, "Expired");
+        transactions.UpdateUndoStatus(result.Transaction.Id, TransactionStatus.Expired, UndoStatus.Expired, DateTimeOffset.UtcNow);
+
+        Assert.Throws<InvalidOperationException>(() => runner.Undo(result.Plan));
+
+        Assert.Equal("new overwrite", File.ReadAllText(Path.Combine(destination, "overwrite.txt")));
+        Assert.True(File.Exists(Path.Combine(destination, "nested", "new.txt")));
+        Assert.True(File.Exists(payload.Path));
+        Assert.Equal(3, steps.List(result.Transaction.Id).Count);
+        Assert.Equal(TransactionStatus.Expired, transactions.Get(result.Transaction.Id)?.Status);
+    }
+
     private static void CreateMergeFixture(string source, string destination)
     {
         Directory.CreateDirectory(Path.Combine(source, "nested"));

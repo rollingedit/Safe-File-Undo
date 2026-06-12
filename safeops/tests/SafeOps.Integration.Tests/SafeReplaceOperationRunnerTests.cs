@@ -110,6 +110,28 @@ public sealed class SafeReplaceOperationRunnerTests
         Assert.Empty(payloads.ListByTransaction(stored.Id));
     }
 
+    [Fact]
+    public void Undo_WhenPreservedDestinationPayloadExpired_BlocksBeforeChangingFiles()
+    {
+        string root = CreateRoot();
+        string replacement = Path.Combine(root, "replacement.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(replacement, "replacement bytes");
+        File.WriteAllText(destination, "original bytes");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeReplaceOperationRunner runner) = CreateRunner(root);
+        SafeReplaceOperationResult result = runner.Run(replacement, destination);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        payloads.UpdateStatus(payload.Id, "Expired");
+        transactions.UpdateUndoStatus(result.Transaction.Id, TransactionStatus.Expired, UndoStatus.Expired, DateTimeOffset.UtcNow);
+
+        Assert.Throws<InvalidOperationException>(() => runner.Undo(result.Plan));
+
+        Assert.Equal("replacement bytes", File.ReadAllText(destination));
+        Assert.True(File.Exists(payload.Path));
+        Assert.Equal(2, steps.List(result.Transaction.Id).Count);
+        Assert.Equal(TransactionStatus.Expired, transactions.Get(result.Transaction.Id)?.Status);
+    }
+
     private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeReplaceOperationRunner Runner) CreateRunner(
         string root,
         RetentionSettings? retentionSettings = null)

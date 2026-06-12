@@ -96,6 +96,8 @@ public sealed class SafeDeleteOperationRunner
         ArgumentNullException.ThrowIfNull(plan);
         TransactionRecord transaction = _transactions.Get(plan.TransactionId)
             ?? throw new InvalidOperationException($"Transaction was not found: {plan.TransactionId}");
+        IReadOnlyList<PayloadRecord> payloads = _payloads.ListByTransaction(plan.TransactionId);
+        UndoAvailabilityGuard.EnsureUndoAvailable(transaction, payloads);
 
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.UndoPlanning, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);
@@ -126,7 +128,7 @@ public sealed class SafeDeleteOperationRunner
         }
 
         _steps.UpdateStatus(stepId, "Completed");
-        foreach (PayloadRecord payload in _payloads.ListByTransaction(plan.TransactionId))
+        foreach (PayloadRecord payload in payloads)
         {
             _payloads.UpdateStatus(payload.Id, "Restored");
         }

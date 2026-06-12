@@ -150,6 +150,35 @@ public sealed class SafeDeleteOperationRunnerTests
         Assert.Empty(payloads.ListByTransaction(stored.Id));
     }
 
+    [Fact]
+    public void Undo_WhenPayloadExpired_BlocksBeforeRestoring()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "expired delete");
+        var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var runner = new SafeDeleteOperationRunner(
+            new SafeDeleteService(new PayloadStoreManager(Path.Combine(root, "payload-root"))),
+            transactions,
+            steps,
+            payloads);
+        SafeDeleteOperationResult result = runner.Run(source);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        payloads.UpdateStatus(payload.Id, "Expired");
+        transactions.UpdateUndoStatus(result.Transaction.Id, TransactionStatus.Expired, UndoStatus.Expired, DateTimeOffset.UtcNow);
+
+        Assert.Throws<InvalidOperationException>(() => runner.Undo(result.Plan));
+
+        Assert.False(File.Exists(source));
+        Assert.True(File.Exists(result.Plan.PayloadPath));
+        Assert.Single(steps.List(result.Transaction.Id));
+        Assert.Equal(TransactionStatus.Expired, transactions.Get(result.Transaction.Id)?.Status);
+    }
+
     private static string CreateRoot()
     {
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));

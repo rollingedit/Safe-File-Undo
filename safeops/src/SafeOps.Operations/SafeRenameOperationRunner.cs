@@ -73,6 +73,7 @@ public sealed class SafeRenameOperationRunner
         ArgumentNullException.ThrowIfNull(plan);
         TransactionRecord transaction = _transactions.Get(plan.TransactionId)
             ?? throw new InvalidOperationException($"Transaction was not found: {plan.TransactionId}");
+        UndoAvailabilityGuard.EnsureUndoAvailable(transaction);
 
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.UndoPlanning, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);

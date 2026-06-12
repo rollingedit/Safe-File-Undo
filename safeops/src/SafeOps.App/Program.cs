@@ -1,5 +1,6 @@
 using SafeOps.Core;
 using SafeOps.FileSystem;
+using SafeOps.Notifications;
 using SafeOps.Operations;
 using SafeOps.Storage;
 
@@ -124,6 +125,12 @@ if (args is ["--undo", var undoTransactionIdText])
     return;
 }
 
+if (args is ["--handle-notification", var notificationRoute])
+{
+    Environment.ExitCode = RunNotificationRoute(GetLocalAppDataRoot(), notificationRoute, Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--retention-sweep"])
 {
     int expired = RunRetentionSweep(GetLocalAppDataRoot(), DateTimeOffset.UtcNow);
@@ -231,6 +238,37 @@ if (args is ["--self-test-launch"])
     }
 
     Console.WriteLine("SafeOps default launch smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-notification-actions"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.NotificationSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string dataRoot = Path.Combine(root, "data");
+    Directory.CreateDirectory(dataRoot);
+    string source = Path.Combine(dataRoot, "source.txt");
+    string destination = Path.Combine(dataRoot, "destination.txt");
+    File.WriteAllText(source, "notification bytes");
+    TransactionRecord transaction = RunSafeCopy(root, source, destination);
+    var notification = new SafeOpsNotificationFactory().OperationCompleted(transaction);
+    string viewRoute = notification.Actions.Single(action => action.Kind == NotificationActionKind.View).Arguments;
+    string undoRoute = notification.Actions.Single(action => action.Kind == NotificationActionKind.Undo).Arguments;
+
+    using var output = new StringWriter();
+    using var error = new StringWriter();
+    int viewExitCode = RunNotificationRoute(root, viewRoute, output, error);
+    int undoExitCode = RunNotificationRoute(root, undoRoute, output, error);
+
+    if (viewExitCode != 0 ||
+        undoExitCode != 0 ||
+        File.Exists(destination) ||
+        !output.ToString().Contains($"Transaction: {transaction.Id:D}", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Notification action smoke failed.");
+    }
+
+    Console.WriteLine("SafeOps notification action smoke passed.");
     return;
 }
 
@@ -1199,6 +1237,40 @@ static int RunDefaultLaunch(string root, TextWriter writer)
 {
     writer.WriteLine("SafeOps developer launch completed.");
     return RunStatusMode(root, writer);
+}
+
+static int RunNotificationRoute(string root, string routeText, TextWriter output, TextWriter error)
+{
+    if (!SafeOpsNotificationRouteParser.TryParse(routeText, out NotificationRoute route))
+    {
+        error.WriteLine("SafeOps notification action was not recognized.");
+        return 1;
+    }
+
+    RunRetentionSweep(root, DateTimeOffset.UtcNow);
+    return route.Kind switch
+    {
+        NotificationRouteKind.Undo => RunCliOperation(() => RunUndo(root, route.TransactionId), output, error),
+        NotificationRouteKind.Transaction => WriteNotificationTransactionDetail(root, route.TransactionId, output, error),
+        _ => 1
+    };
+}
+
+static int WriteNotificationTransactionDetail(string root, Guid transactionId, TextWriter output, TextWriter error)
+{
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var payloads = new SqlitePayloadRepository(database);
+
+    if (WriteTransactionDetail(transactions, steps, payloads, transactionId, output))
+    {
+        return 0;
+    }
+
+    error.WriteLine($"SafeOps transaction was not found: {transactionId:D}");
+    return 1;
 }
 
 static string GetPayloadRoot(string root)

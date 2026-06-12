@@ -2,7 +2,9 @@
 param(
     [string]$PackageRoot = "",
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "SafeOps\App"),
-    [string]$RegistryRoot = "HKCU:\Software\Classes"
+    [string]$RegistryRoot = "HKCU:\Software\Classes",
+    [string]$StartupRegistryRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
+    [switch]$NoStartup
 )
 
 $ErrorActionPreference = "Stop"
@@ -35,6 +37,12 @@ $installedShellDll = Join-Path $InstallRoot "SafeOps.ShellExt.dll"
     -SafeOpsExe $installedExe `
     -ShellDll $installedShellDll `
     -RegistryRoot $RegistryRoot
+
+if (-not $NoStartup) {
+    & (Join-Path $PSScriptRoot "register-startup.ps1") `
+        -SafeOpsExe $installedExe `
+        -RegistryRoot $StartupRegistryRoot
+}
 
 Write-Host "SafeOps developer package installed."
 Write-Host "InstallRoot: $InstallRoot"

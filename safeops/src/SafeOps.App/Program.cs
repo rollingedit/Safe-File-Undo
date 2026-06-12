@@ -6,13 +6,7 @@ using SafeOps.Storage;
 if (args is ["--health"])
 {
     string root = GetLocalAppDataRoot();
-    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
-    database.Migrate();
-    RunRetentionSweep(root, DateTimeOffset.UtcNow);
-    var healthEvents = new SqliteHealthEventRepository(database);
-    var transactions = new SqliteTransactionRepository(database);
-    var checker = new SafeOpsHealthChecker(database, healthEvents, transactions, Path.Combine(root, "Payloads"));
-    IReadOnlyList<HealthCheckResult> results = checker.Run(DateTimeOffset.UtcNow);
+    IReadOnlyList<HealthCheckResult> results = RunHealthCheck(root, DateTimeOffset.UtcNow);
 
     foreach (HealthCheckResult result in results)
     {
@@ -24,6 +18,12 @@ if (args is ["--health"])
         Environment.ExitCode = 1;
     }
 
+    return;
+}
+
+if (args is ["--tray"])
+{
+    Environment.ExitCode = RunStatusMode(GetLocalAppDataRoot(), Console.Out);
     return;
 }
 
@@ -191,6 +191,23 @@ if (args is ["--from-explorer", "--manifest", var manifestPath])
         Console.WriteLine(selectedPath);
     }
 
+    return;
+}
+
+if (args is ["--self-test-tray"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.TraySmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    using var output = new StringWriter();
+    int exitCode = RunStatusMode(root, output);
+    string text = output.ToString();
+
+    if (exitCode != 0 || !text.Contains("SafeOps status mode completed.", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Status mode smoke failed.");
+    }
+
+    Console.WriteLine("SafeOps status mode smoke passed.");
     return;
 }
 
@@ -1130,6 +1147,29 @@ static int RunRetentionSweep(string root, DateTimeOffset nowUtc)
 {
     (SqliteTransactionRepository transactions, _, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
     return new RetentionManager(payloads, transactions).ExpireDuePayloads(nowUtc).Count;
+}
+
+static IReadOnlyList<HealthCheckResult> RunHealthCheck(string root, DateTimeOffset nowUtc)
+{
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    RunRetentionSweep(root, nowUtc);
+    var healthEvents = new SqliteHealthEventRepository(database);
+    var transactions = new SqliteTransactionRepository(database);
+    var checker = new SafeOpsHealthChecker(database, healthEvents, transactions, GetPayloadRoot(root));
+    return checker.Run(nowUtc);
+}
+
+static int RunStatusMode(string root, TextWriter writer)
+{
+    IReadOnlyList<HealthCheckResult> results = RunHealthCheck(root, DateTimeOffset.UtcNow);
+    writer.WriteLine("SafeOps status mode completed.");
+    foreach (HealthCheckResult result in results)
+    {
+        writer.WriteLine($"{result.Status}: {result.Component}: {result.Message}");
+    }
+
+    return results.Any(result => result.Status == HealthCheckStatus.Failed) ? 1 : 0;
 }
 
 static string GetPayloadRoot(string root)

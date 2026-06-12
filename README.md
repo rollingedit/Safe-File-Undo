@@ -22,10 +22,12 @@ This repository currently contains the managed foundation:
 - SQLite schema, migration bootstrap, transaction storage, and transaction step storage.
 - Real filesystem implementations for safe delete, move, rename, copy, and replace.
 - Developer CLI commands for SafeOps-owned delete, move, copy, replace, rename, and folder-merge operations.
+- Native Explorer command handler and developer shell registration tooling.
+- Developer package install/uninstall scripts with per-user Explorer and startup registration.
 - Tests covering core state, storage, and real temp-directory filesystem operations.
 - A developer smoke command for real file-operation execution.
 
-The native Windows shell extension, WinUI app, installer, signing, startup integration, repair flow, and full crash recovery are not complete yet.
+The WinUI app, final signed installer, production signing, rich tray UI, live Explorer validation, and full crash recovery are not complete yet.
 
 ## Build and Test
 

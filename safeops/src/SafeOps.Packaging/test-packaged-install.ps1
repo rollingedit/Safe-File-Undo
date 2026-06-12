@@ -13,6 +13,7 @@ $uninstallScript = Join-Path $toolsRoot "uninstall-dev.ps1"
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $installRoot = Join-Path $env:TEMP "SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
+$startupRegistryRoot = "HKCU:\Software\SafeOpsStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 
 function Assert-RegistryValue {
     param(
@@ -45,7 +46,11 @@ if (-not (Test-Path $uninstallScript)) {
 }
 
 try {
-    & $installScript -PackageRoot $packageRootPath -InstallRoot $installRoot -RegistryRoot $registryRoot
+    & $installScript `
+        -PackageRoot $packageRootPath `
+        -InstallRoot $installRoot `
+        -RegistryRoot $registryRoot `
+        -StartupRegistryRoot $startupRegistryRoot
 
     $installedExe = Join-Path $installRoot "SafeOps.exe"
     $installedShellDll = Join-Path $installRoot "SafeOps.ShellExt.dll"
@@ -68,7 +73,12 @@ try {
         Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
     }
 
-    & $uninstallScript -InstallRoot $installRoot -RegistryRoot $registryRoot
+    Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedExe`" --tray"
+
+    & $uninstallScript `
+        -InstallRoot $installRoot `
+        -RegistryRoot $registryRoot `
+        -StartupRegistryRoot $startupRegistryRoot
     if (Test-Path $installRoot) {
         throw "Developer uninstall left install root behind: $installRoot"
     }
@@ -83,6 +93,10 @@ try {
         }
     }
 
+    if ((Test-Path $startupRegistryRoot) -and (Get-ItemProperty -Path $startupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue)) {
+        throw "Developer uninstall left startup registration behind: $startupRegistryRoot"
+    }
+
     Write-Host "SafeOps packaged install test passed."
 }
 finally {
@@ -92,5 +106,10 @@ finally {
 
     if (Test-Path $registryRoot) {
         Remove-Item -Path $registryRoot -Recurse -Force
+    }
+
+    $startupRoot = Split-Path -Parent $startupRegistryRoot
+    if (Test-Path $startupRoot) {
+        Remove-Item -Path $startupRoot -Recurse -Force
     }
 }

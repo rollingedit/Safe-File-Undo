@@ -161,6 +161,31 @@ try {
         throw "Developer uninstall left startup registration behind: $startupRegistryRoot"
     }
 
+    $noStartupInstallRoot = Join-Path $testRoot "AppNoStartup"
+    & $installScript `
+        -PackageRoot $packageRootPath `
+        -InstallRoot $noStartupInstallRoot `
+        -RegistryRoot $registryRoot `
+        -StartupRegistryRoot $startupRegistryRoot `
+        -NoStartup
+
+    if ((Test-Path $startupRegistryRoot) -and (Get-ItemProperty -Path $startupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue)) {
+        throw "Developer NoStartup install wrote startup registration: $startupRegistryRoot"
+    }
+
+    $noStartupExe = Join-Path $noStartupInstallRoot "SafeOps.exe"
+    $activationManifest = Join-Path $testRoot "explorer-selection.txt"
+    Set-Content -Path $activationManifest -Value @("C:\Temp\startup-disabled.txt")
+    Invoke-InstalledSafeOps -Exe $noStartupExe -Arguments @("--from-explorer", "--manifest", $activationManifest)
+    if (Test-Path $activationManifest) {
+        throw "Developer NoStartup install did not consume Explorer activation manifest: $activationManifest"
+    }
+
+    & $uninstallScript `
+        -InstallRoot $noStartupInstallRoot `
+        -RegistryRoot $registryRoot `
+        -StartupRegistryRoot $startupRegistryRoot
+
     Write-Host "SafeOps packaged install test passed."
 }
 finally {

@@ -70,6 +70,43 @@ public sealed class SafeMoveServiceTests
         Assert.Contains("destination changed", error.Message, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void Execute_MoveOverwrite_PreservesDestinationAndUndoRestoresBothPaths()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "source bytes");
+        File.WriteAllText(destination, "destination bytes");
+        var service = new SafeMoveService(new PayloadStoreManager(Path.Combine(root, "payload-root")));
+
+        SafeMovePlan plan = service.Execute(service.PreflightOverwrite(source, destination));
+        Assert.False(File.Exists(source));
+        Assert.Equal("source bytes", File.ReadAllText(destination));
+
+        service.Undo(plan);
+
+        Assert.Equal("source bytes", File.ReadAllText(source));
+        Assert.Equal("destination bytes", File.ReadAllText(destination));
+    }
+
+    [Fact]
+    public void Undo_MoveOverwrite_BlocksWhenDestinationChanged()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "source bytes");
+        File.WriteAllText(destination, "destination bytes");
+        var service = new SafeMoveService(new PayloadStoreManager(Path.Combine(root, "payload-root")));
+        SafeMovePlan plan = service.Execute(service.PreflightOverwrite(source, destination));
+        File.WriteAllText(destination, "changed");
+
+        IOException error = Assert.Throws<IOException>(() => service.Undo(plan));
+
+        Assert.Contains("destination changed", error.Message, StringComparison.Ordinal);
+    }
+
     private static string CreateRoot()
     {
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Tests", Guid.NewGuid().ToString("N"));

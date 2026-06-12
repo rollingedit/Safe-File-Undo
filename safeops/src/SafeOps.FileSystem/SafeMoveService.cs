@@ -2,6 +2,17 @@ namespace SafeOps.FileSystem;
 
 public sealed class SafeMoveService
 {
+    private readonly PayloadStoreManager? _payloadStoreManager;
+
+    public SafeMoveService()
+    {
+    }
+
+    public SafeMoveService(PayloadStoreManager payloadStoreManager)
+    {
+        _payloadStoreManager = payloadStoreManager;
+    }
+
     public SafeMovePlan Preflight(string sourcePath, string destinationPath)
     {
         PathSupportResult sourceSupport = PathClassifier.ClassifyForExactUndo(sourcePath);
@@ -32,16 +43,55 @@ public sealed class SafeMoveService
             Path.GetFullPath(sourcePath),
             fullDestination,
             Directory.Exists(sourcePath),
+            null,
+            false,
             null);
+    }
+
+    public SafeMovePlan PreflightOverwrite(string sourcePath, string destinationPath)
+    {
+        if (_payloadStoreManager is null)
+        {
+            throw new InvalidOperationException("Move overwrite requires a payload store manager.");
+        }
+
+        PathSupportResult sourceSupport = PathClassifier.ClassifyForExactUndo(sourcePath);
+        if (!sourceSupport.SupportsExactUndo)
+        {
+            throw new NotSupportedException(sourceSupport.Reason);
+        }
+
+        if (!File.Exists(destinationPath) && !Directory.Exists(destinationPath))
+        {
+            throw new FileNotFoundException("Move overwrite requires an existing destination.", destinationPath);
+        }
+
+        string fullDestination = Path.GetFullPath(destinationPath);
+        PayloadStore store = _payloadStoreManager.SelectStore(fullDestination);
+        Guid transactionId = Guid.NewGuid();
+
+        return new SafeMovePlan(
+            transactionId,
+            Path.GetFullPath(sourcePath),
+            fullDestination,
+            Directory.Exists(sourcePath),
+            null,
+            true,
+            store.CreatePayloadPath(transactionId, fullDestination));
     }
 
     public SafeMovePlan Execute(SafeMovePlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
-        if (File.Exists(plan.DestinationPath) || Directory.Exists(plan.DestinationPath))
+        if (!plan.DestinationExistedBefore && (File.Exists(plan.DestinationPath) || Directory.Exists(plan.DestinationPath)))
         {
             throw new IOException($"Destination already exists: {plan.DestinationPath}");
+        }
+
+        if (plan.DestinationExistedBefore)
+        {
+            MoveExistingDestinationToPayload(plan);
         }
 
         if (plan.IsDirectory)
@@ -71,6 +121,7 @@ public sealed class SafeMoveService
             }
 
             Directory.Move(plan.DestinationPath, plan.SourcePath);
+            RestorePreservedDestination(plan);
             return;
         }
 
@@ -85,5 +136,53 @@ public sealed class SafeMoveService
         }
 
         File.Move(plan.DestinationPath, plan.SourcePath);
+        RestorePreservedDestination(plan);
+    }
+
+    private static void MoveExistingDestinationToPayload(SafeMovePlan plan)
+    {
+        if (string.IsNullOrWhiteSpace(plan.PreservedDestinationPayloadPath))
+        {
+            throw new InvalidOperationException("Move overwrite requires a preserved destination payload path.");
+        }
+
+        if (File.Exists(plan.DestinationPath))
+        {
+            File.Move(plan.DestinationPath, plan.PreservedDestinationPayloadPath);
+        }
+        else if (Directory.Exists(plan.DestinationPath))
+        {
+            Directory.Move(plan.DestinationPath, plan.PreservedDestinationPayloadPath);
+        }
+        else
+        {
+            throw new FileNotFoundException("Expected destination to preserve before move overwrite.", plan.DestinationPath);
+        }
+    }
+
+    private static void RestorePreservedDestination(SafeMovePlan plan)
+    {
+        if (!plan.DestinationExistedBefore)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(plan.PreservedDestinationPayloadPath))
+        {
+            throw new InvalidOperationException("Move overwrite undo requires a preserved destination payload path.");
+        }
+
+        if (File.Exists(plan.PreservedDestinationPayloadPath))
+        {
+            File.Move(plan.PreservedDestinationPayloadPath, plan.DestinationPath);
+        }
+        else if (Directory.Exists(plan.PreservedDestinationPayloadPath))
+        {
+            Directory.Move(plan.PreservedDestinationPayloadPath, plan.DestinationPath);
+        }
+        else
+        {
+            throw new FileNotFoundException("Undo expired or unavailable: preserved destination payload is missing.", plan.PreservedDestinationPayloadPath);
+        }
     }
 }

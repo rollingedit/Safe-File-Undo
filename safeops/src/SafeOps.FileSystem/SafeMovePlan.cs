@@ -5,4 +5,6 @@ public sealed record SafeMovePlan(
     string SourcePath,
     string DestinationPath,
     bool IsDirectory,
-    FileSnapshot? DestinationSnapshotAfterMove);
+    FileSnapshot? DestinationSnapshotAfterMove,
+    bool DestinationExistedBefore,
+    string? PreservedDestinationPayloadPath);

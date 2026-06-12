@@ -1,0 +1,16 @@
+using SafeOps.Core;
+
+namespace SafeOps.Storage;
+
+public interface IPayloadRepository
+{
+    void Upsert(PayloadRecord payload);
+
+    PayloadRecord? Get(Guid id);
+
+    IReadOnlyList<PayloadRecord> ListPurgeCandidates(DateTimeOffset nowUtc);
+
+    long GetUnpinnedActiveBytes();
+
+    void UpdateStatus(Guid id, string status);
+}

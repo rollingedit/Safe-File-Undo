@@ -144,6 +144,43 @@ if (args is ["--self-test-journaled-delete"])
     return;
 }
 
+if (args is ["--self-test-journaled-move"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.JournaledMoveSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string source = Path.Combine(root, "move-source.txt");
+    string destination = Path.Combine(root, "move-destination.txt");
+    File.WriteAllText(source, "journaled move bytes");
+
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var runner = new SafeMoveOperationRunner(
+        new SafeMoveService(),
+        transactions,
+        steps);
+
+    SafeMoveOperationResult result = runner.Run(source, destination);
+    runner.Undo(result.Plan);
+
+    TransactionRecord transaction = transactions.Get(result.Transaction.Id)
+        ?? throw new InvalidOperationException("Journaled move smoke transaction was not persisted.");
+    if (transaction.Status != TransactionStatus.Undone || transaction.UndoStatus != UndoStatus.Undone)
+    {
+        throw new InvalidOperationException($"Journaled move smoke ended in {transaction.Status}/{transaction.UndoStatus}.");
+    }
+
+    if (steps.List(transaction.Id).Count != 2)
+    {
+        throw new InvalidOperationException("Journaled move smoke did not persist both execution and undo steps.");
+    }
+
+    Console.WriteLine("SafeOps journaled move smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps never guesses what undo will do.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");

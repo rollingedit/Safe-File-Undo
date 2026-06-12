@@ -1,0 +1,76 @@
+using SafeOps.Core;
+using SafeOps.FileSystem;
+using SafeOps.Operations;
+using SafeOps.Storage;
+
+namespace SafeOps.Integration.Tests;
+
+public sealed class SafeMoveOperationRunnerTests
+{
+    [Fact]
+    public void Run_MovesFileAndPersistsTransactionAndStep()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "journaled move");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeMoveOperationRunner runner) = CreateRunner(root);
+
+        SafeMoveOperationResult result = runner.Run(source, destination);
+
+        Assert.False(File.Exists(source));
+        Assert.Equal("journaled move", File.ReadAllText(destination));
+        TransactionRecord? storedTransaction = transactions.Get(result.Transaction.Id);
+        Assert.NotNull(storedTransaction);
+        Assert.Equal(TransactionStatus.Completed, storedTransaction.Status);
+        Assert.Equal(UndoStatus.Available, storedTransaction.UndoStatus);
+
+        TransactionStepRecord step = Assert.Single(steps.List(result.Transaction.Id));
+        Assert.Equal("Move", step.StepType);
+        Assert.Equal("Completed", step.Status);
+        Assert.Equal(source, step.FromPath);
+        Assert.Equal(destination, step.ToPath);
+    }
+
+    [Fact]
+    public void Undo_RestoresMovedFileAndPersistsUndoStep()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "journaled move undo");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeMoveOperationRunner runner) = CreateRunner(root);
+        SafeMoveOperationResult result = runner.Run(source, destination);
+
+        TransactionRecord undone = runner.Undo(result.Plan);
+
+        Assert.Equal("journaled move undo", File.ReadAllText(source));
+        Assert.False(File.Exists(destination));
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal(UndoStatus.Undone, undone.UndoStatus);
+
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal(2, storedSteps.Count);
+        Assert.Equal("UndoMove", storedSteps[1].StepType);
+        Assert.Equal("Completed", storedSteps[1].Status);
+        Assert.Equal(destination, storedSteps[1].FromPath);
+        Assert.Equal(source, storedSteps[1].ToPath);
+        Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
+    }
+
+    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SafeMoveOperationRunner Runner) CreateRunner(string root)
+    {
+        var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        return (transactions, steps, new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps));
+    }
+
+    private static string CreateRoot()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
+}

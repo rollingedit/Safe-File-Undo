@@ -1,0 +1,184 @@
+using Microsoft.Data.Sqlite;
+
+namespace SafeOps.Storage;
+
+public sealed class SafeOpsDatabase
+{
+    private readonly string _connectionString;
+
+    public SafeOpsDatabase(string databasePath)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(databasePath);
+        string? directory = Path.GetDirectoryName(databasePath);
+        if (!string.IsNullOrWhiteSpace(directory))
+        {
+            Directory.CreateDirectory(directory);
+        }
+
+        _connectionString = new SqliteConnectionStringBuilder
+        {
+            DataSource = databasePath,
+            Mode = SqliteOpenMode.ReadWriteCreate,
+            Cache = SqliteCacheMode.Shared
+        }.ToString();
+    }
+
+    public SqliteConnection OpenConnection()
+    {
+        var connection = new SqliteConnection(_connectionString);
+        connection.Open();
+        using SqliteCommand pragma = connection.CreateCommand();
+        pragma.CommandText = "PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;";
+        pragma.ExecuteNonQuery();
+        return connection;
+    }
+
+    public void Migrate()
+    {
+        using SqliteConnection connection = OpenConnection();
+        using SqliteTransaction transaction = connection.BeginTransaction();
+
+        Execute(connection, transaction, """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version INTEGER PRIMARY KEY,
+                applied_at_utc TEXT NOT NULL
+            );
+            """);
+
+        if (GetSchemaVersion(connection, transaction) < StorageConstants.InitialSchemaVersion)
+        {
+            ApplyInitialSchema(connection, transaction);
+            Execute(
+                connection,
+                transaction,
+                "INSERT INTO schema_migrations (version, applied_at_utc) VALUES ($version, $appliedAtUtc);",
+                command =>
+                {
+                    command.Parameters.AddWithValue("$version", StorageConstants.InitialSchemaVersion);
+                    command.Parameters.AddWithValue("$appliedAtUtc", DateTimeOffset.UtcNow.ToString("O"));
+                });
+        }
+
+        transaction.Commit();
+    }
+
+    public int GetCurrentSchemaVersion()
+    {
+        using SqliteConnection connection = OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT COALESCE(MAX(version), 0) FROM schema_migrations;";
+        object? value = command.ExecuteScalar();
+        return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static int GetSchemaVersion(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "SELECT COALESCE(MAX(version), 0) FROM schema_migrations;";
+        object? value = command.ExecuteScalar();
+        return Convert.ToInt32(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static void ApplyInitialSchema(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, """
+            CREATE TABLE transactions (
+                id TEXT PRIMARY KEY,
+                created_at_utc TEXT NOT NULL,
+                updated_at_utc TEXT NOT NULL,
+                operation_type TEXT NOT NULL,
+                status TEXT NOT NULL,
+                undo_status TEXT NOT NULL,
+                source_kind TEXT NOT NULL,
+                user_sid TEXT NOT NULL,
+                summary_json TEXT NOT NULL,
+                snapshot_bytes INTEGER NOT NULL DEFAULT 0,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                error_code TEXT NULL,
+                error_message TEXT NULL
+            );
+
+            CREATE TABLE transaction_items (
+                id TEXT PRIMARY KEY,
+                transaction_id TEXT NOT NULL,
+                item_kind TEXT NOT NULL,
+                source_path TEXT NULL,
+                destination_path TEXT NULL,
+                original_path TEXT NULL,
+                current_path TEXT NULL,
+                payload_path TEXT NULL,
+                source_existed_before INTEGER NOT NULL,
+                destination_existed_before INTEGER NOT NULL,
+                size_before INTEGER NULL,
+                size_after INTEGER NULL,
+                created_utc_before TEXT NULL,
+                modified_utc_before TEXT NULL,
+                attributes_before INTEGER NULL,
+                volume_id_before TEXT NULL,
+                file_id_before TEXT NULL,
+                hash_before TEXT NULL,
+                hash_after TEXT NULL,
+                status TEXT NOT NULL,
+                reason TEXT NULL,
+                FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE transaction_steps (
+                id TEXT PRIMARY KEY,
+                transaction_id TEXT NOT NULL,
+                step_order INTEGER NOT NULL,
+                step_type TEXT NOT NULL,
+                from_path TEXT NULL,
+                to_path TEXT NULL,
+                payload_path TEXT NULL,
+                status TEXT NOT NULL,
+                started_at_utc TEXT NULL,
+                completed_at_utc TEXT NULL,
+                error_code TEXT NULL,
+                error_message TEXT NULL,
+                FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE payloads (
+                id TEXT PRIMARY KEY,
+                transaction_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                volume_id TEXT NULL,
+                bytes INTEGER NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                expires_at_utc TEXT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL,
+                FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE settings (
+                key TEXT PRIMARY KEY,
+                value_json TEXT NOT NULL
+            );
+
+            CREATE TABLE health_events (
+                id TEXT PRIMARY KEY,
+                created_at_utc TEXT NOT NULL,
+                severity TEXT NOT NULL,
+                component TEXT NOT NULL,
+                message TEXT NOT NULL,
+                details_json TEXT NULL
+            );
+            """);
+    }
+
+    private static void Execute(
+        SqliteConnection connection,
+        SqliteTransaction transaction,
+        string commandText,
+        Action<SqliteCommand>? configure = null)
+    {
+        using SqliteCommand command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = commandText;
+        configure?.Invoke(command);
+        command.ExecuteNonQuery();
+    }
+}

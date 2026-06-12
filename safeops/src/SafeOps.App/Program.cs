@@ -36,6 +36,12 @@ if (args is ["--tray"])
     return;
 }
 
+if (args is ["--tray-background"])
+{
+    Environment.ExitCode = RunStatusBackground(GetLocalAppDataRoot(), Console.Out, CancellationToken.None);
+    return;
+}
+
 if (args is ["--repair"])
 {
     string root = GetLocalAppDataRoot();
@@ -324,6 +330,26 @@ if (args is ["--self-test-tray"])
     return;
 }
 
+if (args is ["--self-test-tray-background"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.TrayBackgroundSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    using var output = new StringWriter();
+    int exitCode = RunStatusBackground(root, output, CancellationToken.None, iterations: 2, interval: TimeSpan.Zero);
+    string text = output.ToString();
+
+    if (exitCode != 0 ||
+        CountOccurrences(text, "SafeOps status mode completed.") != 2 ||
+        !text.Contains("SafeOps background status started.", StringComparison.Ordinal) ||
+        !text.Contains("SafeOps background status stopped.", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Background status smoke failed.");
+    }
+
+    Console.WriteLine("SafeOps background status smoke passed.");
+    return;
+}
+
 if (args is ["--self-test-launch"])
 {
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.LaunchSmoke", Guid.NewGuid().ToString("N"));
@@ -433,7 +459,7 @@ if (args is ["--self-test-integration-repair"])
         AssertRegistryValue(classesRoot + $@"\*\shell\SafeOps", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + $@"\Directory\shell\SafeOps", "SafeOpsExe", exe);
         AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --handle-notification \"%1\"");
-        AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --tray");
+        AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --tray-background");
     }
     finally
     {
@@ -1401,6 +1427,19 @@ static void AssertPreview(string operation, Action<TextWriter> preview, params s
     }
 }
 
+static int CountOccurrences(string text, string value)
+{
+    int count = 0;
+    int index = 0;
+    while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+    {
+        count++;
+        index += value.Length;
+    }
+
+    return count;
+}
+
 static TransactionRecord RunSafeDelete(string root, string path)
 {
     (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
@@ -1749,6 +1788,48 @@ static int RunStatusMode(string root, TextWriter writer)
     }
 
     return results.Any(result => result.Status == HealthCheckStatus.Failed) ? 1 : 0;
+}
+
+static int RunStatusBackground(
+    string root,
+    TextWriter writer,
+    CancellationToken cancellationToken,
+    int? iterations = null,
+    TimeSpan? interval = null)
+{
+    TimeSpan delay = interval ?? TimeSpan.FromMinutes(15);
+    int failures = 0;
+    int completed = 0;
+    writer.WriteLine("SafeOps background status started.");
+
+    while (!cancellationToken.IsCancellationRequested && (iterations is null || completed < iterations.Value))
+    {
+        if (RunStatusMode(root, writer) != 0)
+        {
+            failures++;
+        }
+
+        completed++;
+        if (iterations is not null && completed >= iterations.Value)
+        {
+            break;
+        }
+
+        if (delay > TimeSpan.Zero)
+        {
+            try
+            {
+                Task.Delay(delay, cancellationToken).GetAwaiter().GetResult();
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    writer.WriteLine("SafeOps background status stopped.");
+    return failures == 0 ? 0 : 1;
 }
 
 static int RunDefaultLaunch(string root, TextWriter writer)

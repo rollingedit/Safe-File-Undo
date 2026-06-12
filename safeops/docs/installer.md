@@ -58,7 +58,7 @@ Uninstall the developer package:
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/uninstall-dev.ps1
 ```
 
-The developer install flow copies the package to `%LocalAppData%\SafeOps\App`, registers the per-user Explorer command, registers the `safeops://` protocol for notification actions, and writes a per-user startup entry that runs `SafeOps.exe --tray`. It is still not a signed production installer.
+The developer install flow copies the package to `%LocalAppData%\SafeOps\App`, registers the per-user Explorer command, registers the `safeops://` protocol for notification actions, and writes a per-user startup entry that runs `SafeOps.exe --tray-background`. It is still not a signed production installer.
 
 Skip developer startup registration during local install:
 

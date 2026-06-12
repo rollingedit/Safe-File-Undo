@@ -17,6 +17,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-retention-sweep
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-launch
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray-background
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-restart
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-recovery
@@ -56,8 +57,14 @@ The repair script validates the expected HKCU development registration values an
 
 The developer package also includes `tools/install-dev.ps1`, `tools/uninstall-dev.ps1`, `tools/register-protocol.ps1`, `tools/unregister-protocol.ps1`, `tools/register-startup.ps1`, and `tools/unregister-startup.ps1`. The full verification gate tests these scripts in a temporary install root and isolated HKCU registry sandbox.
 
-Check the developer status mode that startup registration runs:
+Check the one-shot developer status mode:
 
 ```powershell
 artifacts/SafeOps-win-x64/SafeOps.exe --tray
+```
+
+Startup registration runs the background status mode:
+
+```powershell
+artifacts/SafeOps-win-x64/SafeOps.exe --tray-background
 ```

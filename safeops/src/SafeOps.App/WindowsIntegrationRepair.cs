@@ -105,6 +105,6 @@ internal static class WindowsIntegrationRepair
     {
         using RegistryKey startupRoot = Registry.CurrentUser.CreateSubKey(startupRootSubKey, writable: true)
             ?? throw new InvalidOperationException("SafeOps could not open startup registry key.");
-        startupRoot.SetValue("SafeOps", $"\"{safeOpsExe}\" --tray", RegistryValueKind.String);
+        startupRoot.SetValue("SafeOps", $"\"{safeOpsExe}\" --tray-background", RegistryValueKind.String);
     }
 }

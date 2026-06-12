@@ -3,6 +3,7 @@
   <ItemGroup>
     <ProjectReference Include="..\SafeOps.Core\SafeOps.Core.csproj" />
     <ProjectReference Include="..\SafeOps.FileSystem\SafeOps.FileSystem.csproj" />
+    <ProjectReference Include="..\SafeOps.Operations\SafeOps.Operations.csproj" />
     <ProjectReference Include="..\SafeOps.Storage\SafeOps.Storage.csproj" />
   </ItemGroup>
 

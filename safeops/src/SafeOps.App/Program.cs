@@ -1,5 +1,6 @@
 using SafeOps.Core;
 using SafeOps.FileSystem;
+using SafeOps.Operations;
 using SafeOps.Storage;
 
 if (args is ["--health"])
@@ -101,6 +102,44 @@ if (args is ["--self-test-file-ops"])
     replaceService.Undo(replacePlan);
 
     Console.WriteLine("SafeOps file operation smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
+if (args is ["--self-test-journaled-delete"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.JournaledSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string source = Path.Combine(root, "journaled.txt");
+    File.WriteAllText(source, "journaled bytes");
+
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var payloads = new SqlitePayloadRepository(database);
+    var runner = new SafeDeleteOperationRunner(
+        new SafeDeleteService(new PayloadStoreManager(Path.Combine(root, "Payloads"))),
+        transactions,
+        steps,
+        payloads);
+
+    SafeDeleteOperationResult result = runner.Run(source);
+    runner.Undo(result.Plan);
+
+    TransactionRecord transaction = transactions.Get(result.Transaction.Id)
+        ?? throw new InvalidOperationException("Journaled smoke transaction was not persisted.");
+    if (transaction.Status != TransactionStatus.Undone || transaction.UndoStatus != UndoStatus.Undone)
+    {
+        throw new InvalidOperationException($"Journaled smoke ended in {transaction.Status}/{transaction.UndoStatus}.");
+    }
+
+    if (steps.List(transaction.Id).Count != 2)
+    {
+        throw new InvalidOperationException("Journaled smoke did not persist both execution and undo steps.");
+    }
+
+    Console.WriteLine("SafeOps journaled delete smoke test passed.");
     Console.WriteLine(root);
     return;
 }

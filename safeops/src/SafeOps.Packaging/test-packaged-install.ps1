@@ -12,7 +12,10 @@ $installScript = Join-Path $toolsRoot "install-dev.ps1"
 $uninstallScript = Join-Path $toolsRoot "uninstall-dev.ps1"
 $packageManifest = Join-Path $packageRootPath "PACKAGE_MANIFEST.json"
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
-$installRoot = Join-Path $env:TEMP "SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
+$testRoot = Join-Path $env:TEMP "SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
+$installRoot = Join-Path $testRoot "App"
+$dataRoot = Join-Path $testRoot "Data"
+$dataSentinel = Join-Path $dataRoot "safeops.db"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
 $startupRegistryRoot = "HKCU:\Software\SafeOpsStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 
@@ -79,6 +82,9 @@ foreach ($requiredFile in $manifest.requiredFiles) {
 }
 
 try {
+    New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
+    Set-Content -Path $dataSentinel -Value "transaction data sentinel"
+
     & $installScript `
         -PackageRoot $packageRootPath `
         -InstallRoot $installRoot `
@@ -131,6 +137,15 @@ try {
         throw "Developer uninstall left install root behind: $installRoot"
     }
 
+    if (-not (Test-Path $dataSentinel)) {
+        throw "Developer install/uninstall removed data root sentinel: $dataSentinel"
+    }
+
+    $sentinelText = Get-Content -Raw -Path $dataSentinel
+    if ($sentinelText.Trim() -ne "transaction data sentinel") {
+        throw "Developer install/uninstall changed data root sentinel."
+    }
+
     foreach ($removedPath in @(
         (Join-Path $registryRoot "*\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shell\SafeOps"),
@@ -149,8 +164,8 @@ try {
     Write-Host "SafeOps packaged install test passed."
 }
 finally {
-    if (Test-Path $installRoot) {
-        Remove-Item -LiteralPath $installRoot -Recurse -Force
+    if (Test-Path $testRoot) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force
     }
 
     if (Test-Path $registryRoot) {

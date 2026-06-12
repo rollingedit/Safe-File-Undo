@@ -45,7 +45,10 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-copy <
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-replace <replacement> <destination>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-rename <path> <new-name>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-folder-merge <source-directory> <destination-directory>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --undo <delete-transaction-id>
 ```
+
+`--undo` currently supports persisted Safe Delete transactions. Other operation types remain guarded until their full undo metadata is persisted.
 
 ## Privacy
 

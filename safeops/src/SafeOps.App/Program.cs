@@ -100,6 +100,19 @@ if (args is ["--transaction", var transactionIdText])
     return;
 }
 
+if (args is ["--undo", var undoTransactionIdText])
+{
+    if (!Guid.TryParse(undoTransactionIdText, out Guid undoTransactionId))
+    {
+        Console.Error.WriteLine("Transaction id must be a GUID.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    Environment.ExitCode = RunCliOperation(() => RunUndo(GetLocalAppDataRoot(), undoTransactionId), Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--safe-delete", var deletePath])
 {
     Environment.ExitCode = RunCliOperation(() => RunSafeDelete(GetLocalAppDataRoot(), deletePath), Console.Out, Console.Error);
@@ -233,6 +246,32 @@ if (args is ["--self-test-cli-failure"])
     }
 
     Console.WriteLine("SafeOps CLI failure smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
+if (args is ["--self-test-cli-undo-delete"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.CliUndoDeleteSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string source = Path.Combine(root, "delete-me.txt");
+    File.WriteAllText(source, "persistent undo bytes");
+
+    TransactionRecord completed = RunSafeDelete(root, source);
+    if (File.Exists(source))
+    {
+        throw new InvalidOperationException("CLI undo smoke delete did not move the source file.");
+    }
+
+    TransactionRecord undone = RunUndo(root, completed.Id);
+    if (undone.Status != TransactionStatus.Undone ||
+        undone.UndoStatus != UndoStatus.Undone ||
+        File.ReadAllText(source) != "persistent undo bytes")
+    {
+        throw new InvalidOperationException("CLI undo smoke did not restore the deleted file.");
+    }
+
+    Console.WriteLine("SafeOps CLI delete undo smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -616,6 +655,51 @@ static TransactionRecord RunSafeDelete(string root, string path)
         steps,
         payloads);
     return runner.Run(path).Transaction;
+}
+
+static TransactionRecord RunUndo(string root, Guid transactionId)
+{
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    TransactionRecord transaction = transactions.Get(transactionId)
+        ?? throw new InvalidOperationException($"Transaction was not found: {transactionId:D}");
+
+    return transaction.OperationType switch
+    {
+        OperationType.Delete => RunDeleteUndo(root, transaction, transactions, steps, payloads),
+        _ => throw new NotSupportedException($"Undo by transaction id is not available for {transaction.OperationType}.")
+    };
+}
+
+static TransactionRecord RunDeleteUndo(
+    string root,
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqlitePayloadRepository payloads)
+{
+    TransactionStepRecord moveStep = steps.List(transaction.Id)
+        .FirstOrDefault(step => step.StepType == "MoveToPayload" && step.Status == "Completed")
+        ?? throw new InvalidOperationException($"Delete transaction is missing its completed payload move step: {transaction.Id:D}");
+    PayloadRecord payload = payloads.ListByTransaction(transaction.Id).SingleOrDefault()
+        ?? throw new InvalidOperationException($"Delete transaction is missing its payload record: {transaction.Id:D}");
+
+    if (string.IsNullOrWhiteSpace(moveStep.FromPath) || string.IsNullOrWhiteSpace(moveStep.PayloadPath))
+    {
+        throw new InvalidOperationException($"Delete transaction is missing exact undo paths: {transaction.Id:D}");
+    }
+
+    var plan = new SafeDeletePlan(
+        transaction.Id,
+        moveStep.FromPath,
+        moveStep.PayloadPath,
+        Directory.Exists(moveStep.PayloadPath),
+        payload.Bytes);
+    var runner = new SafeDeleteOperationRunner(
+        new SafeDeleteService(new PayloadStoreManager(GetPayloadRoot(root))),
+        transactions,
+        steps,
+        payloads);
+    return runner.Undo(plan);
 }
 
 static TransactionRecord RunSafeMove(string root, string sourcePath, string destinationPath)

@@ -310,6 +310,54 @@ if (args is ["--self-test-cli-undo-move-rename"])
     return;
 }
 
+if (args is ["--self-test-cli-undo-copy-replace"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.CliUndoCopyReplaceSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+
+    string undoCopySource = Path.Combine(root, "copy-source.txt");
+    string undoCopyDestination = Path.Combine(root, "copy-destination.txt");
+    File.WriteAllText(undoCopySource, "persistent copy bytes");
+    TransactionRecord copied = RunSafeCopy(root, undoCopySource, undoCopyDestination);
+    TransactionRecord copyUndone = RunUndo(root, copied.Id);
+    if (copyUndone.Status != TransactionStatus.Undone ||
+        File.ReadAllText(undoCopySource) != "persistent copy bytes" ||
+        File.Exists(undoCopyDestination))
+    {
+        throw new InvalidOperationException("CLI copy undo smoke did not remove the copied file.");
+    }
+
+    string overwriteSource = Path.Combine(root, "overwrite-source.txt");
+    string overwriteDestination = Path.Combine(root, "overwrite-destination.txt");
+    File.WriteAllText(overwriteSource, "new overwrite bytes");
+    File.WriteAllText(overwriteDestination, "original overwrite bytes");
+    TransactionRecord overwritten = RunSafeCopy(root, overwriteSource, overwriteDestination);
+    TransactionRecord overwriteUndone = RunUndo(root, overwritten.Id);
+    if (overwriteUndone.Status != TransactionStatus.Undone ||
+        File.ReadAllText(overwriteDestination) != "original overwrite bytes" ||
+        File.ReadAllText(overwriteSource) != "new overwrite bytes")
+    {
+        throw new InvalidOperationException("CLI overwrite copy undo smoke did not restore the original destination.");
+    }
+
+    string replacement = Path.Combine(root, "replacement.txt");
+    string undoReplaceDestination = Path.Combine(root, "replace-destination.txt");
+    File.WriteAllText(replacement, "replacement bytes");
+    File.WriteAllText(undoReplaceDestination, "original replace bytes");
+    TransactionRecord replaced = RunSafeReplace(root, replacement, undoReplaceDestination);
+    TransactionRecord replaceUndone = RunUndo(root, replaced.Id);
+    if (replaceUndone.Status != TransactionStatus.Undone ||
+        File.ReadAllText(undoReplaceDestination) != "original replace bytes" ||
+        File.ReadAllText(replacement) != "replacement bytes")
+    {
+        throw new InvalidOperationException("CLI replace undo smoke did not restore the original destination.");
+    }
+
+    Console.WriteLine("SafeOps CLI copy/replace undo smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 if (args is ["--self-test-history"])
 {
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.HistorySmoke", Guid.NewGuid().ToString("N"));
@@ -701,6 +749,8 @@ static TransactionRecord RunUndo(string root, Guid transactionId)
     {
         OperationType.Delete => RunDeleteUndo(root, transaction, transactions, steps, payloads),
         OperationType.Move => RunMoveUndo(transaction, transactions, steps, items),
+        OperationType.Copy => RunCopyUndo(root, transaction, transactions, steps, payloads, items),
+        OperationType.Replace => RunReplaceUndo(root, transaction, transactions, steps, payloads, items),
         OperationType.Rename => RunRenameUndo(transaction, transactions, steps, items),
         _ => throw new NotSupportedException($"Undo by transaction id is not available for {transaction.OperationType}.")
     };
@@ -760,6 +810,42 @@ static TransactionRecord RunRenameUndo(
     return runner.Undo(plan);
 }
 
+static TransactionRecord RunCopyUndo(
+    string root,
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqlitePayloadRepository payloads,
+    SqliteTransactionItemRepository items)
+{
+    SafeCopyPlan plan = ReconstructCopyPlan(transaction, items);
+    var runner = new SafeCopyOperationRunner(
+        new SafeCopyService(new PayloadStoreManager(GetPayloadRoot(root))),
+        transactions,
+        steps,
+        payloads,
+        items);
+    return runner.Undo(plan);
+}
+
+static TransactionRecord RunReplaceUndo(
+    string root,
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqlitePayloadRepository payloads,
+    SqliteTransactionItemRepository items)
+{
+    SafeCopyPlan plan = ReconstructCopyPlan(transaction, items);
+    var runner = new SafeReplaceOperationRunner(
+        new SafeReplaceService(new PayloadStoreManager(GetPayloadRoot(root))),
+        transactions,
+        steps,
+        payloads,
+        items);
+    return runner.Undo(plan);
+}
+
 static SafeMovePlan ReconstructMovePlan(TransactionRecord transaction, SqliteTransactionItemRepository items)
 {
     TransactionItemRecord item = items.List(transaction.Id).SingleOrDefault()
@@ -791,6 +877,37 @@ static SafeMovePlan ReconstructMovePlan(TransactionRecord transaction, SqliteTra
         item.PayloadPath);
 }
 
+static SafeCopyPlan ReconstructCopyPlan(TransactionRecord transaction, SqliteTransactionItemRepository items)
+{
+    TransactionItemRecord item = items.List(transaction.Id).SingleOrDefault()
+        ?? throw new InvalidOperationException($"Transaction is missing exact undo metadata: {transaction.Id:D}");
+    if (string.IsNullOrWhiteSpace(item.OriginalPath) || string.IsNullOrWhiteSpace(item.CurrentPath))
+    {
+        throw new InvalidOperationException($"Transaction is missing exact undo paths: {transaction.Id:D}");
+    }
+
+    bool isDirectory = string.Equals(item.ItemKind, "Directory", StringComparison.OrdinalIgnoreCase);
+    FileSnapshot? snapshot = null;
+    if (!isDirectory)
+    {
+        if (item.SizeAfter is null || item.ModifiedUtcAfter is null)
+        {
+            throw new InvalidOperationException($"Transaction is missing exact file snapshot: {transaction.Id:D}");
+        }
+
+        snapshot = new FileSnapshot(item.SizeAfter.Value, item.ModifiedUtcAfter.Value.UtcDateTime);
+    }
+
+    return new SafeCopyPlan(
+        transaction.Id,
+        item.OriginalPath,
+        item.CurrentPath,
+        isDirectory,
+        item.DestinationExistedBefore,
+        item.PayloadPath,
+        snapshot);
+}
+
 static TransactionRecord RunSafeMove(string root, string sourcePath, string destinationPath)
 {
     (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SqliteTransactionItemRepository items) = CreateRepositories(root);
@@ -800,23 +917,25 @@ static TransactionRecord RunSafeMove(string root, string sourcePath, string dest
 
 static TransactionRecord RunSafeCopy(string root, string sourcePath, string destinationPath)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items) = CreateRepositories(root);
     var runner = new SafeCopyOperationRunner(
         new SafeCopyService(new PayloadStoreManager(GetPayloadRoot(root))),
         transactions,
         steps,
-        payloads);
+        payloads,
+        items);
     return runner.Run(sourcePath, destinationPath).Transaction;
 }
 
 static TransactionRecord RunSafeReplace(string root, string replacementPath, string destinationPath)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items) = CreateRepositories(root);
     var runner = new SafeReplaceOperationRunner(
         new SafeReplaceService(new PayloadStoreManager(GetPayloadRoot(root))),
         transactions,
         steps,
-        payloads);
+        payloads,
+        items);
     return runner.Run(replacementPath, destinationPath).Transaction;
 }
 

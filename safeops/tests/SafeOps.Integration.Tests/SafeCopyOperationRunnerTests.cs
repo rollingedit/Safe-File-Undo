@@ -14,7 +14,7 @@ public sealed class SafeCopyOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "journaled copy");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, SafeCopyOperationRunner runner) = CreateRunner(root);
 
         SafeCopyOperationResult result = runner.Run(source, destination);
 
@@ -31,6 +31,13 @@ public sealed class SafeCopyOperationRunnerTests
         Assert.Equal(source, step.FromPath);
         Assert.Equal(destination, step.ToPath);
         Assert.Empty(payloads.ListByTransaction(result.Transaction.Id));
+        TransactionItemRecord item = Assert.Single(items.List(result.Transaction.Id));
+        Assert.Equal("File", item.ItemKind);
+        Assert.Equal(source, item.OriginalPath);
+        Assert.Equal(destination, item.CurrentPath);
+        Assert.False(item.DestinationExistedBefore);
+        Assert.NotNull(item.SizeAfter);
+        Assert.NotNull(item.ModifiedUtcAfter);
     }
 
     [Fact]
@@ -40,7 +47,7 @@ public sealed class SafeCopyOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "journaled copy undo");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, SafeCopyOperationRunner runner) = CreateRunner(root);
         SafeCopyOperationResult result = runner.Run(source, destination);
 
         TransactionRecord undone = runner.Undo(result.Plan);
@@ -66,7 +73,7 @@ public sealed class SafeCopyOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "new bytes");
         File.WriteAllText(destination, "original bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, SafeCopyOperationRunner runner) = CreateRunner(root);
 
         SafeCopyOperationResult result = runner.Run(source, destination);
 
@@ -78,6 +85,9 @@ public sealed class SafeCopyOperationRunnerTests
         PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
         Assert.Equal("Active", payload.Status);
         Assert.True(File.Exists(payload.Path));
+        TransactionItemRecord item = Assert.Single(items.List(result.Transaction.Id));
+        Assert.True(item.DestinationExistedBefore);
+        Assert.Equal(payload.Path, item.PayloadPath);
 
         TransactionRecord undone = runner.Undo(result.Plan);
 
@@ -97,7 +107,7 @@ public sealed class SafeCopyOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "journaled copy change");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, SafeCopyOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, _, SafeCopyOperationRunner runner) = CreateRunner(root);
         SafeCopyOperationResult result = runner.Run(source, destination);
         File.WriteAllText(destination, "changed after copy");
 
@@ -119,7 +129,7 @@ public sealed class SafeCopyOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "new bytes");
         File.WriteAllText(destination, "original bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, SafeCopyOperationRunner runner) = CreateRunner(
             root,
             new RetentionSettings(TimeSpan.FromDays(30), 1));
 
@@ -142,7 +152,7 @@ public sealed class SafeCopyOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(source, "new bytes");
         File.WriteAllText(destination, "original bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, SafeCopyOperationRunner runner) = CreateRunner(root);
         SafeCopyOperationResult result = runner.Run(source, destination);
         PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
         payloads.UpdateStatus(payload.Id, "Expired");
@@ -156,7 +166,12 @@ public sealed class SafeCopyOperationRunnerTests
         Assert.Equal(TransactionStatus.Expired, transactions.Get(result.Transaction.Id)?.Status);
     }
 
-    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeCopyOperationRunner Runner) CreateRunner(
+    private static (
+        SqliteTransactionRepository Transactions,
+        SqliteTransactionStepRepository Steps,
+        SqlitePayloadRepository Payloads,
+        SqliteTransactionItemRepository Items,
+        SafeCopyOperationRunner Runner) CreateRunner(
         string root,
         RetentionSettings? retentionSettings = null)
     {
@@ -165,13 +180,15 @@ public sealed class SafeCopyOperationRunnerTests
         var transactions = new SqliteTransactionRepository(database);
         var steps = new SqliteTransactionStepRepository(database);
         var payloads = new SqlitePayloadRepository(database);
+        var items = new SqliteTransactionItemRepository(database);
         var runner = new SafeCopyOperationRunner(
             new SafeCopyService(new PayloadStoreManager(Path.Combine(root, "payload-root"))),
             transactions,
             steps,
             payloads,
+            items,
             retentionSettings: retentionSettings);
-        return (transactions, steps, payloads, runner);
+        return (transactions, steps, payloads, items, runner);
     }
 
     private static string CreateRoot()

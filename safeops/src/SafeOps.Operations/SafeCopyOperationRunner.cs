@@ -10,6 +10,7 @@ public sealed class SafeCopyOperationRunner
     private readonly ITransactionRepository _transactions;
     private readonly ITransactionStepRepository _steps;
     private readonly IPayloadRepository _payloads;
+    private readonly ITransactionItemRepository? _items;
     private readonly TimeProvider _timeProvider;
     private readonly RetentionSettings _retentionSettings;
 
@@ -18,6 +19,7 @@ public sealed class SafeCopyOperationRunner
         ITransactionRepository transactions,
         ITransactionStepRepository steps,
         IPayloadRepository payloads,
+        ITransactionItemRepository? items = null,
         TimeProvider? timeProvider = null,
         RetentionSettings? retentionSettings = null)
     {
@@ -25,6 +27,7 @@ public sealed class SafeCopyOperationRunner
         _transactions = transactions;
         _steps = steps;
         _payloads = payloads;
+        _items = items;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _retentionSettings = retentionSettings ?? RetentionSettings.Default;
     }
@@ -109,6 +112,7 @@ public sealed class SafeCopyOperationRunner
         }
 
         _steps.UpdateStatus(copyStepId, "Completed");
+        AddUndoMetadata(plan);
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Completed, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);
         return new SafeCopyOperationResult(transaction, plan);
@@ -183,6 +187,38 @@ public sealed class SafeCopyOperationRunner
     private static string EscapeJson(string value)
     {
         return value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
+    }
+
+    private void AddUndoMetadata(SafeCopyPlan plan)
+    {
+        if (_items is null)
+        {
+            return;
+        }
+
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            plan.TransactionId,
+            plan.IsDirectory ? "Directory" : "File",
+            plan.SourcePath,
+            plan.DestinationPath,
+            plan.SourcePath,
+            plan.DestinationPath,
+            plan.PreservedDestinationPayloadPath,
+            true,
+            plan.DestinationExistedBefore,
+            null,
+            plan.DestinationSnapshotAfterCopy?.Length,
+            null,
+            null,
+            plan.DestinationSnapshotAfterCopy is null ? null : new DateTimeOffset(plan.DestinationSnapshotAfterCopy.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
     }
 
     private static long GetPathBytes(string path)

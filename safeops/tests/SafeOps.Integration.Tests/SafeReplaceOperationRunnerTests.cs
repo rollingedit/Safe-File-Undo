@@ -15,7 +15,7 @@ public sealed class SafeReplaceOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(replacement, "replacement bytes");
         File.WriteAllText(destination, "original bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeReplaceOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, SafeReplaceOperationRunner runner) = CreateRunner(root);
 
         SafeReplaceOperationResult result = runner.Run(replacement, destination);
 
@@ -37,6 +37,14 @@ public sealed class SafeReplaceOperationRunnerTests
         Assert.Equal(result.Plan.PreservedDestinationPayloadPath, payload.Path);
         Assert.Equal("Active", payload.Status);
         Assert.True(File.Exists(payload.Path));
+        TransactionItemRecord item = Assert.Single(items.List(result.Transaction.Id));
+        Assert.Equal("File", item.ItemKind);
+        Assert.Equal(replacement, item.OriginalPath);
+        Assert.Equal(destination, item.CurrentPath);
+        Assert.True(item.DestinationExistedBefore);
+        Assert.Equal(payload.Path, item.PayloadPath);
+        Assert.NotNull(item.SizeAfter);
+        Assert.NotNull(item.ModifiedUtcAfter);
     }
 
     [Fact]
@@ -47,7 +55,7 @@ public sealed class SafeReplaceOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(replacement, "replacement undo bytes");
         File.WriteAllText(destination, "original undo bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeReplaceOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, SafeReplaceOperationRunner runner) = CreateRunner(root);
         SafeReplaceOperationResult result = runner.Run(replacement, destination);
 
         TransactionRecord undone = runner.Undo(result.Plan);
@@ -73,7 +81,7 @@ public sealed class SafeReplaceOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(replacement, "replacement bytes");
         File.WriteAllText(destination, "original bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, SafeReplaceOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, _, SafeReplaceOperationRunner runner) = CreateRunner(root);
         SafeReplaceOperationResult result = runner.Run(replacement, destination);
         File.WriteAllText(destination, "changed replacement");
 
@@ -95,7 +103,7 @@ public sealed class SafeReplaceOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(replacement, "replacement bytes");
         File.WriteAllText(destination, "original bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeReplaceOperationRunner runner) = CreateRunner(
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, SafeReplaceOperationRunner runner) = CreateRunner(
             root,
             new RetentionSettings(TimeSpan.FromDays(30), 1));
 
@@ -118,7 +126,7 @@ public sealed class SafeReplaceOperationRunnerTests
         string destination = Path.Combine(root, "destination.txt");
         File.WriteAllText(replacement, "replacement bytes");
         File.WriteAllText(destination, "original bytes");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeReplaceOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, SafeReplaceOperationRunner runner) = CreateRunner(root);
         SafeReplaceOperationResult result = runner.Run(replacement, destination);
         PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
         payloads.UpdateStatus(payload.Id, "Expired");
@@ -132,7 +140,12 @@ public sealed class SafeReplaceOperationRunnerTests
         Assert.Equal(TransactionStatus.Expired, transactions.Get(result.Transaction.Id)?.Status);
     }
 
-    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeReplaceOperationRunner Runner) CreateRunner(
+    private static (
+        SqliteTransactionRepository Transactions,
+        SqliteTransactionStepRepository Steps,
+        SqlitePayloadRepository Payloads,
+        SqliteTransactionItemRepository Items,
+        SafeReplaceOperationRunner Runner) CreateRunner(
         string root,
         RetentionSettings? retentionSettings = null)
     {
@@ -141,13 +154,15 @@ public sealed class SafeReplaceOperationRunnerTests
         var transactions = new SqliteTransactionRepository(database);
         var steps = new SqliteTransactionStepRepository(database);
         var payloads = new SqlitePayloadRepository(database);
+        var items = new SqliteTransactionItemRepository(database);
         var runner = new SafeReplaceOperationRunner(
             new SafeReplaceService(new PayloadStoreManager(Path.Combine(root, "payload-root"))),
             transactions,
             steps,
             payloads,
+            items,
             retentionSettings: retentionSettings);
-        return (transactions, steps, payloads, runner);
+        return (transactions, steps, payloads, items, runner);
     }
 
     private static string CreateRoot()

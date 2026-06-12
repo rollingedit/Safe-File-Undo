@@ -1,13 +1,15 @@
 [CmdletBinding()]
-param()
+param(
+    [string]$RegistryRoot = "HKCU:\Software\Classes"
+)
 
 $ErrorActionPreference = "Stop"
 
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $paths = @(
-    "HKCU:\Software\Classes\*\shell\SafeOps",
-    "HKCU:\Software\Classes\Directory\shell\SafeOps",
-    "HKCU:\Software\Classes\CLSID\$clsid"
+    (Join-Path $RegistryRoot "*\shell\SafeOps"),
+    (Join-Path $RegistryRoot "Directory\shell\SafeOps"),
+    (Join-Path $RegistryRoot "CLSID\$clsid")
 )
 
 foreach ($path in $paths) {

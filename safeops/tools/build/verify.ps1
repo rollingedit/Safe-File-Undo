@@ -13,6 +13,7 @@ $shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration
 $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
 $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.ps1"
 $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
+$shellRegistrationTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-shell-registration.ps1"
 
 function Get-VsInstallationPath {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -82,6 +83,8 @@ try {
     if (-not ($exports | Select-String -Pattern "DllCanUnloadNow" -Quiet)) {
         throw "SafeOps.ShellExt.dll does not export DllCanUnloadNow."
     }
+
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $shellRegistrationTest -Configuration $Configuration -Platform $Platform }
 
     Invoke-Native { dotnet run --project $appProject --no-build -- --repair }
     Invoke-Native { dotnet run --project $appProject --no-build -- --health }

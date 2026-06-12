@@ -2,31 +2,35 @@
 param(
     [string]$Configuration = "Debug",
     [string]$Platform = "x64",
-    [string]$SafeOpsExe = "SafeOps.exe"
+    [string]$SafeOpsExe = "SafeOps.exe",
+    [string]$RegistryRoot = "HKCU:\Software\Classes",
+    [string]$ShellDll = ""
 )
 
 $ErrorActionPreference = "Stop"
 
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
-$shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
-
-if (-not (Test-Path $shellDll)) {
-    throw "Shell extension DLL was not found: $shellDll. Run safeops/tools/build/verify.ps1 first."
+if ([string]::IsNullOrWhiteSpace($ShellDll)) {
+    $ShellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
 }
 
-$classRoot = "HKCU:\Software\Classes"
-$clsidRoot = Join-Path $classRoot "CLSID\$clsid"
+if (-not (Test-Path $ShellDll)) {
+    throw "Shell extension DLL was not found: $ShellDll. Run safeops/tools/build/verify.ps1 first."
+}
+
+New-Item -Path $RegistryRoot -Force | Out-Null
+$clsidRoot = Join-Path $RegistryRoot "CLSID\$clsid"
 $inproc = Join-Path $clsidRoot "InprocServer32"
 
 New-Item -Path $inproc -Force | Out-Null
 Set-ItemProperty -Path $clsidRoot -Name "(default)" -Value "SafeOps Explorer Command"
-Set-ItemProperty -Path $inproc -Name "(default)" -Value $shellDll
+Set-ItemProperty -Path $inproc -Name "(default)" -Value $ShellDll
 Set-ItemProperty -Path $inproc -Name "ThreadingModel" -Value "Apartment"
 
 $targets = @(
-    "HKCU:\Software\Classes\*\shell\SafeOps",
-    "HKCU:\Software\Classes\Directory\shell\SafeOps"
+    (Join-Path $RegistryRoot "*\shell\SafeOps"),
+    (Join-Path $RegistryRoot "Directory\shell\SafeOps")
 )
 
 foreach ($target in $targets) {
@@ -38,5 +42,5 @@ foreach ($target in $targets) {
 
 Write-Host "Registered SafeOps shell extension for the current user."
 Write-Host "CLSID: $clsid"
-Write-Host "DLL: $shellDll"
+Write-Host "DLL: $ShellDll"
 Write-Host "Restart Explorer or sign out/in if the context menu does not refresh immediately."

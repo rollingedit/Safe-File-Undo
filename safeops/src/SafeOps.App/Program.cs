@@ -100,6 +100,42 @@ if (args is ["--transaction", var transactionIdText])
     return;
 }
 
+if (args is ["--safe-delete", var deletePath])
+{
+    WriteCompletedTransaction(RunSafeDelete(GetLocalAppDataRoot(), deletePath), Console.Out);
+    return;
+}
+
+if (args is ["--safe-move", var moveSource, var moveDestination])
+{
+    WriteCompletedTransaction(RunSafeMove(GetLocalAppDataRoot(), moveSource, moveDestination), Console.Out);
+    return;
+}
+
+if (args is ["--safe-copy", var copySource, var copyDestination])
+{
+    WriteCompletedTransaction(RunSafeCopy(GetLocalAppDataRoot(), copySource, copyDestination), Console.Out);
+    return;
+}
+
+if (args is ["--safe-replace", var replacementPath, var replaceDestination])
+{
+    WriteCompletedTransaction(RunSafeReplace(GetLocalAppDataRoot(), replacementPath, replaceDestination), Console.Out);
+    return;
+}
+
+if (args is ["--safe-rename", var renameSource, var newName])
+{
+    WriteCompletedTransaction(RunSafeRename(GetLocalAppDataRoot(), renameSource, newName), Console.Out);
+    return;
+}
+
+if (args is ["--safe-folder-merge", var mergeSource, var mergeDestination])
+{
+    WriteCompletedTransaction(RunSafeFolderMerge(GetLocalAppDataRoot(), mergeSource, mergeDestination), Console.Out);
+    return;
+}
+
 if (args is ["--from-explorer", "--manifest", var manifestPath])
 {
     if (!File.Exists(manifestPath))
@@ -130,6 +166,55 @@ if (args is ["--from-explorer", "--manifest", var manifestPath])
         Console.WriteLine(selectedPath);
     }
 
+    return;
+}
+
+if (args is ["--self-test-cli-operations"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.CliSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string dataRoot = Path.Combine(root, "data");
+    Directory.CreateDirectory(dataRoot);
+
+    string smokeDeletePath = Path.Combine(dataRoot, "delete.txt");
+    File.WriteAllText(smokeDeletePath, "delete bytes");
+    AssertCliTransaction(RunSafeDelete(root, smokeDeletePath), OperationType.Delete);
+
+    string smokeMoveSource = Path.Combine(dataRoot, "move.txt");
+    string smokeMoveDestination = Path.Combine(dataRoot, "moved.txt");
+    File.WriteAllText(smokeMoveSource, "move bytes");
+    AssertCliTransaction(RunSafeMove(root, smokeMoveSource, smokeMoveDestination), OperationType.Move);
+
+    string smokeCopySource = Path.Combine(dataRoot, "copy-source.txt");
+    string smokeCopyDestination = Path.Combine(dataRoot, "copy-destination.txt");
+    File.WriteAllText(smokeCopySource, "copy bytes");
+    AssertCliTransaction(RunSafeCopy(root, smokeCopySource, smokeCopyDestination), OperationType.Copy);
+
+    string replacement = Path.Combine(dataRoot, "replacement.txt");
+    string smokeReplaceDestination = Path.Combine(dataRoot, "replace-destination.txt");
+    File.WriteAllText(replacement, "replacement bytes");
+    File.WriteAllText(smokeReplaceDestination, "original bytes");
+    AssertCliTransaction(RunSafeReplace(root, replacement, smokeReplaceDestination), OperationType.Replace);
+
+    string smokeRenameSource = Path.Combine(dataRoot, "rename-source.txt");
+    File.WriteAllText(smokeRenameSource, "rename bytes");
+    AssertCliTransaction(RunSafeRename(root, smokeRenameSource, "renamed.txt"), OperationType.Rename);
+
+    string smokeMergeSource = Path.Combine(dataRoot, "merge-source");
+    string smokeMergeDestination = Path.Combine(dataRoot, "merge-destination");
+    Directory.CreateDirectory(smokeMergeSource);
+    Directory.CreateDirectory(smokeMergeDestination);
+    File.WriteAllText(Path.Combine(smokeMergeSource, "new.txt"), "merge bytes");
+    AssertCliTransaction(RunSafeFolderMerge(root, smokeMergeSource, smokeMergeDestination), OperationType.FolderMerge);
+
+    var transactions = new SqliteTransactionRepository(new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName)));
+    if (transactions.ListRecent(10).Count != 6)
+    {
+        throw new InvalidOperationException("CLI operation smoke did not persist all expected transactions.");
+    }
+
+    Console.WriteLine("SafeOps CLI operation smoke test passed.");
+    Console.WriteLine(root);
     return;
 }
 
@@ -502,6 +587,102 @@ if (args is ["--self-test-journaled-folder-merge"])
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps reports only owned, verified operation states.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");
+
+static TransactionRecord RunSafeDelete(string root, string path)
+{
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    var runner = new SafeDeleteOperationRunner(
+        new SafeDeleteService(new PayloadStoreManager(GetPayloadRoot(root))),
+        transactions,
+        steps,
+        payloads);
+    return runner.Run(path).Transaction;
+}
+
+static TransactionRecord RunSafeMove(string root, string sourcePath, string destinationPath)
+{
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _) = CreateRepositories(root);
+    var runner = new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps);
+    return runner.Run(sourcePath, destinationPath).Transaction;
+}
+
+static TransactionRecord RunSafeCopy(string root, string sourcePath, string destinationPath)
+{
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    var runner = new SafeCopyOperationRunner(
+        new SafeCopyService(new PayloadStoreManager(GetPayloadRoot(root))),
+        transactions,
+        steps,
+        payloads);
+    return runner.Run(sourcePath, destinationPath).Transaction;
+}
+
+static TransactionRecord RunSafeReplace(string root, string replacementPath, string destinationPath)
+{
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    var runner = new SafeReplaceOperationRunner(
+        new SafeReplaceService(new PayloadStoreManager(GetPayloadRoot(root))),
+        transactions,
+        steps,
+        payloads);
+    return runner.Run(replacementPath, destinationPath).Transaction;
+}
+
+static TransactionRecord RunSafeRename(string root, string sourcePath, string newName)
+{
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _) = CreateRepositories(root);
+    var runner = new SafeRenameOperationRunner(new SafeRenameService(), transactions, steps);
+    return runner.Run(sourcePath, newName).Transaction;
+}
+
+static TransactionRecord RunSafeFolderMerge(string root, string sourceDirectory, string destinationDirectory)
+{
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads) = CreateRepositories(root);
+    var runner = new FolderMergeOperationRunner(
+        new FolderMergePlanner(),
+        new PayloadStoreManager(GetPayloadRoot(root)),
+        transactions,
+        steps,
+        payloads);
+    return runner.Run(sourceDirectory, destinationDirectory).Transaction;
+}
+
+static (
+    SqliteTransactionRepository Transactions,
+    SqliteTransactionStepRepository Steps,
+    SqlitePayloadRepository Payloads) CreateRepositories(string root)
+{
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    return (
+        new SqliteTransactionRepository(database),
+        new SqliteTransactionStepRepository(database),
+        new SqlitePayloadRepository(database));
+}
+
+static string GetPayloadRoot(string root)
+{
+    return Path.Combine(root, "Payloads");
+}
+
+static void WriteCompletedTransaction(TransactionRecord transaction, TextWriter writer)
+{
+    writer.WriteLine("SafeOps operation completed.");
+    writer.WriteLine($"Transaction: {transaction.Id:D}");
+    writer.WriteLine($"Operation: {transaction.OperationType}");
+    writer.WriteLine($"Status: {transaction.Status}");
+    writer.WriteLine($"Undo: {transaction.UndoStatus}");
+}
+
+static void AssertCliTransaction(TransactionRecord transaction, OperationType expectedOperation)
+{
+    if (transaction.OperationType != expectedOperation ||
+        transaction.Status != TransactionStatus.Completed ||
+        transaction.UndoStatus != UndoStatus.Available)
+    {
+        throw new InvalidOperationException($"CLI operation ended in {transaction.OperationType}/{transaction.Status}/{transaction.UndoStatus}.");
+    }
+}
 
 static string GetLocalAppDataRoot()
 {

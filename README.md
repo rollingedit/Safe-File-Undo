@@ -21,6 +21,7 @@ This repository currently contains the managed foundation:
 - Core transaction and undo state contracts.
 - SQLite schema, migration bootstrap, transaction storage, and transaction step storage.
 - Real filesystem implementations for safe delete, move, rename, copy, and replace.
+- Developer CLI commands for SafeOps-owned delete, move, copy, replace, rename, and folder-merge operations.
 - Tests covering core state, storage, and real temp-directory filesystem operations.
 - A developer smoke command for real file-operation execution.
 
@@ -31,7 +32,19 @@ The native Windows shell extension, WinUI app, installer, signing, startup integ
 ```powershell
 dotnet build safeops/SafeOps.sln
 dotnet test safeops/SafeOps.sln --no-build
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-operations
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
+```
+
+Developer operation commands:
+
+```powershell
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-delete <path>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-move <source> <destination>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-copy <source> <destination>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-replace <replacement> <destination>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-rename <path> <new-name>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-folder-merge <source-directory> <destination-directory>
 ```
 
 ## Privacy

@@ -13,6 +13,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-delete
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-move-rename
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-copy-replace
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-folder-merge
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --health
 ```

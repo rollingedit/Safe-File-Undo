@@ -14,7 +14,7 @@ public sealed class FolderMergeOperationRunnerTests
         string source = Path.Combine(root, "source");
         string destination = Path.Combine(root, "destination");
         CreateMergeFixture(source, destination);
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, FolderMergeOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, FolderMergeOperationRunner runner) = CreateRunner(root);
 
         FolderMergeOperationResult result = runner.Run(source, destination);
 
@@ -33,6 +33,11 @@ public sealed class FolderMergeOperationRunnerTests
         PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
         Assert.Equal("Active", payload.Status);
         Assert.Equal("old overwrite", File.ReadAllText(payload.Path));
+        IReadOnlyList<TransactionItemRecord> itemRecords = items.List(result.Transaction.Id);
+        Assert.Contains(itemRecords, item => item.ItemKind == "FolderMergeRoot" && item.OriginalPath == source && item.CurrentPath == destination);
+        Assert.Contains(itemRecords, item => item.ItemKind == "FolderMerge:CreateDirectory");
+        Assert.Contains(itemRecords, item => item.ItemKind == "FolderMerge:CopyFile" && item.SizeAfter is not null && item.ModifiedUtcAfter is not null);
+        Assert.Contains(itemRecords, item => item.ItemKind == "FolderMerge:OverwriteFile" && item.PayloadPath == payload.Path && item.SizeAfter is not null && item.ModifiedUtcAfter is not null);
     }
 
     [Fact]
@@ -42,7 +47,7 @@ public sealed class FolderMergeOperationRunnerTests
         string source = Path.Combine(root, "source");
         string destination = Path.Combine(root, "destination");
         CreateMergeFixture(source, destination);
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, FolderMergeOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, FolderMergeOperationRunner runner) = CreateRunner(root);
         FolderMergeOperationResult result = runner.Run(source, destination);
 
         TransactionRecord undone = runner.Undo(result.Plan);
@@ -67,7 +72,7 @@ public sealed class FolderMergeOperationRunnerTests
         Directory.CreateDirectory(source);
         Directory.CreateDirectory(Path.Combine(destination, "conflict.txt"));
         File.WriteAllText(Path.Combine(source, "conflict.txt"), "source file");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, FolderMergeOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, FolderMergeOperationRunner runner) = CreateRunner(root);
 
         Assert.Throws<NotSupportedException>(() => runner.Run(source, destination));
 
@@ -86,7 +91,7 @@ public sealed class FolderMergeOperationRunnerTests
         string source = Path.Combine(root, "source");
         string destination = Path.Combine(root, "destination");
         CreateMergeFixture(source, destination);
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, FolderMergeOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, _, FolderMergeOperationRunner runner) = CreateRunner(root);
         FolderMergeOperationResult result = runner.Run(source, destination);
         string copied = Path.Combine(destination, "nested", "new.txt");
         File.WriteAllText(copied, "user changed copied file");
@@ -107,7 +112,7 @@ public sealed class FolderMergeOperationRunnerTests
         string source = Path.Combine(root, "source");
         string destination = Path.Combine(root, "destination");
         CreateMergeFixture(source, destination);
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, FolderMergeOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, FolderMergeOperationRunner runner) = CreateRunner(root);
         FolderMergeOperationResult result = runner.Run(source, destination);
         string overwritten = Path.Combine(destination, "overwrite.txt");
         File.WriteAllText(overwritten, "user changed overwritten file");
@@ -129,7 +134,7 @@ public sealed class FolderMergeOperationRunnerTests
         string source = Path.Combine(root, "source");
         string destination = Path.Combine(root, "destination");
         CreateMergeFixture(source, destination);
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, FolderMergeOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _, FolderMergeOperationRunner runner) = CreateRunner(root);
         FolderMergeOperationResult result = runner.Run(source, destination);
         PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
         payloads.UpdateStatus(payload.Id, "Expired");
@@ -155,20 +160,27 @@ public sealed class FolderMergeOperationRunnerTests
         File.WriteAllText(Path.Combine(destination, "same.txt"), "same");
     }
 
-    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, FolderMergeOperationRunner Runner) CreateRunner(string root)
+    private static (
+        SqliteTransactionRepository Transactions,
+        SqliteTransactionStepRepository Steps,
+        SqlitePayloadRepository Payloads,
+        SqliteTransactionItemRepository Items,
+        FolderMergeOperationRunner Runner) CreateRunner(string root)
     {
         var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
         database.Migrate();
         var transactions = new SqliteTransactionRepository(database);
         var steps = new SqliteTransactionStepRepository(database);
         var payloads = new SqlitePayloadRepository(database);
+        var items = new SqliteTransactionItemRepository(database);
         var runner = new FolderMergeOperationRunner(
             new FolderMergePlanner(),
             new PayloadStoreManager(Path.Combine(root, "payload-root")),
             transactions,
             steps,
-            payloads);
-        return (transactions, steps, payloads, runner);
+            payloads,
+            items);
+        return (transactions, steps, payloads, items, runner);
     }
 
     private static string CreateRoot()

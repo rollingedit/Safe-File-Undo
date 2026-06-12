@@ -358,6 +358,35 @@ if (args is ["--self-test-cli-undo-copy-replace"])
     return;
 }
 
+if (args is ["--self-test-cli-undo-folder-merge"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.CliUndoFolderMergeSmoke", Guid.NewGuid().ToString("N"));
+    string source = Path.Combine(root, "source");
+    string destination = Path.Combine(root, "destination");
+    Directory.CreateDirectory(Path.Combine(source, "nested"));
+    Directory.CreateDirectory(destination);
+    File.WriteAllText(Path.Combine(source, "nested", "new.txt"), "persistent merge new");
+    File.WriteAllText(Path.Combine(source, "overwrite.txt"), "persistent merge overwrite");
+    File.WriteAllText(Path.Combine(destination, "overwrite.txt"), "persistent merge original");
+    File.WriteAllText(Path.Combine(source, "same.txt"), "same");
+    File.WriteAllText(Path.Combine(destination, "same.txt"), "same");
+
+    TransactionRecord merged = RunSafeFolderMerge(root, source, destination);
+    TransactionRecord undone = RunUndo(root, merged.Id);
+    if (undone.Status != TransactionStatus.Undone ||
+        File.Exists(Path.Combine(destination, "nested", "new.txt")) ||
+        Directory.Exists(Path.Combine(destination, "nested")) ||
+        File.ReadAllText(Path.Combine(destination, "overwrite.txt")) != "persistent merge original" ||
+        File.ReadAllText(Path.Combine(destination, "same.txt")) != "same")
+    {
+        throw new InvalidOperationException("CLI folder merge undo smoke did not restore the destination state.");
+    }
+
+    Console.WriteLine("SafeOps CLI folder merge undo smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 if (args is ["--self-test-history"])
 {
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.HistorySmoke", Guid.NewGuid().ToString("N"));
@@ -752,6 +781,7 @@ static TransactionRecord RunUndo(string root, Guid transactionId)
         OperationType.Copy => RunCopyUndo(root, transaction, transactions, steps, payloads, items),
         OperationType.Replace => RunReplaceUndo(root, transaction, transactions, steps, payloads, items),
         OperationType.Rename => RunRenameUndo(transaction, transactions, steps, items),
+        OperationType.FolderMerge => RunFolderMergeUndo(root, transaction, transactions, steps, payloads, items),
         _ => throw new NotSupportedException($"Undo by transaction id is not available for {transaction.OperationType}.")
     };
 }
@@ -846,6 +876,25 @@ static TransactionRecord RunReplaceUndo(
     return runner.Undo(plan);
 }
 
+static TransactionRecord RunFolderMergeUndo(
+    string root,
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqlitePayloadRepository payloads,
+    SqliteTransactionItemRepository items)
+{
+    FolderMergeOperationPlan plan = ReconstructFolderMergePlan(transaction, items);
+    var runner = new FolderMergeOperationRunner(
+        new FolderMergePlanner(),
+        new PayloadStoreManager(GetPayloadRoot(root)),
+        transactions,
+        steps,
+        payloads,
+        items);
+    return runner.Undo(plan);
+}
+
 static SafeMovePlan ReconstructMovePlan(TransactionRecord transaction, SqliteTransactionItemRepository items)
 {
     TransactionItemRecord item = items.List(transaction.Id).SingleOrDefault()
@@ -908,6 +957,55 @@ static SafeCopyPlan ReconstructCopyPlan(TransactionRecord transaction, SqliteTra
         snapshot);
 }
 
+static FolderMergeOperationPlan ReconstructFolderMergePlan(TransactionRecord transaction, SqliteTransactionItemRepository items)
+{
+    IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
+    TransactionItemRecord root = storedItems.SingleOrDefault(item => item.ItemKind == "FolderMergeRoot")
+        ?? throw new InvalidOperationException($"Folder merge transaction is missing root metadata: {transaction.Id:D}");
+    if (string.IsNullOrWhiteSpace(root.OriginalPath) || string.IsNullOrWhiteSpace(root.CurrentPath))
+    {
+        throw new InvalidOperationException($"Folder merge transaction is missing root paths: {transaction.Id:D}");
+    }
+
+    var operationItems = new List<FolderMergeOperationItem>();
+    foreach (TransactionItemRecord item in storedItems.Where(item => item.ItemKind.StartsWith("FolderMerge:", StringComparison.Ordinal)))
+    {
+        string actionName = item.ItemKind["FolderMerge:".Length..];
+        if (!Enum.TryParse(actionName, out FolderMergeAction action))
+        {
+            throw new InvalidOperationException($"Folder merge transaction has unknown item action: {item.ItemKind}");
+        }
+
+        if (string.IsNullOrWhiteSpace(item.OriginalPath) || string.IsNullOrWhiteSpace(item.CurrentPath))
+        {
+            throw new InvalidOperationException($"Folder merge transaction has an item with missing paths: {transaction.Id:D}");
+        }
+
+        FileSnapshot? snapshot = null;
+        if (action is FolderMergeAction.CopyFile or FolderMergeAction.OverwriteFile)
+        {
+            if (item.SizeAfter is null || item.ModifiedUtcAfter is null)
+            {
+                throw new InvalidOperationException($"Folder merge transaction is missing item snapshot: {transaction.Id:D}");
+            }
+
+            snapshot = new FileSnapshot(item.SizeAfter.Value, item.ModifiedUtcAfter.Value.UtcDateTime);
+        }
+
+        operationItems.Add(new FolderMergeOperationItem(
+            new FolderMergeItem(action, item.OriginalPath, item.CurrentPath, item.Reason),
+            item.PayloadPath,
+            snapshot));
+    }
+
+    if (operationItems.Count == 0)
+    {
+        throw new InvalidOperationException($"Folder merge transaction is missing item metadata: {transaction.Id:D}");
+    }
+
+    return new FolderMergeOperationPlan(transaction.Id, root.OriginalPath, root.CurrentPath, operationItems);
+}
+
 static TransactionRecord RunSafeMove(string root, string sourcePath, string destinationPath)
 {
     (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SqliteTransactionItemRepository items) = CreateRepositories(root);
@@ -948,13 +1046,14 @@ static TransactionRecord RunSafeRename(string root, string sourcePath, string ne
 
 static TransactionRecord RunSafeFolderMerge(string root, string sourceDirectory, string destinationDirectory)
 {
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items) = CreateRepositories(root);
     var runner = new FolderMergeOperationRunner(
         new FolderMergePlanner(),
         new PayloadStoreManager(GetPayloadRoot(root)),
         transactions,
         steps,
-        payloads);
+        payloads,
+        items);
     return runner.Run(sourceDirectory, destinationDirectory).Transaction;
 }
 

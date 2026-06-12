@@ -120,6 +120,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-delete }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-move-rename }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-copy-replace }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-folder-merge }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-file-ops }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-delete }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-move }

@@ -46,6 +46,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-replac
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-rename <path> <new-name>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --safe-folder-merge <source-directory> <destination-directory>
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --undo <transaction-id>
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj -- --retention-sweep
 ```
 
 `--undo` supports persisted Safe Delete, Safe Move, Safe Copy, Safe Replace, Safe Rename, and Folder Merge transactions.

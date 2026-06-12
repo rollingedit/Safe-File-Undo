@@ -8,6 +8,7 @@ if (args is ["--health"])
     string root = GetLocalAppDataRoot();
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     database.Migrate();
+    RunRetentionSweep(root, DateTimeOffset.UtcNow);
     var healthEvents = new SqliteHealthEventRepository(database);
     var transactions = new SqliteTransactionRepository(database);
     var checker = new SafeOpsHealthChecker(database, healthEvents, transactions, Path.Combine(root, "Payloads"));
@@ -49,6 +50,7 @@ if (args is ["--repair"])
 if (args is ["--history"])
 {
     string root = GetLocalAppDataRoot();
+    RunRetentionSweep(root, DateTimeOffset.UtcNow);
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     database.Migrate();
     var transactions = new SqliteTransactionRepository(database);
@@ -67,6 +69,7 @@ if (args is ["--history", "--limit", var limitText])
     }
 
     string root = GetLocalAppDataRoot();
+    RunRetentionSweep(root, DateTimeOffset.UtcNow);
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     database.Migrate();
     var transactions = new SqliteTransactionRepository(database);
@@ -85,6 +88,7 @@ if (args is ["--transaction", var transactionIdText])
     }
 
     string root = GetLocalAppDataRoot();
+    RunRetentionSweep(root, DateTimeOffset.UtcNow);
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     database.Migrate();
     var transactions = new SqliteTransactionRepository(database);
@@ -109,7 +113,15 @@ if (args is ["--undo", var undoTransactionIdText])
         return;
     }
 
+    RunRetentionSweep(GetLocalAppDataRoot(), DateTimeOffset.UtcNow);
     Environment.ExitCode = RunCliOperation(() => RunUndo(GetLocalAppDataRoot(), undoTransactionId), Console.Out, Console.Error);
+    return;
+}
+
+if (args is ["--retention-sweep"])
+{
+    int expired = RunRetentionSweep(GetLocalAppDataRoot(), DateTimeOffset.UtcNow);
+    Console.WriteLine($"SafeOps retention sweep expired {expired} payload(s).");
     return;
 }
 
@@ -383,6 +395,48 @@ if (args is ["--self-test-cli-undo-folder-merge"])
     }
 
     Console.WriteLine("SafeOps CLI folder merge undo smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
+if (args is ["--self-test-retention-sweep"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.RetentionSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    (SqliteTransactionRepository transactions, _, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
+    DateTimeOffset now = DateTimeOffset.UtcNow;
+    Guid transactionId = Guid.NewGuid();
+    transactions.Upsert(new TransactionRecord(
+        transactionId,
+        now.AddDays(-40),
+        now.AddDays(-40),
+        OperationType.Delete,
+        TransactionStatus.Completed,
+        UndoStatus.Available,
+        """{"text":"Expired delete"}"""));
+    Guid payloadId = Guid.NewGuid();
+    payloads.Upsert(new PayloadRecord(
+        payloadId,
+        transactionId,
+        Path.Combine(root, "expired-payload"),
+        10,
+        now.AddDays(-40),
+        now.AddDays(-1),
+        false,
+        "Active"));
+
+    int expired = RunRetentionSweep(root, now);
+    TransactionRecord transaction = transactions.Get(transactionId)
+        ?? throw new InvalidOperationException("Retention smoke transaction was not persisted.");
+    if (expired != 1 ||
+        payloads.Get(payloadId)?.Status != "Expired" ||
+        transaction.Status != TransactionStatus.Expired ||
+        transaction.UndoStatus != UndoStatus.Expired)
+    {
+        throw new InvalidOperationException("Retention smoke did not expire payload and transaction undo state.");
+    }
+
+    Console.WriteLine("SafeOps retention sweep smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1070,6 +1124,12 @@ static (
         new SqliteTransactionStepRepository(database),
         new SqlitePayloadRepository(database),
         new SqliteTransactionItemRepository(database));
+}
+
+static int RunRetentionSweep(string root, DateTimeOffset nowUtc)
+{
+    (SqliteTransactionRepository transactions, _, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
+    return new RetentionManager(payloads, transactions).ExpireDuePayloads(nowUtc).Count;
 }
 
 static string GetPayloadRoot(string root)

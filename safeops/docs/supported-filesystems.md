@@ -6,7 +6,7 @@ The current managed implementation supports fully qualified local filesystem pat
 
 Network share paths are rejected for exact undo because SafeOps cannot guarantee a local payload store it controls.
 
-Relative, missing, and virtual paths are rejected for exact undo.
+Relative, missing, virtual, ZIP-folder, network-share, and offline cloud-placeholder paths are rejected for exact undo.
 
 ## Planned Support
 
@@ -16,10 +16,12 @@ Relative, missing, and virtual paths are rejected for exact undo.
 - Hidden and read-only files when permissions allow.
 - Reparse points handled as the reparse point itself by default.
 
-## Planned Blocks
+## Blocks
 
 - Network shares unless explicitly run without exact undo.
 - MTP/PTP devices.
 - ZIP folders and virtual shell folders.
 - Unavailable cloud placeholders unless hydration is implemented.
 - Locations where SafeOps cannot create controlled restore storage.
+
+Offline cloud placeholders must be made available locally before SafeOps can create exact undo data.

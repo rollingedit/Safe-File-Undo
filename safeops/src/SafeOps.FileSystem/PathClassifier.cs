@@ -14,12 +14,30 @@ public static class PathClassifier
                 "SafeOps requires a fully qualified local filesystem path for exact undo.");
         }
 
-        if (path.StartsWith(@"\\", StringComparison.Ordinal))
+        if (path.StartsWith(@"\\", StringComparison.Ordinal) ||
+            path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase))
         {
             return new PathSupportResult(
                 PathSupportStatus.UnsupportedNetworkShare,
                 path,
                 "Network shares do not provide a local payload store SafeOps can control.");
+        }
+
+        if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ||
+            path.StartsWith("::", StringComparison.OrdinalIgnoreCase))
+        {
+            return new PathSupportResult(
+                PathSupportStatus.UnsupportedVirtualOrRelativePath,
+                path,
+                "Shell virtual folders are not local filesystem paths SafeOps can own.");
+        }
+
+        if (LooksLikeZipVirtualPath(path))
+        {
+            return new PathSupportResult(
+                PathSupportStatus.UnsupportedZipVirtualFolder,
+                path,
+                "ZIP folder contents are virtual shell items and cannot be restored with exact local filesystem undo.");
         }
 
         if (!File.Exists(path) && !Directory.Exists(path))
@@ -28,6 +46,15 @@ public static class PathClassifier
                 PathSupportStatus.UnsupportedMissingPath,
                 path,
                 "The selected path does not exist.");
+        }
+
+        FileAttributes attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.Offline) != 0)
+        {
+            return new PathSupportResult(
+                PathSupportStatus.UnsupportedCloudPlaceholder,
+                path,
+                "Offline cloud placeholders must be available locally before SafeOps can create exact undo data.");
         }
 
         string? root = Path.GetPathRoot(Path.GetFullPath(path));
@@ -40,5 +67,20 @@ public static class PathClassifier
         }
 
         return new PathSupportResult(PathSupportStatus.SupportedExact, path, null);
+    }
+
+    private static bool LooksLikeZipVirtualPath(string path)
+    {
+        string fullPath = Path.GetFullPath(path);
+        string[] parts = fullPath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        for (int index = 0; index < parts.Length - 1; index++)
+        {
+            if (parts[index].EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

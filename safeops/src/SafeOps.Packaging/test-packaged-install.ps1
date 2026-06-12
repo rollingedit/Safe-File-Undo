@@ -10,6 +10,7 @@ $packageRootPath = Resolve-Path $PackageRoot
 $toolsRoot = Join-Path $packageRootPath "tools"
 $installScript = Join-Path $toolsRoot "install-dev.ps1"
 $uninstallScript = Join-Path $toolsRoot "uninstall-dev.ps1"
+$packageManifest = Join-Path $packageRootPath "PACKAGE_MANIFEST.json"
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $installRoot = Join-Path $env:TEMP "SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
@@ -59,6 +60,22 @@ if (-not (Test-Path $installScript)) {
 
 if (-not (Test-Path $uninstallScript)) {
     throw "Packaged uninstall script was not found: $uninstallScript"
+}
+
+if (-not (Test-Path $packageManifest)) {
+    throw "Package manifest was not found: $packageManifest"
+}
+
+$manifest = Get-Content -Raw -Path $packageManifest | ConvertFrom-Json
+if ($manifest.entryPoint -ne "SafeOps.exe" -or $manifest.shellExtension -ne "SafeOps.ShellExt.dll" -or $manifest.notificationProtocol -ne "safeops") {
+    throw "Package manifest does not describe the expected SafeOps entry points."
+}
+
+foreach ($requiredFile in $manifest.requiredFiles) {
+    $requiredPath = Join-Path $packageRootPath ($requiredFile -replace '/', [System.IO.Path]::DirectorySeparatorChar)
+    if (-not (Test-Path $requiredPath)) {
+        throw "Package manifest required file was not found: $requiredFile"
+    }
 }
 
 try {

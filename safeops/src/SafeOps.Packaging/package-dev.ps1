@@ -14,6 +14,7 @@ $outputRootPath = Join-Path $repoRoot $OutputRoot
 $publishRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
 $releaseNotesPath = Join-Path $publishRoot "RELEASE_NOTES.txt"
+$packageManifestPath = Join-Path $publishRoot "PACKAGE_MANIFEST.json"
 $symbolsArchivePath = Join-Path $outputRootPath "SafeOps-$Runtime-symbols.zip"
 
 function Invoke-Native {
@@ -138,6 +139,44 @@ function New-SymbolsArchive {
     Remove-Item -LiteralPath $symbolsRoot -Recurse -Force
 }
 
+function Write-PackageManifest {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Destination,
+
+        [Parameter(Mandatory)]
+        [string]$Runtime,
+
+        [Parameter(Mandatory)]
+        [string]$Configuration,
+
+        [Parameter(Mandatory)]
+        [string[]]$RequiredFiles
+    )
+
+    $commit = (& git rev-parse --short HEAD).Trim()
+    $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
+    $builtAt = (Get-Date).ToUniversalTime().ToString("O")
+    $manifest = [ordered]@{
+        name = "SafeOps"
+        packageKind = "DeveloperPackage"
+        version = "0.0.0-dev"
+        commit = $commit
+        branch = $branch
+        configuration = $Configuration
+        runtime = $Runtime
+        builtAtUtc = $builtAt
+        entryPoint = "SafeOps.exe"
+        shellExtension = "SafeOps.ShellExt.dll"
+        notificationProtocol = "safeops"
+        startupCommand = "SafeOps.exe --tray"
+        signed = $false
+        requiredFiles = $RequiredFiles
+    }
+
+    $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $Destination
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Join-Path $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 if (-not (Test-Path $msbuild)) {
@@ -172,7 +211,8 @@ try {
 
     Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "SafeOps.ShellExt.dll") -Force
     $packageToolsRoot = Join-Path $publishRoot "tools"
-    foreach ($tool in @("dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install-dev.ps1", "uninstall-dev.ps1")) {
+    $packageTools = @("dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install-dev.ps1", "uninstall-dev.ps1")
+    foreach ($tool in $packageTools) {
         Copy-PackageDocument -Source (Join-Path $PSScriptRoot $tool) -Destination (Join-Path $packageToolsRoot $tool)
     }
 
@@ -180,11 +220,22 @@ try {
     Copy-PackageDocument -Source (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $publishRoot "LICENSE.txt")
 
     $packageDocsRoot = Join-Path $publishRoot "docs"
-    foreach ($doc in @("privacy.md", "troubleshooting.md", "installer.md", "uninstall.md", "supported-filesystems.md", "exactness-contract.md", "platform.md")) {
+    $packageDocs = @("privacy.md", "troubleshooting.md", "installer.md", "uninstall.md", "supported-filesystems.md", "exactness-contract.md", "platform.md")
+    foreach ($doc in $packageDocs) {
         Copy-PackageDocument -Source (Join-Path $repoRoot "safeops\docs\$doc") -Destination (Join-Path $packageDocsRoot $doc)
     }
 
     Write-ReleaseNotes -Destination $releaseNotesPath -Runtime $Runtime -Configuration $Configuration
+    $requiredFiles = @(
+        "SafeOps.exe",
+        "SafeOps.App.exe",
+        "SafeOps.ShellExt.dll",
+        "SafeOps.Notifications.dll",
+        "README.md",
+        "LICENSE.txt",
+        "RELEASE_NOTES.txt"
+    ) + ($packageTools | ForEach-Object { "tools/$_" }) + ($packageDocs | ForEach-Object { "docs/$_" })
+    Write-PackageManifest -Destination $packageManifestPath -Runtime $Runtime -Configuration $Configuration -RequiredFiles $requiredFiles
     New-SymbolsArchive -PackageRoot $publishRoot -Destination $symbolsArchivePath
 
     $files = @(

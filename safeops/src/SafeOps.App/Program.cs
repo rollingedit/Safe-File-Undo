@@ -46,6 +46,60 @@ if (args is ["--repair"])
     return;
 }
 
+if (args is ["--history"])
+{
+    string root = GetLocalAppDataRoot();
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+
+    WriteHistory(transactions, Console.Out, 20);
+    return;
+}
+
+if (args is ["--history", "--limit", var limitText])
+{
+    if (!int.TryParse(limitText, out int limit) || limit <= 0)
+    {
+        Console.Error.WriteLine("History limit must be a positive integer.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    string root = GetLocalAppDataRoot();
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+
+    WriteHistory(transactions, Console.Out, limit);
+    return;
+}
+
+if (args is ["--transaction", var transactionIdText])
+{
+    if (!Guid.TryParse(transactionIdText, out Guid transactionId))
+    {
+        Console.Error.WriteLine("Transaction id must be a GUID.");
+        Environment.ExitCode = 1;
+        return;
+    }
+
+    string root = GetLocalAppDataRoot();
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var payloads = new SqlitePayloadRepository(database);
+
+    if (!WriteTransactionDetail(transactions, steps, payloads, transactionId, Console.Out))
+    {
+        Console.Error.WriteLine($"SafeOps transaction was not found: {transactionId:D}");
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
+
 if (args is ["--from-explorer", "--manifest", var manifestPath])
 {
     if (!File.Exists(manifestPath))
@@ -65,6 +119,50 @@ if (args is ["--from-explorer", "--manifest", var manifestPath])
         Console.WriteLine(selectedPath);
     }
 
+    return;
+}
+
+if (args is ["--self-test-history"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.HistorySmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var payloads = new SqlitePayloadRepository(database);
+    DateTimeOffset now = DateTimeOffset.UtcNow;
+    var available = new TransactionRecord(Guid.NewGuid(), now, now, OperationType.Move, TransactionStatus.Completed, UndoStatus.Available, """{"text":"Move available"}""");
+    var expired = new TransactionRecord(Guid.NewGuid(), now.AddSeconds(1), now.AddSeconds(1), OperationType.Delete, TransactionStatus.Expired, UndoStatus.Expired, """{"text":"Delete expired"}""");
+    var nonReversible = new TransactionRecord(Guid.NewGuid(), now.AddSeconds(2), now.AddSeconds(2), OperationType.FolderMerge, TransactionStatus.NonReversible, UndoStatus.NonReversible, """{"text":"Folder merge blocked"}""");
+    var failed = new TransactionRecord(Guid.NewGuid(), now.AddSeconds(3), now.AddSeconds(3), OperationType.Replace, TransactionStatus.Failed, UndoStatus.Available, """{"text":"Replace failed"}""");
+    transactions.Upsert(available);
+    transactions.Upsert(expired);
+    transactions.Upsert(nonReversible);
+    transactions.Upsert(failed);
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), failed.Id, 1, "Replace", "Failed", "from", "to", null));
+    payloads.Upsert(new PayloadRecord(Guid.NewGuid(), available.Id, Path.Combine(root, "payload"), 10, now, now.AddDays(30), false, "Active"));
+
+    using var historyWriter = new StringWriter();
+    WriteHistory(transactions, historyWriter, 10);
+    string history = historyWriter.ToString();
+    foreach (string expected in new[] { "Available", "Expired", "NonReversible", "Failed" })
+    {
+        if (!history.Contains(expected, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"History output did not include {expected}.");
+        }
+    }
+
+    using var detailWriter = new StringWriter();
+    if (!WriteTransactionDetail(transactions, steps, payloads, failed.Id, detailWriter) ||
+        !detailWriter.ToString().Contains("Step 1: Replace [Failed]", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Transaction detail output did not include failed step state.");
+    }
+
+    Console.WriteLine("SafeOps history smoke test passed.");
+    Console.WriteLine(root);
     return;
 }
 
@@ -399,4 +497,60 @@ static string GetLocalAppDataRoot()
     return Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SafeOps");
+}
+
+static void WriteHistory(ITransactionRepository transactions, TextWriter writer, int limit)
+{
+    IReadOnlyList<TransactionRecord> records = transactions.ListRecent(limit);
+    if (records.Count == 0)
+    {
+        writer.WriteLine("SafeOps history is empty.");
+        return;
+    }
+
+    foreach (TransactionRecord transaction in records)
+    {
+        writer.WriteLine($"{transaction.Id:D} | {transaction.CreatedAtUtc:O} | {transaction.OperationType} | {transaction.Status} | Undo: {transaction.UndoStatus} | {transaction.Summary}");
+    }
+}
+
+static bool WriteTransactionDetail(
+    ITransactionRepository transactions,
+    ITransactionStepRepository steps,
+    IPayloadRepository payloads,
+    Guid transactionId,
+    TextWriter writer)
+{
+    TransactionRecord? transaction = transactions.Get(transactionId);
+    if (transaction is null)
+    {
+        return false;
+    }
+
+    writer.WriteLine($"Transaction: {transaction.Id:D}");
+    writer.WriteLine($"Created: {transaction.CreatedAtUtc:O}");
+    writer.WriteLine($"Updated: {transaction.UpdatedAtUtc:O}");
+    writer.WriteLine($"Operation: {transaction.OperationType}");
+    writer.WriteLine($"Status: {transaction.Status}");
+    writer.WriteLine($"Undo: {transaction.UndoStatus}");
+    writer.WriteLine($"Summary: {transaction.Summary}");
+
+    IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(transactionId);
+    writer.WriteLine($"Steps: {storedSteps.Count}");
+    foreach (TransactionStepRecord step in storedSteps)
+    {
+        writer.WriteLine($"Step {step.StepOrder}: {step.StepType} [{step.Status}]");
+        writer.WriteLine($"  From: {step.FromPath ?? ""}");
+        writer.WriteLine($"  To: {step.ToPath ?? ""}");
+        writer.WriteLine($"  Payload: {step.PayloadPath ?? ""}");
+    }
+
+    IReadOnlyList<PayloadRecord> storedPayloads = payloads.ListByTransaction(transactionId);
+    writer.WriteLine($"Payloads: {storedPayloads.Count}");
+    foreach (PayloadRecord payload in storedPayloads)
+    {
+        writer.WriteLine($"Payload: {payload.Status} | {payload.Bytes} bytes | {payload.Path}");
+    }
+
+    return true;
 }

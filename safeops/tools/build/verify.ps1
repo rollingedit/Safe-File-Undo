@@ -85,6 +85,7 @@ try {
 
     Invoke-Native { dotnet run --project $appProject --no-build -- --repair }
     Invoke-Native { dotnet run --project $appProject --no-build -- --health }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-history }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-file-ops }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-delete }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-move }

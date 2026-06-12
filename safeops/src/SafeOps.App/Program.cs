@@ -1,9 +1,28 @@
 using SafeOps.Core;
 using SafeOps.FileSystem;
+using SafeOps.Storage;
 
 if (args is ["--health"])
 {
-    Console.WriteLine("SafeOps health: managed core loaded.");
+    string root = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "SafeOps");
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var healthEvents = new SqliteHealthEventRepository(database);
+    var checker = new SafeOpsHealthChecker(database, healthEvents, Path.Combine(root, "Payloads"));
+    IReadOnlyList<HealthCheckResult> results = checker.Run(DateTimeOffset.UtcNow);
+
+    foreach (HealthCheckResult result in results)
+    {
+        Console.WriteLine($"{result.Status}: {result.Component}: {result.Message}");
+    }
+
+    if (results.Any(result => result.Status == HealthCheckStatus.Failed))
+    {
+        Environment.ExitCode = 1;
+    }
+
     return;
 }
 

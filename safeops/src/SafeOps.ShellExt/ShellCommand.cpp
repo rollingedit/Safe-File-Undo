@@ -107,6 +107,16 @@ std::wstring QuoteArgument(const std::wstring& value)
     return quoted;
 }
 
+HRESULT FailManifestWrite(const std::wstring& manifestPath, HRESULT hr)
+{
+    if (!manifestPath.empty())
+    {
+        DeleteFileW(manifestPath.c_str());
+    }
+
+    return hr;
+}
+
 HRESULT WriteSelectionManifest(IShellItemArray* items, std::wstring& manifestPath)
 {
     if (items == nullptr)
@@ -143,7 +153,8 @@ HRESULT WriteSelectionManifest(IShellItemArray* items, std::wstring& manifestPat
         HRESULT hr = items->GetItemAt(index, &item);
         if (FAILED(hr))
         {
-            return hr;
+            manifest.close();
+            return FailManifestWrite(manifestPath, hr);
         }
 
         PWSTR path = nullptr;
@@ -151,11 +162,17 @@ HRESULT WriteSelectionManifest(IShellItemArray* items, std::wstring& manifestPat
         item->Release();
         if (FAILED(hr))
         {
-            return hr;
+            manifest.close();
+            return FailManifestWrite(manifestPath, hr);
         }
 
         manifest << path << L"\n";
         CoTaskMemFree(path);
+        if (!manifest.good())
+        {
+            manifest.close();
+            return FailManifestWrite(manifestPath, HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
+        }
     }
 
     return S_OK;

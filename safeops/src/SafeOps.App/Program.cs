@@ -1,8 +1,47 @@
 using SafeOps.Core;
+using SafeOps.FileSystem;
 
 if (args is ["--health"])
 {
     Console.WriteLine("SafeOps health: managed core loaded.");
+    return;
+}
+
+if (args is ["--self-test-file-ops"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.Smoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string payloadRoot = Path.Combine(root, "payload-root");
+
+    File.WriteAllText(Path.Combine(root, "delete.txt"), "delete bytes");
+    var deleteService = new SafeDeleteService(new PayloadStoreManager(payloadRoot));
+    SafeDeletePlan deletePlan = deleteService.Preflight(Path.Combine(root, "delete.txt"));
+    deleteService.Execute(deletePlan);
+    deleteService.Undo(deletePlan);
+
+    File.WriteAllText(Path.Combine(root, "move.txt"), "move bytes");
+    var moveService = new SafeMoveService();
+    SafeMovePlan movePlan = moveService.Execute(moveService.Preflight(Path.Combine(root, "move.txt"), Path.Combine(root, "moved.txt")));
+    moveService.Undo(movePlan);
+
+    File.WriteAllText(Path.Combine(root, "rename.txt"), "rename bytes");
+    var renameService = new SafeRenameService();
+    SafeMovePlan renamePlan = renameService.Execute(renameService.Preflight(Path.Combine(root, "rename.txt"), "renamed.txt"));
+    renameService.Undo(renamePlan);
+
+    File.WriteAllText(Path.Combine(root, "copy-source.txt"), "copy bytes");
+    var copyService = new SafeCopyService(new PayloadStoreManager(payloadRoot));
+    SafeCopyPlan copyPlan = copyService.Execute(copyService.Preflight(Path.Combine(root, "copy-source.txt"), Path.Combine(root, "copy-destination.txt")));
+    copyService.Undo(copyPlan);
+
+    File.WriteAllText(Path.Combine(root, "replacement.txt"), "replacement bytes");
+    File.WriteAllText(Path.Combine(root, "replace-destination.txt"), "original bytes");
+    var replaceService = new SafeReplaceService(new PayloadStoreManager(payloadRoot));
+    SafeCopyPlan replacePlan = replaceService.Execute(replaceService.Preflight(Path.Combine(root, "replacement.txt"), Path.Combine(root, "replace-destination.txt")));
+    replaceService.Undo(replacePlan);
+
+    Console.WriteLine("SafeOps file operation smoke test passed.");
+    Console.WriteLine(root);
     return;
 }
 

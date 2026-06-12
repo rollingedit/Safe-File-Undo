@@ -13,6 +13,7 @@ $shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellE
 $outputRootPath = Join-Path $repoRoot $OutputRoot
 $publishRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
+$releaseNotesPath = Join-Path $publishRoot "RELEASE_NOTES.txt"
 
 function Invoke-Native {
     param(
@@ -40,6 +41,66 @@ function Get-VsInstallationPath {
     return $installationPath
 }
 
+function Copy-PackageDocument {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Source,
+
+        [Parameter(Mandatory)]
+        [string]$Destination
+    )
+
+    if (-not (Test-Path $Source)) {
+        throw "Required package document was not found: $Source"
+    }
+
+    $destinationParent = Split-Path -Parent $Destination
+    New-Item -ItemType Directory -Path $destinationParent -Force | Out-Null
+    Copy-Item -LiteralPath $Source -Destination $Destination -Force
+}
+
+function Write-ReleaseNotes {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Destination,
+
+        [Parameter(Mandatory)]
+        [string]$Runtime,
+
+        [Parameter(Mandatory)]
+        [string]$Configuration
+    )
+
+    $commit = (& git rev-parse --short HEAD).Trim()
+    $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
+    $builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
+
+    $lines = @(
+        "SafeOps Developer Package",
+        "",
+        "Build: $commit",
+        "Branch: $branch",
+        "Configuration: $Configuration",
+        "Runtime: $Runtime",
+        "Built: $builtAt",
+        "",
+        "Status:",
+        "- Developer package for local verification.",
+        "- Shell extension, app, public docs, license, and SHA256 checksums are included.",
+        "- This is not a signed production installer.",
+        "",
+        "Verification:",
+        "- Run safeops/tools/build/verify.ps1 from the repository root before shipping.",
+        "- Run safeops/tools/signing/sign-artifacts.ps1 -PackageRoot <package> -CheckOnly before signing.",
+        "",
+        "Important:",
+        "- SafeOps never inspects or predicts Explorer Ctrl+Z.",
+        "- Exact undo applies only to SafeOps-owned operations."
+    )
+
+    Set-Content -Path $Destination -Value $lines
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Join-Path $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 if (-not (Test-Path $msbuild)) {
@@ -63,6 +124,15 @@ try {
     }
 
     Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "SafeOps.ShellExt.dll") -Force
+    Copy-PackageDocument -Source (Join-Path $repoRoot "README.md") -Destination (Join-Path $publishRoot "README.md")
+    Copy-PackageDocument -Source (Join-Path $repoRoot "LICENSE") -Destination (Join-Path $publishRoot "LICENSE.txt")
+
+    $packageDocsRoot = Join-Path $publishRoot "docs"
+    foreach ($doc in @("privacy.md", "troubleshooting.md", "installer.md", "uninstall.md", "supported-filesystems.md", "exactness-contract.md")) {
+        Copy-PackageDocument -Source (Join-Path $repoRoot "safeops\docs\$doc") -Destination (Join-Path $packageDocsRoot $doc)
+    }
+
+    Write-ReleaseNotes -Destination $releaseNotesPath -Runtime $Runtime -Configuration $Configuration
 
     $files = Get-ChildItem -Path $publishRoot -File -Recurse | Sort-Object FullName
     $lines = foreach ($file in $files) {

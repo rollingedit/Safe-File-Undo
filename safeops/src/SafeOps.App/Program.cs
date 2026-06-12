@@ -8,7 +8,8 @@ if (args is ["--health"])
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     database.Migrate();
     var healthEvents = new SqliteHealthEventRepository(database);
-    var checker = new SafeOpsHealthChecker(database, healthEvents, Path.Combine(root, "Payloads"));
+    var transactions = new SqliteTransactionRepository(database);
+    var checker = new SafeOpsHealthChecker(database, healthEvents, transactions, Path.Combine(root, "Payloads"));
     IReadOnlyList<HealthCheckResult> results = checker.Run(DateTimeOffset.UtcNow);
 
     foreach (HealthCheckResult result in results)

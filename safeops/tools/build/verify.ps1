@@ -43,6 +43,18 @@ function Get-VsTool {
     return $toolPath
 }
 
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory)]
+        [scriptblock]$Command
+    )
+
+    & $Command
+    if ($LASTEXITCODE -ne 0) {
+        throw "Command failed with exit code $LASTEXITCODE."
+    }
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Get-VsTool $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 $dumpbin = Get-ChildItem -Path (Join-Path $vsInstallationPath "VC\Tools\MSVC") -Recurse -Filter dumpbin.exe |
@@ -55,10 +67,10 @@ if ([string]::IsNullOrWhiteSpace($dumpbin)) {
 
 Push-Location $repoRoot
 try {
-    dotnet build $solution
-    dotnet test $solution --no-build
+    Invoke-Native { dotnet build $solution }
+    Invoke-Native { dotnet test $solution --no-build }
 
-    & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=$Platform /m
+    Invoke-Native { & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=$Platform /m }
 
     $exports = & $dumpbin /exports $shellDll
     if (-not ($exports | Select-String -Pattern "DllGetClassObject" -Quiet)) {
@@ -69,14 +81,14 @@ try {
         throw "SafeOps.ShellExt.dll does not export DllCanUnloadNow."
     }
 
-    dotnet run --project $appProject --no-build -- --repair
-    dotnet run --project $appProject --no-build -- --health
-    dotnet run --project $appProject --no-build -- --self-test-file-ops
+    Invoke-Native { dotnet run --project $appProject --no-build -- --repair }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --health }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-file-ops }
 
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")
     try {
         Set-Content -Path $manifest -Value @("C:\Temp\a.txt", "C:\Temp\b.txt")
-        dotnet run --project $appProject --no-build -- --from-explorer --manifest $manifest
+        Invoke-Native { dotnet run --project $appProject --no-build -- --from-explorer --manifest $manifest }
     }
     finally {
         if (Test-Path $manifest) {

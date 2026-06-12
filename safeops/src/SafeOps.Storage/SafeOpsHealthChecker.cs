@@ -6,13 +6,19 @@ public sealed class SafeOpsHealthChecker
 {
     private readonly SafeOpsDatabase _database;
     private readonly IHealthEventRepository _healthEvents;
+    private readonly ITransactionRepository _transactions;
     private readonly string _payloadRoot;
 
-    public SafeOpsHealthChecker(SafeOpsDatabase database, IHealthEventRepository healthEvents, string payloadRoot)
+    public SafeOpsHealthChecker(
+        SafeOpsDatabase database,
+        IHealthEventRepository healthEvents,
+        ITransactionRepository transactions,
+        string payloadRoot)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(payloadRoot);
         _database = database;
         _healthEvents = healthEvents;
+        _transactions = transactions;
         _payloadRoot = payloadRoot;
     }
 
@@ -21,7 +27,8 @@ public sealed class SafeOpsHealthChecker
         var results = new List<HealthCheckResult>
         {
             CheckDatabase(),
-            CheckPayloadRoot()
+            CheckPayloadRoot(),
+            CheckInterruptedTransactions(nowUtc)
         };
 
         foreach (HealthCheckResult result in results.Where(result => result.Status != HealthCheckStatus.Healthy))
@@ -68,5 +75,13 @@ public sealed class SafeOpsHealthChecker
         {
             return new HealthCheckResult("PayloadStore", HealthCheckStatus.Failed, $"Payload store check failed: {ex.Message}");
         }
+    }
+
+    private HealthCheckResult CheckInterruptedTransactions(DateTimeOffset nowUtc)
+    {
+        IReadOnlyList<RecoveryDecision> decisions = new RecoveryManager(_transactions).DetectAndMarkInterrupted(nowUtc);
+        return decisions.Count == 0
+            ? new HealthCheckResult("Recovery", HealthCheckStatus.Healthy, "No interrupted transactions found.")
+            : new HealthCheckResult("Recovery", HealthCheckStatus.Warning, $"{decisions.Count} interrupted transaction(s) need recovery review.");
     }
 }

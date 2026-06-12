@@ -1,0 +1,91 @@
+[CmdletBinding()]
+param(
+    [string]$Configuration = "Debug",
+    [string]$Platform = "x64"
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
+$solution = Join-Path $repoRoot "safeops\SafeOps.sln"
+$shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellExt.vcxproj"
+$shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
+$appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
+
+function Get-VsInstallationPath {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
+    if (-not (Test-Path $vswhere)) {
+        throw "vswhere.exe was not found. Install Visual Studio Build Tools."
+    }
+
+    $installationPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+    if ([string]::IsNullOrWhiteSpace($installationPath)) {
+        throw "Visual Studio Build Tools with C++ x64 tools were not found."
+    }
+
+    return $installationPath
+}
+
+function Get-VsTool {
+    param(
+        [Parameter(Mandatory)]
+        [string]$InstallationPath,
+
+        [Parameter(Mandatory)]
+        [string]$RelativePath
+    )
+
+    $toolPath = Join-Path $installationPath $RelativePath
+    if (-not (Test-Path $toolPath)) {
+        throw "Required Visual Studio tool was not found: $toolPath"
+    }
+
+    return $toolPath
+}
+
+$vsInstallationPath = Get-VsInstallationPath
+$msbuild = Get-VsTool $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
+$dumpbin = Get-ChildItem -Path (Join-Path $vsInstallationPath "VC\Tools\MSVC") -Recurse -Filter dumpbin.exe |
+    Where-Object { $_.FullName -like "*\bin\Hostx64\x64\dumpbin.exe" } |
+    Select-Object -First 1 -ExpandProperty FullName
+
+if ([string]::IsNullOrWhiteSpace($dumpbin)) {
+    throw "dumpbin.exe was not found."
+}
+
+Push-Location $repoRoot
+try {
+    dotnet build $solution
+    dotnet test $solution --no-build
+
+    & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=$Platform /m
+
+    $exports = & $dumpbin /exports $shellDll
+    if (-not ($exports | Select-String -Pattern "DllGetClassObject" -Quiet)) {
+        throw "SafeOps.ShellExt.dll does not export DllGetClassObject."
+    }
+
+    if (-not ($exports | Select-String -Pattern "DllCanUnloadNow" -Quiet)) {
+        throw "SafeOps.ShellExt.dll does not export DllCanUnloadNow."
+    }
+
+    dotnet run --project $appProject --no-build -- --repair
+    dotnet run --project $appProject --no-build -- --health
+    dotnet run --project $appProject --no-build -- --self-test-file-ops
+
+    $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")
+    try {
+        Set-Content -Path $manifest -Value @("C:\Temp\a.txt", "C:\Temp\b.txt")
+        dotnet run --project $appProject --no-build -- --from-explorer --manifest $manifest
+    }
+    finally {
+        if (Test-Path $manifest) {
+            Remove-Item -LiteralPath $manifest
+        }
+    }
+
+    Write-Host "SafeOps verification passed."
+}
+finally {
+    Pop-Location
+}

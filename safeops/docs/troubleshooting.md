@@ -20,3 +20,5 @@ The native shell extension can be built with Visual Studio Build Tools:
 ```powershell
 & 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe' safeops/src/SafeOps.ShellExt/SafeOps.ShellExt.vcxproj /p:Configuration=Debug /p:Platform=x64 /m
 ```
+
+For development registration, use the scripts under `safeops/src/SafeOps.Packaging`.

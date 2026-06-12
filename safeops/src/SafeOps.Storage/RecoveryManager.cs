@@ -6,7 +6,10 @@ public sealed class RecoveryManager
 {
     private static readonly IReadOnlySet<TransactionStatus> InterruptedStatuses = new HashSet<TransactionStatus>
     {
+        TransactionStatus.Planned,
+        TransactionStatus.Preflighted,
         TransactionStatus.Snapshotting,
+        TransactionStatus.SnapshotComplete,
         TransactionStatus.Executing,
         TransactionStatus.UndoPlanning,
         TransactionStatus.Undoing,

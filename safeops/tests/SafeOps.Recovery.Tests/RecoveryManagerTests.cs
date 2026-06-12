@@ -12,7 +12,10 @@ public sealed class RecoveryManagerTests
         DateTimeOffset now = DateTimeOffset.UtcNow;
         TransactionStatus[] statuses =
         [
+            TransactionStatus.Planned,
+            TransactionStatus.Preflighted,
             TransactionStatus.Snapshotting,
+            TransactionStatus.SnapshotComplete,
             TransactionStatus.Executing,
             TransactionStatus.UndoPlanning,
             TransactionStatus.Undoing,
@@ -29,6 +32,30 @@ public sealed class RecoveryManagerTests
         Assert.Equal(statuses.Length, decisions.Count);
         Assert.All(decisions, decision => Assert.Equal(TransactionStatus.Recovering, decision.RecoveryStatus));
         Assert.All(decisions, decision => Assert.Equal(UndoStatus.Available, store.Transactions.Get(decision.TransactionId)?.UndoStatus));
+    }
+
+    [Theory]
+    [InlineData(TransactionStatus.Planned)]
+    [InlineData(TransactionStatus.Preflighted)]
+    [InlineData(TransactionStatus.Snapshotting)]
+    [InlineData(TransactionStatus.SnapshotComplete)]
+    [InlineData(TransactionStatus.Executing)]
+    [InlineData(TransactionStatus.UndoPlanning)]
+    [InlineData(TransactionStatus.Undoing)]
+    public void DetectAndMarkInterrupted_WithSimulatedCrashState_MarksRecovery(TransactionStatus crashStatus)
+    {
+        RecoveryTestStore store = RecoveryTestStore.Create();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        TransactionRecord transaction = NewTransaction(now, crashStatus);
+        store.Transactions.Upsert(transaction);
+
+        IReadOnlyList<RecoveryDecision> decisions = new RecoveryManager(store.Transactions).DetectAndMarkInterrupted(now.AddMinutes(1));
+
+        RecoveryDecision decision = Assert.Single(decisions);
+        Assert.Equal(crashStatus, decision.PreviousStatus);
+        TransactionRecord? stored = store.Transactions.Get(transaction.Id);
+        Assert.Equal(TransactionStatus.Recovering, stored?.Status);
+        Assert.Equal(transaction.UndoStatus, stored?.UndoStatus);
     }
 
     [Fact]

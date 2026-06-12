@@ -330,6 +330,66 @@ if (args is ["--self-test-journaled-rename"])
     return;
 }
 
+if (args is ["--self-test-journaled-folder-merge"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.JournaledFolderMergeSmoke", Guid.NewGuid().ToString("N"));
+    string source = Path.Combine(root, "source");
+    string destination = Path.Combine(root, "destination");
+    Directory.CreateDirectory(Path.Combine(source, "nested"));
+    Directory.CreateDirectory(destination);
+    File.WriteAllText(Path.Combine(source, "nested", "new.txt"), "journaled nested bytes");
+    File.WriteAllText(Path.Combine(source, "overwrite.txt"), "journaled overwrite bytes");
+    File.WriteAllText(Path.Combine(destination, "overwrite.txt"), "original overwrite bytes");
+    File.WriteAllText(Path.Combine(source, "same.txt"), "same bytes");
+    File.WriteAllText(Path.Combine(destination, "same.txt"), "same bytes");
+
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var payloads = new SqlitePayloadRepository(database);
+    var runner = new FolderMergeOperationRunner(
+        new FolderMergePlanner(),
+        new PayloadStoreManager(Path.Combine(root, "Payloads")),
+        transactions,
+        steps,
+        payloads);
+
+    FolderMergeOperationResult result = runner.Run(source, destination);
+    if (File.ReadAllText(Path.Combine(destination, "nested", "new.txt")) != "journaled nested bytes" ||
+        File.ReadAllText(Path.Combine(destination, "overwrite.txt")) != "journaled overwrite bytes")
+    {
+        throw new InvalidOperationException("Journaled folder merge smoke did not execute planned changes.");
+    }
+
+    runner.Undo(result.Plan);
+
+    TransactionRecord transaction = transactions.Get(result.Transaction.Id)
+        ?? throw new InvalidOperationException("Journaled folder merge smoke transaction was not persisted.");
+    if (transaction.Status != TransactionStatus.Undone || transaction.UndoStatus != UndoStatus.Undone)
+    {
+        throw new InvalidOperationException($"Journaled folder merge smoke ended in {transaction.Status}/{transaction.UndoStatus}.");
+    }
+
+    if (transaction.OperationType != OperationType.FolderMerge || steps.List(transaction.Id).Count != 4)
+    {
+        throw new InvalidOperationException("Journaled folder merge smoke did not persist merge transaction and steps.");
+    }
+
+    PayloadRecord payload = payloads.ListByTransaction(transaction.Id).Single();
+    if (payload.Status != "Restored" ||
+        File.Exists(Path.Combine(destination, "nested", "new.txt")) ||
+        Directory.Exists(Path.Combine(destination, "nested")) ||
+        File.ReadAllText(Path.Combine(destination, "overwrite.txt")) != "original overwrite bytes")
+    {
+        throw new InvalidOperationException("Journaled folder merge smoke did not restore destination state.");
+    }
+
+    Console.WriteLine("SafeOps journaled folder merge smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps never guesses what undo will do.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");

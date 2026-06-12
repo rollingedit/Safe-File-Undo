@@ -91,6 +91,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-copy }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-replace }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot "artifacts\SafeOps-win-x64" -CheckOnly }
 

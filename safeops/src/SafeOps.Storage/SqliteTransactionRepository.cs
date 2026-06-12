@@ -109,6 +109,33 @@ public sealed class SqliteTransactionRepository : ITransactionRepository
         return transactions;
     }
 
+    public IReadOnlyList<TransactionRecord> ListRecent(int limit)
+    {
+        if (limit <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit), "Limit must be positive.");
+        }
+
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, created_at_utc, updated_at_utc, operation_type, status, undo_status, summary_json
+            FROM transactions
+            ORDER BY created_at_utc DESC
+            LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$limit", limit);
+
+        var transactions = new List<TransactionRecord>();
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            transactions.Add(ReadTransaction(reader));
+        }
+
+        return transactions;
+    }
+
     public void SetPinned(Guid id, bool pinned)
     {
         using SqliteConnection connection = _database.OpenConnection();

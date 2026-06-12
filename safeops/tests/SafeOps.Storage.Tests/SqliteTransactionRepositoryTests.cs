@@ -82,6 +82,33 @@ public sealed class SqliteTransactionRepositoryTests
         Assert.False(repository.IsPinned(transaction.Id));
     }
 
+    [Fact]
+    public void ListRecent_ReturnsNewestTransactionsFirst()
+    {
+        SqliteTransactionRepository repository = CreateRepository();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var older = new TransactionRecord(Guid.NewGuid(), now.AddMinutes(-2), now.AddMinutes(-2), OperationType.Delete, TransactionStatus.Completed, UndoStatus.Available, """{"text":"Old"}""");
+        var newer = new TransactionRecord(Guid.NewGuid(), now, now, OperationType.Move, TransactionStatus.Completed, UndoStatus.Available, """{"text":"New"}""");
+        repository.Upsert(older);
+        repository.Upsert(newer);
+
+        IReadOnlyList<TransactionRecord> recent = repository.ListRecent(10);
+
+        Assert.Equal(newer.Id, recent[0].Id);
+        Assert.Equal(older.Id, recent[1].Id);
+    }
+
+    [Fact]
+    public void ListRecent_RespectsLimit()
+    {
+        SqliteTransactionRepository repository = CreateRepository();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        repository.Upsert(new TransactionRecord(Guid.NewGuid(), now.AddMinutes(-2), now.AddMinutes(-2), OperationType.Delete, TransactionStatus.Completed, UndoStatus.Available, """{"text":"One"}"""));
+        repository.Upsert(new TransactionRecord(Guid.NewGuid(), now, now, OperationType.Move, TransactionStatus.Completed, UndoStatus.Available, """{"text":"Two"}"""));
+
+        Assert.Single(repository.ListRecent(1));
+    }
+
     private static SqliteTransactionRepository CreateRepository()
     {
         string directory = Path.Combine(Path.GetTempPath(), "SafeOps.Tests", Guid.NewGuid().ToString("N"));

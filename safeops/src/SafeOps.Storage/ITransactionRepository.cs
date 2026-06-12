@@ -12,6 +12,8 @@ public interface ITransactionRepository
 
     IReadOnlyList<TransactionRecord> ListByStatuses(IReadOnlySet<TransactionStatus> statuses);
 
+    IReadOnlyList<TransactionRecord> ListRecent(int limit);
+
     void SetPinned(Guid id, bool pinned);
 
     bool IsPinned(Guid id);

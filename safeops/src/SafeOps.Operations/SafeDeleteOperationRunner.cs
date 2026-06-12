@@ -55,7 +55,15 @@ public sealed class SafeDeleteOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        _safeDelete.Execute(plan);
+        try
+        {
+            _safeDelete.Execute(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         _payloads.Upsert(new PayloadRecord(
@@ -97,7 +105,15 @@ public sealed class SafeDeleteOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        _safeDelete.Undo(plan);
+        try
+        {
+            _safeDelete.Undo(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         foreach (PayloadRecord payload in _payloads.ListByTransaction(plan.TransactionId))

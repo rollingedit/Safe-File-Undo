@@ -52,7 +52,15 @@ public sealed class SafeRenameOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        plan = _safeRename.Execute(plan);
+        try
+        {
+            plan = _safeRename.Execute(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Completed, _timeProvider.GetUtcNow());
@@ -84,7 +92,15 @@ public sealed class SafeRenameOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        _safeRename.Undo(plan);
+        try
+        {
+            _safeRename.Undo(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, _timeProvider.GetUtcNow());

@@ -65,6 +65,28 @@ public sealed class SafeReplaceOperationRunnerTests
         Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
     }
 
+    [Fact]
+    public void Undo_WhenDestinationChanged_MarksTransactionAndStepFailed()
+    {
+        string root = CreateRoot();
+        string replacement = Path.Combine(root, "replacement.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(replacement, "replacement bytes");
+        File.WriteAllText(destination, "original bytes");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, SafeReplaceOperationRunner runner) = CreateRunner(root);
+        SafeReplaceOperationResult result = runner.Run(replacement, destination);
+        File.WriteAllText(destination, "changed replacement");
+
+        Assert.Throws<IOException>(() => runner.Undo(result.Plan));
+
+        TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
+        Assert.Equal(TransactionStatus.Failed, stored.Status);
+        Assert.Equal(UndoStatus.Available, stored.UndoStatus);
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal("UndoReplace", storedSteps[2].StepType);
+        Assert.Equal("Failed", storedSteps[2].Status);
+    }
+
     private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeReplaceOperationRunner Runner) CreateRunner(string root)
     {
         var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));

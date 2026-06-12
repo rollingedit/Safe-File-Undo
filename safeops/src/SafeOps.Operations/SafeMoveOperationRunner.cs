@@ -52,7 +52,15 @@ public sealed class SafeMoveOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        plan = _safeMove.Execute(plan);
+        try
+        {
+            plan = _safeMove.Execute(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Completed, _timeProvider.GetUtcNow());
@@ -84,7 +92,15 @@ public sealed class SafeMoveOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        _safeMove.Undo(plan);
+        try
+        {
+            _safeMove.Undo(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, _timeProvider.GetUtcNow());

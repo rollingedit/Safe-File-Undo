@@ -90,6 +90,27 @@ public sealed class SafeCopyOperationRunnerTests
         Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
     }
 
+    [Fact]
+    public void Undo_WhenCopiedDestinationChanged_MarksTransactionAndStepFailed()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "journaled copy change");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, SafeCopyOperationRunner runner) = CreateRunner(root);
+        SafeCopyOperationResult result = runner.Run(source, destination);
+        File.WriteAllText(destination, "changed after copy");
+
+        Assert.Throws<IOException>(() => runner.Undo(result.Plan));
+
+        TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
+        Assert.Equal(TransactionStatus.Failed, stored.Status);
+        Assert.Equal(UndoStatus.Available, stored.UndoStatus);
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal("UndoCopy", storedSteps[1].StepType);
+        Assert.Equal("Failed", storedSteps[1].Status);
+    }
+
     private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeCopyOperationRunner Runner) CreateRunner(string root)
     {
         var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));

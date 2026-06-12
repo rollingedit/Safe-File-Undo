@@ -67,7 +67,16 @@ public sealed class SafeReplaceOperationRunner
         _steps.UpdateStatus(preserveStepId, "Started");
         _steps.UpdateStatus(replaceStepId, "Started");
 
-        plan = _safeReplace.Execute(plan);
+        try
+        {
+            plan = _safeReplace.Execute(plan);
+        }
+        catch
+        {
+            _steps.UpdateStatus(preserveStepId, "Failed");
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, replaceStepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(preserveStepId, "Completed");
         UpsertPreservedDestinationPayload(plan);
@@ -101,7 +110,15 @@ public sealed class SafeReplaceOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        _safeReplace.Undo(plan);
+        try
+        {
+            _safeReplace.Undo(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         foreach (PayloadRecord payload in _payloads.ListByTransaction(plan.TransactionId))

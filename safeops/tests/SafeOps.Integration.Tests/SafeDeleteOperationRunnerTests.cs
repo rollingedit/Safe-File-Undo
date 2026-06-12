@@ -87,6 +87,38 @@ public sealed class SafeDeleteOperationRunnerTests
         Assert.Equal("Restored", payload.Status);
     }
 
+    [Fact]
+    public void Undo_WhenPayloadMissing_MarksTransactionAndStepFailed()
+    {
+        string root = CreateRoot();
+        string databasePath = Path.Combine(root, "safeops.db");
+        string payloadRoot = Path.Combine(root, "payload-root");
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "missing payload");
+
+        var database = new SafeOpsDatabase(databasePath);
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var runner = new SafeDeleteOperationRunner(
+            new SafeDeleteService(new PayloadStoreManager(payloadRoot)),
+            transactions,
+            steps,
+            payloads);
+        SafeDeleteOperationResult result = runner.Run(source);
+        File.Delete(result.Plan.PayloadPath);
+
+        Assert.Throws<FileNotFoundException>(() => runner.Undo(result.Plan));
+
+        TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
+        Assert.Equal(TransactionStatus.Failed, stored.Status);
+        Assert.Equal(UndoStatus.Available, stored.UndoStatus);
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal("RestoreFromPayload", storedSteps[1].StepType);
+        Assert.Equal("Failed", storedSteps[1].Status);
+    }
+
     private static string CreateRoot()
     {
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));

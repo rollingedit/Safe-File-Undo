@@ -59,6 +59,26 @@ public sealed class SafeRenameOperationRunnerTests
         Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
     }
 
+    [Fact]
+    public void Undo_WhenOriginalNameOccupied_MarksTransactionAndStepFailed()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "journaled rename conflict");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SafeRenameOperationRunner runner) = CreateRunner(root);
+        SafeRenameOperationResult result = runner.Run(source, "renamed.txt");
+        File.WriteAllText(source, "conflict");
+
+        Assert.Throws<IOException>(() => runner.Undo(result.Plan));
+
+        TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
+        Assert.Equal(TransactionStatus.Failed, stored.Status);
+        Assert.Equal(UndoStatus.Available, stored.UndoStatus);
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal("UndoRename", storedSteps[1].StepType);
+        Assert.Equal("Failed", storedSteps[1].Status);
+    }
+
     private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SafeRenameOperationRunner Runner) CreateRunner(string root)
     {
         var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));

@@ -76,7 +76,20 @@ public sealed class SafeCopyOperationRunner
 
         _steps.UpdateStatus(copyStepId, "Started");
 
-        plan = _safeCopy.Execute(plan);
+        try
+        {
+            plan = _safeCopy.Execute(plan);
+        }
+        catch
+        {
+            if (preserveStepId is not null)
+            {
+                _steps.UpdateStatus(preserveStepId.Value, "Failed");
+            }
+
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, copyStepId, _timeProvider);
+            throw;
+        }
 
         if (preserveStepId is not null)
         {
@@ -114,7 +127,15 @@ public sealed class SafeCopyOperationRunner
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
-        _safeCopy.Undo(plan);
+        try
+        {
+            _safeCopy.Undo(plan);
+        }
+        catch
+        {
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            throw;
+        }
 
         _steps.UpdateStatus(stepId, "Completed");
         foreach (PayloadRecord payload in _payloads.ListByTransaction(plan.TransactionId))

@@ -3,6 +3,7 @@ using SafeOps.FileSystem;
 using SafeOps.Notifications;
 using SafeOps.Operations;
 using SafeOps.Storage;
+using System.Runtime.InteropServices;
 
 if (args.Length == 0)
 {
@@ -51,6 +52,18 @@ if (args is ["--repair"])
         Environment.ExitCode = 1;
     }
 
+    return;
+}
+
+if (args is ["--register-application-restart"])
+{
+    Environment.ExitCode = RunApplicationRestartRegistration(Console.Out, Console.Error);
+    return;
+}
+
+if (args is ["--unregister-application-restart"])
+{
+    Environment.ExitCode = RunApplicationRestartUnregistration(Console.Out, Console.Error);
     return;
 }
 
@@ -269,6 +282,24 @@ if (args is ["--self-test-notification-actions"])
     }
 
     Console.WriteLine("SafeOps notification action smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-application-restart"])
+{
+    using var output = new StringWriter();
+    using var error = new StringWriter();
+    int registerExitCode = RunApplicationRestartRegistration(output, error);
+    int unregisterExitCode = RunApplicationRestartUnregistration(output, error);
+
+    if (registerExitCode != 0 ||
+        unregisterExitCode != 0 ||
+        !output.ToString().Contains("SafeOps application restart registration updated.", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Application restart registration smoke failed.");
+    }
+
+    Console.WriteLine("SafeOps application restart registration smoke passed.");
     return;
 }
 
@@ -1271,6 +1302,36 @@ static int WriteNotificationTransactionDetail(string root, Guid transactionId, T
 
     error.WriteLine($"SafeOps transaction was not found: {transactionId:D}");
     return 1;
+}
+
+static int RunApplicationRestartRegistration(TextWriter output, TextWriter error)
+{
+    try
+    {
+        WindowsApplicationRestart.Register("--tray");
+        output.WriteLine("SafeOps application restart registration updated.");
+        return 0;
+    }
+    catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
+    {
+        error.WriteLine($"SafeOps application restart registration failed: {ex.Message}");
+        return 1;
+    }
+}
+
+static int RunApplicationRestartUnregistration(TextWriter output, TextWriter error)
+{
+    try
+    {
+        WindowsApplicationRestart.Unregister();
+        output.WriteLine("SafeOps application restart registration removed.");
+        return 0;
+    }
+    catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
+    {
+        error.WriteLine($"SafeOps application restart unregistration failed: {ex.Message}");
+        return 1;
+    }
 }
 
 static string GetPayloadRoot(string root)

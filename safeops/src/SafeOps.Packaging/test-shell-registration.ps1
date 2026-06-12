@@ -34,6 +34,31 @@ function Assert-RegistryValue {
     }
 }
 
+function Assert-ShellRegistration {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root,
+
+        [Parameter(Mandatory)]
+        [string]$Dll
+    )
+
+    $clsidRoot = Join-Path $Root "CLSID\$clsid"
+    $inproc = Join-Path $clsidRoot "InprocServer32"
+    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command"
+    Assert-RegistryValue -Path $inproc -Name "(default)" -Expected $Dll
+    Assert-RegistryValue -Path $inproc -Name "ThreadingModel" -Expected "Apartment"
+
+    foreach ($target in @(
+        (Join-Path $Root "*\shell\SafeOps"),
+        (Join-Path $Root "Directory\shell\SafeOps")
+    )) {
+        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "SafeOps..."
+        Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
+        Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected "SafeOps.exe"
+    }
+}
+
 try {
     & (Join-Path $PSScriptRoot "dev-register-shell.ps1") `
         -Configuration $Configuration `
@@ -42,20 +67,16 @@ try {
         -SafeOpsExe "SafeOps.exe" `
         -RegistryRoot $registryRoot
 
-    $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"
-    $inproc = Join-Path $clsidRoot "InprocServer32"
-    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command"
-    Assert-RegistryValue -Path $inproc -Name "(default)" -Expected $shellDll
-    Assert-RegistryValue -Path $inproc -Name "ThreadingModel" -Expected "Apartment"
+    Assert-ShellRegistration -Root $registryRoot -Dll $shellDll
 
-    foreach ($target in @(
-        (Join-Path $registryRoot "*\shell\SafeOps"),
-        (Join-Path $registryRoot "Directory\shell\SafeOps")
-    )) {
-        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "SafeOps..."
-        Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
-        Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected "SafeOps.exe"
-    }
+    Remove-Item -Path (Join-Path $registryRoot "Directory\shell\SafeOps") -Recurse -Force
+    & (Join-Path $PSScriptRoot "repair-shell-registration.ps1") `
+        -Configuration $Configuration `
+        -Platform $Platform `
+        -ShellDll $shellDll `
+        -SafeOpsExe "SafeOps.exe" `
+        -RegistryRoot $registryRoot
+    Assert-ShellRegistration -Root $registryRoot -Dll $shellDll
 
     & (Join-Path $PSScriptRoot "dev-unregister-shell.ps1") -RegistryRoot $registryRoot
     foreach ($removedPath in @(

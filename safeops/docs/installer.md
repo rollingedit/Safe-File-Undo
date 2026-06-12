@@ -26,6 +26,12 @@ Unregister it with:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/dev-unregister-shell.ps1
 ```
 
+Repair missing or mismatched development registration values with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/repair-shell-registration.ps1
+```
+
 These scripts are not the final shipping installer. They write per-user HKCU registry keys for development.
 
 ## Developer Package
@@ -37,6 +43,8 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-d
 ```
 
 The package is written under `artifacts/`, which is ignored by Git. This is not signed and is not the final production installer.
+
+The developer package includes the shell registration scripts under `tools/` for local validation and repair of per-user development registration.
 
 ## Signing Readiness
 

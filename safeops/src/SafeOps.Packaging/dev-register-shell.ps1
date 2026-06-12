@@ -12,7 +12,13 @@ $ErrorActionPreference = "Stop"
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 if ([string]::IsNullOrWhiteSpace($ShellDll)) {
-    $ShellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
+    $packagedShellDll = Join-Path (Split-Path -Parent $PSScriptRoot) "SafeOps.ShellExt.dll"
+    $ShellDll = if (Test-Path $packagedShellDll) {
+        $packagedShellDll
+    }
+    else {
+        Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
+    }
 }
 
 if (-not (Test-Path $ShellDll)) {

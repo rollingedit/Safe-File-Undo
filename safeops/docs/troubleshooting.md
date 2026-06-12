@@ -21,4 +21,10 @@ The native shell extension can be built with Visual Studio Build Tools:
 & 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\amd64\MSBuild.exe' safeops/src/SafeOps.ShellExt/SafeOps.ShellExt.vcxproj /p:Configuration=Debug /p:Platform=x64 /m
 ```
 
-For development registration, use the scripts under `safeops/src/SafeOps.Packaging`.
+For development registration, use the scripts under `safeops/src/SafeOps.Packaging`. If the context menu is missing after a development build, run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/repair-shell-registration.ps1
+```
+
+The repair script validates the expected HKCU development registration values and rewrites them when they are missing or mismatched.

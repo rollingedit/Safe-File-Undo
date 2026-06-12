@@ -1,0 +1,114 @@
+using SafeOps.Core;
+using SafeOps.FileSystem;
+using SafeOps.Operations;
+using SafeOps.Storage;
+
+namespace SafeOps.Integration.Tests;
+
+public sealed class SafeCopyOperationRunnerTests
+{
+    [Fact]
+    public void Run_CopiesFileAndPersistsTransactionAndStep()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "journaled copy");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(root);
+
+        SafeCopyOperationResult result = runner.Run(source, destination);
+
+        Assert.Equal("journaled copy", File.ReadAllText(source));
+        Assert.Equal("journaled copy", File.ReadAllText(destination));
+        TransactionRecord? storedTransaction = transactions.Get(result.Transaction.Id);
+        Assert.NotNull(storedTransaction);
+        Assert.Equal(TransactionStatus.Completed, storedTransaction.Status);
+        Assert.Equal(UndoStatus.Available, storedTransaction.UndoStatus);
+
+        TransactionStepRecord step = Assert.Single(steps.List(result.Transaction.Id));
+        Assert.Equal("Copy", step.StepType);
+        Assert.Equal("Completed", step.Status);
+        Assert.Equal(source, step.FromPath);
+        Assert.Equal(destination, step.ToPath);
+        Assert.Empty(payloads.ListByTransaction(result.Transaction.Id));
+    }
+
+    [Fact]
+    public void Undo_RemovesCopiedFileAndPersistsUndoStep()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "journaled copy undo");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(root);
+        SafeCopyOperationResult result = runner.Run(source, destination);
+
+        TransactionRecord undone = runner.Undo(result.Plan);
+
+        Assert.Equal("journaled copy undo", File.ReadAllText(source));
+        Assert.False(File.Exists(destination));
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal(UndoStatus.Undone, undone.UndoStatus);
+
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal(2, storedSteps.Count);
+        Assert.Equal("UndoCopy", storedSteps[1].StepType);
+        Assert.Equal("Completed", storedSteps[1].Status);
+        Assert.Empty(payloads.ListByTransaction(result.Transaction.Id));
+        Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
+    }
+
+    [Fact]
+    public void RunAndUndo_OverwriteCopyPreservesAndRestoresOriginalDestination()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "new bytes");
+        File.WriteAllText(destination, "original bytes");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SafeCopyOperationRunner runner) = CreateRunner(root);
+
+        SafeCopyOperationResult result = runner.Run(source, destination);
+
+        Assert.Equal("new bytes", File.ReadAllText(destination));
+        IReadOnlyList<TransactionStepRecord> executionSteps = steps.List(result.Transaction.Id);
+        Assert.Equal(2, executionSteps.Count);
+        Assert.Equal("PreserveDestination", executionSteps[0].StepType);
+        Assert.Equal("Copy", executionSteps[1].StepType);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        Assert.Equal("Active", payload.Status);
+        Assert.True(File.Exists(payload.Path));
+
+        TransactionRecord undone = runner.Undo(result.Plan);
+
+        Assert.Equal("original bytes", File.ReadAllText(destination));
+        Assert.Equal("new bytes", File.ReadAllText(source));
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal(UndoStatus.Undone, undone.UndoStatus);
+        Assert.Equal("Restored", Assert.Single(payloads.ListByTransaction(result.Transaction.Id)).Status);
+        Assert.Equal(3, steps.List(result.Transaction.Id).Count);
+        Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
+    }
+
+    private static (SqliteTransactionRepository Transactions, SqliteTransactionStepRepository Steps, SqlitePayloadRepository Payloads, SafeCopyOperationRunner Runner) CreateRunner(string root)
+    {
+        var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var runner = new SafeCopyOperationRunner(
+            new SafeCopyService(new PayloadStoreManager(Path.Combine(root, "payload-root"))),
+            transactions,
+            steps,
+            payloads);
+        return (transactions, steps, payloads, runner);
+    }
+
+    private static string CreateRoot()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        return root;
+    }
+}

@@ -181,6 +181,57 @@ if (args is ["--self-test-journaled-move"])
     return;
 }
 
+if (args is ["--self-test-journaled-copy"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.JournaledCopySmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string source = Path.Combine(root, "copy-source.txt");
+    string destination = Path.Combine(root, "copy-destination.txt");
+    File.WriteAllText(source, "journaled copy bytes");
+    File.WriteAllText(destination, "original destination bytes");
+
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    var steps = new SqliteTransactionStepRepository(database);
+    var payloads = new SqlitePayloadRepository(database);
+    var runner = new SafeCopyOperationRunner(
+        new SafeCopyService(new PayloadStoreManager(Path.Combine(root, "Payloads"))),
+        transactions,
+        steps,
+        payloads);
+
+    SafeCopyOperationResult result = runner.Run(source, destination);
+    if (File.ReadAllText(destination) != "journaled copy bytes")
+    {
+        throw new InvalidOperationException("Journaled copy smoke did not copy source bytes to the destination.");
+    }
+
+    runner.Undo(result.Plan);
+
+    TransactionRecord transaction = transactions.Get(result.Transaction.Id)
+        ?? throw new InvalidOperationException("Journaled copy smoke transaction was not persisted.");
+    if (transaction.Status != TransactionStatus.Undone || transaction.UndoStatus != UndoStatus.Undone)
+    {
+        throw new InvalidOperationException($"Journaled copy smoke ended in {transaction.Status}/{transaction.UndoStatus}.");
+    }
+
+    if (steps.List(transaction.Id).Count != 3)
+    {
+        throw new InvalidOperationException("Journaled copy smoke did not persist preserve, copy, and undo steps.");
+    }
+
+    PayloadRecord payload = payloads.ListByTransaction(transaction.Id).Single();
+    if (payload.Status != "Restored" || File.ReadAllText(destination) != "original destination bytes")
+    {
+        throw new InvalidOperationException("Journaled copy smoke did not restore the overwritten destination.");
+    }
+
+    Console.WriteLine("SafeOps journaled copy smoke test passed.");
+    Console.WriteLine(root);
+    return;
+}
+
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps never guesses what undo will do.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");

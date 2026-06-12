@@ -59,6 +59,30 @@ function Invoke-Native {
     }
 }
 
+function Assert-NoProhibitedUndoLanguage {
+    $prohibited = @("probably", "likely", "maybe", "inferred", "best effort", "partial", "attempt", "guess")
+    $paths = @(
+        (Join-Path $repoRoot "README.md"),
+        (Join-Path $repoRoot "safeops\docs\architecture.md"),
+        (Join-Path $repoRoot "safeops\docs\exactness-contract.md"),
+        (Join-Path $repoRoot "safeops\docs\installer.md"),
+        (Join-Path $repoRoot "safeops\docs\privacy.md"),
+        (Join-Path $repoRoot "safeops\docs\supported-filesystems.md"),
+        (Join-Path $repoRoot "safeops\docs\troubleshooting.md"),
+        (Join-Path $repoRoot "safeops\docs\uninstall.md"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.App\Program.cs")
+    )
+
+    foreach ($path in $paths) {
+        $content = Get-Content -Raw -Path $path
+        foreach ($word in $prohibited) {
+            if ($content.IndexOf($word, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "Prohibited undo language '$word' was found in $path"
+            }
+        }
+    }
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Get-VsTool $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 $dumpbin = Get-ChildItem -Path (Join-Path $vsInstallationPath "VC\Tools\MSVC") -Recurse -Filter dumpbin.exe |
@@ -71,6 +95,7 @@ if ([string]::IsNullOrWhiteSpace($dumpbin)) {
 
 Push-Location $repoRoot
 try {
+    Assert-NoProhibitedUndoLanguage
     Invoke-Native { dotnet build $solution }
     Invoke-Native { dotnet test $solution --no-build }
 

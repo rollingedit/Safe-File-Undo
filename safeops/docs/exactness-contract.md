@@ -1,6 +1,6 @@
 # Exactness Contract
 
-SafeOps must never leave the user guessing what undo will do.
+SafeOps must show the exact undo state before and after each operation.
 
 Every operation must be represented as one of:
 

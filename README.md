@@ -6,7 +6,7 @@ SafeOps does not inspect or replace File Explorer Ctrl+Z. It only guarantees exa
 
 ## Contract
 
-SafeOps must never leave the user guessing what undo will do.
+SafeOps must show the exact undo state before and after each operation.
 
 Every SafeOps operation must be one of:
 

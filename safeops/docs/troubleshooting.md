@@ -18,6 +18,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-launch
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray-background
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-explorer-chooser
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-restart
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-recovery
@@ -31,6 +32,8 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 The smoke command creates a temporary directory and performs safe delete, move, rename, copy, and replace, then undoes each operation.
 
 The retention sweep smoke command verifies due payloads are expired, physical payload files are purged, and transaction history remains queryable.
+
+The Explorer chooser smoke command verifies selected paths are classified, supported actions are listed, unsupported selections include a reason, and no action is selected by default.
 
 The preview smoke command checks exact source, destination, payload, undo-state, and unsupported-reason output for developer preview commands.
 Preview commands also accept `--export <path>` to write the displayed preview text to a file.

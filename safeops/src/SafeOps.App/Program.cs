@@ -304,11 +304,7 @@ if (args is ["--from-explorer", "--manifest", var manifestPath])
         return;
     }
 
-    Console.WriteLine($"SafeOps Explorer activation: {selectedPaths.Length} selected item(s).");
-    foreach (string selectedPath in selectedPaths)
-    {
-        Console.WriteLine(selectedPath);
-    }
+    WriteExplorerOperationChooser(selectedPaths, Console.Out);
 
     return;
 }
@@ -347,6 +343,45 @@ if (args is ["--self-test-tray-background"])
     }
 
     Console.WriteLine("SafeOps background status smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-explorer-chooser"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.ExplorerChooserSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string file = Path.Combine(root, "selected.txt");
+    string directory = Path.Combine(root, "selected-directory");
+    string missing = Path.Combine(root, "missing.txt");
+    File.WriteAllText(file, "selected");
+    Directory.CreateDirectory(directory);
+
+    using var output = new StringWriter();
+    WriteExplorerOperationChooser([file, directory, missing], output);
+    string text = output.ToString();
+    foreach (string expected in new[]
+    {
+        "SafeOps Explorer activation: 3 selected item(s).",
+        $"Selected: {file}",
+        "Action: Safe Delete",
+        "Action: Safe Move",
+        "Action: Safe Copy",
+        "Action: Safe Rename",
+        $"Selected: {directory}",
+        "Action: Folder Merge",
+        $"Selected: {missing}",
+        "ExactUndo: Unavailable",
+        "Reason:"
+    })
+    {
+        if (!text.Contains(expected, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Explorer chooser smoke did not include: {expected}");
+        }
+    }
+
+    Console.WriteLine("SafeOps Explorer chooser smoke passed.");
+    Console.WriteLine(root);
     return;
 }
 
@@ -1405,6 +1440,38 @@ static int WritePreviewExport(string exportPath, string text, TextWriter output)
     {
         output.WriteLine($"Preview export failed: {ex.Message}");
         return 1;
+    }
+}
+
+static void WriteExplorerOperationChooser(IReadOnlyList<string> selectedPaths, TextWriter writer)
+{
+    writer.WriteLine($"SafeOps Explorer activation: {selectedPaths.Count} selected item(s).");
+    writer.WriteLine("DefaultAction: None");
+
+    foreach (string selectedPath in selectedPaths)
+    {
+        writer.WriteLine($"Selected: {selectedPath}");
+        PathSupportResult support = PathClassifier.ClassifyForExactUndo(selectedPath);
+        if (!support.SupportsExactUndo)
+        {
+            writer.WriteLine("ExactUndo: Unavailable");
+            writer.WriteLine($"Reason: {support.Reason}");
+            continue;
+        }
+
+        writer.WriteLine("ExactUndo: Available");
+        writer.WriteLine("Action: Safe Delete");
+        writer.WriteLine("Action: Safe Move");
+        writer.WriteLine("Action: Safe Copy");
+        writer.WriteLine("Action: Safe Rename");
+        if (Directory.Exists(selectedPath))
+        {
+            writer.WriteLine("Action: Folder Merge");
+        }
+        else
+        {
+            writer.WriteLine("Action: Safe Replace");
+        }
     }
 }
 

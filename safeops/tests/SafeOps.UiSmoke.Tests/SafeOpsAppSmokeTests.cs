@@ -38,8 +38,10 @@ public sealed class SafeOpsAppSmokeTests
 
             Assert.Equal(0, result.ExitCode);
             Assert.Contains("SafeOps Explorer activation: 2 selected item(s).", result.Output, StringComparison.Ordinal);
-            Assert.Contains(first, result.Output, StringComparison.Ordinal);
-            Assert.Contains(second, result.Output, StringComparison.Ordinal);
+            Assert.Contains($"Selected: {first}", result.Output, StringComparison.Ordinal);
+            Assert.Contains($"Selected: {second}", result.Output, StringComparison.Ordinal);
+            Assert.Contains("DefaultAction: None", result.Output, StringComparison.Ordinal);
+            Assert.Contains("ExactUndo: Unavailable", result.Output, StringComparison.Ordinal);
             Assert.False(File.Exists(manifest));
         }
         finally

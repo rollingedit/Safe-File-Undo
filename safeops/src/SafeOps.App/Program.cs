@@ -4,9 +4,7 @@ using SafeOps.Storage;
 
 if (args is ["--health"])
 {
-    string root = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "SafeOps");
+    string root = GetLocalAppDataRoot();
     var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
     database.Migrate();
     var healthEvents = new SqliteHealthEventRepository(database);
@@ -19,6 +17,26 @@ if (args is ["--health"])
     }
 
     if (results.Any(result => result.Status == HealthCheckStatus.Failed))
+    {
+        Environment.ExitCode = 1;
+    }
+
+    return;
+}
+
+if (args is ["--repair"])
+{
+    string root = GetLocalAppDataRoot();
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    var repair = new SafeOpsRepairService(database, Path.Combine(root, "Payloads"));
+    IReadOnlyList<RepairResult> results = repair.Repair();
+
+    foreach (RepairResult result in results)
+    {
+        Console.WriteLine($"{(result.Repaired ? "Repaired" : "Failed")}: {result.Component}: {result.Message}");
+    }
+
+    if (results.Any(result => !result.Repaired))
     {
         Environment.ExitCode = 1;
     }
@@ -67,3 +85,10 @@ if (args is ["--self-test-file-ops"])
 Console.WriteLine("SafeOps developer build");
 Console.WriteLine("Exact undo contract: SafeOps never guesses what undo will do.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");
+
+static string GetLocalAppDataRoot()
+{
+    return Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "SafeOps");
+}

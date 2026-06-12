@@ -69,6 +69,7 @@ public sealed class FolderMergeOperationRunner
             Path.GetFullPath(sourceDirectory),
             Path.GetFullPath(destinationDirectory),
             mergePlan);
+        var completedItems = new List<FolderMergeOperationItem>();
 
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Executing, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);
@@ -97,7 +98,8 @@ public sealed class FolderMergeOperationRunner
                 _steps.UpdateStatus(stepId, "Started");
                 startedSteps.Add(stepId);
 
-                ExecuteItem(operationItem);
+                FolderMergeOperationItem completedItem = ExecuteItem(operationItem);
+                completedItems.Add(completedItem);
 
                 _steps.UpdateStatus(stepId, "Completed");
             }
@@ -113,6 +115,13 @@ public sealed class FolderMergeOperationRunner
             _transactions.Upsert(transaction);
             throw;
         }
+
+        operationPlan = operationPlan with
+        {
+            Items = operationPlan.Items
+                .Select(item => completedItems.FirstOrDefault(completed => completed.Item == item.Item) ?? item)
+                .ToArray()
+        };
 
         foreach (FolderMergeOperationItem operationItem in operationPlan.Items.Where(item => item.PreservedDestinationPayloadPath is not null))
         {
@@ -199,24 +208,24 @@ public sealed class FolderMergeOperationRunner
                 }
             }
 
-            items.Add(new FolderMergeOperationItem(item, payloadPath));
+            items.Add(new FolderMergeOperationItem(item, payloadPath, null));
         }
 
         return new FolderMergeOperationPlan(transactionId, sourceDirectory, destinationDirectory, items);
     }
 
-    private static void ExecuteItem(FolderMergeOperationItem operationItem)
+    private static FolderMergeOperationItem ExecuteItem(FolderMergeOperationItem operationItem)
     {
         FolderMergeItem item = operationItem.Item;
         switch (item.Action)
         {
             case FolderMergeAction.CreateDirectory:
                 Directory.CreateDirectory(item.DestinationPath);
-                break;
+                return operationItem;
             case FolderMergeAction.CopyFile:
                 Directory.CreateDirectory(Path.GetDirectoryName(item.DestinationPath)!);
                 File.Copy(item.SourcePath, item.DestinationPath, overwrite: false);
-                break;
+                return operationItem with { DestinationSnapshotAfterMerge = FileSnapshot.Capture(item.DestinationPath) };
             case FolderMergeAction.OverwriteFile:
                 if (string.IsNullOrWhiteSpace(operationItem.PreservedDestinationPayloadPath))
                 {
@@ -225,9 +234,9 @@ public sealed class FolderMergeOperationRunner
 
                 File.Move(item.DestinationPath, operationItem.PreservedDestinationPayloadPath);
                 File.Copy(item.SourcePath, item.DestinationPath, overwrite: false);
-                break;
+                return operationItem with { DestinationSnapshotAfterMerge = FileSnapshot.Capture(item.DestinationPath) };
             case FolderMergeAction.SkipUnchangedFile:
-                break;
+                return operationItem;
             case FolderMergeAction.Unsupported:
                 throw new NotSupportedException(item.Reason);
             default:
@@ -253,6 +262,11 @@ public sealed class FolderMergeOperationRunner
                     throw new FileNotFoundException("Undo blocked: copied folder-merge file is missing.", item.DestinationPath);
                 }
 
+                if (operationItem.DestinationSnapshotAfterMerge is not null && !operationItem.DestinationSnapshotAfterMerge.Matches(item.DestinationPath))
+                {
+                    throw new IOException($"Undo blocked: copied folder-merge file changed after the SafeOps operation: {item.DestinationPath}");
+                }
+
                 File.Delete(item.DestinationPath);
                 break;
             case FolderMergeAction.OverwriteFile:
@@ -269,6 +283,11 @@ public sealed class FolderMergeOperationRunner
                 if (!File.Exists(operationItem.PreservedDestinationPayloadPath))
                 {
                     throw new FileNotFoundException("Undo expired or unavailable: preserved folder-merge payload is missing.", operationItem.PreservedDestinationPayloadPath);
+                }
+
+                if (operationItem.DestinationSnapshotAfterMerge is not null && !operationItem.DestinationSnapshotAfterMerge.Matches(item.DestinationPath))
+                {
+                    throw new IOException($"Undo blocked: overwritten folder-merge file changed after the SafeOps operation: {item.DestinationPath}");
                 }
 
                 File.Delete(item.DestinationPath);

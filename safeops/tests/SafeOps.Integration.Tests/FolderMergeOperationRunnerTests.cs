@@ -79,6 +79,49 @@ public sealed class FolderMergeOperationRunnerTests
         Assert.Empty(payloads.ListByTransaction(stored.Id));
     }
 
+    [Fact]
+    public void Undo_WhenCopiedFileChangedAfterMerge_MarksFailedAndPreservesChangedFile()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string destination = Path.Combine(root, "destination");
+        CreateMergeFixture(source, destination);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository _, FolderMergeOperationRunner runner) = CreateRunner(root);
+        FolderMergeOperationResult result = runner.Run(source, destination);
+        string copied = Path.Combine(destination, "nested", "new.txt");
+        File.WriteAllText(copied, "user changed copied file");
+
+        Assert.Throws<IOException>(() => runner.Undo(result.Plan));
+
+        Assert.Equal("user changed copied file", File.ReadAllText(copied));
+        TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
+        Assert.Equal(TransactionStatus.Failed, stored.Status);
+        Assert.Equal(UndoStatus.Available, stored.UndoStatus);
+        Assert.Equal("Failed", steps.List(result.Transaction.Id).Last().Status);
+    }
+
+    [Fact]
+    public void Undo_WhenOverwrittenFileChangedAfterMerge_MarksFailedAndPreservesChangedFile()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string destination = Path.Combine(root, "destination");
+        CreateMergeFixture(source, destination);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, FolderMergeOperationRunner runner) = CreateRunner(root);
+        FolderMergeOperationResult result = runner.Run(source, destination);
+        string overwritten = Path.Combine(destination, "overwrite.txt");
+        File.WriteAllText(overwritten, "user changed overwritten file");
+
+        Assert.Throws<IOException>(() => runner.Undo(result.Plan));
+
+        Assert.Equal("user changed overwritten file", File.ReadAllText(overwritten));
+        Assert.Equal("Active", Assert.Single(payloads.ListByTransaction(result.Transaction.Id)).Status);
+        TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
+        Assert.Equal(TransactionStatus.Failed, stored.Status);
+        Assert.Equal(UndoStatus.Available, stored.UndoStatus);
+        Assert.Equal("Failed", steps.List(result.Transaction.Id).Last().Status);
+    }
+
     private static void CreateMergeFixture(string source, string destination)
     {
         Directory.CreateDirectory(Path.Combine(source, "nested"));

@@ -4,4 +4,5 @@ namespace SafeOps.Operations;
 
 public sealed record FolderMergeOperationItem(
     FolderMergeItem Item,
-    string? PreservedDestinationPayloadPath);
+    string? PreservedDestinationPayloadPath,
+    FileSnapshot? DestinationSnapshotAfterMerge);

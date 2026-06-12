@@ -46,6 +46,20 @@ The package is written under `artifacts/`, which is ignored by Git. This is not 
 
 The developer package includes the shell registration scripts under `tools/` for local validation and repair of per-user development registration.
 
+Install the developer package locally:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/install-dev.ps1 -PackageRoot artifacts/SafeOps-win-x64
+```
+
+Uninstall the developer package:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/uninstall-dev.ps1
+```
+
+The developer install flow copies the package to `%LocalAppData%\SafeOps\App` and registers the per-user Explorer command. It is still not a signed production installer.
+
 ## Signing Readiness
 
 Check that package artifacts are present and signable:

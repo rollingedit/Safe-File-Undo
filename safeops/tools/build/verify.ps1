@@ -15,6 +15,7 @@ $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.
 $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
 $shellRegistrationTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-shell-registration.ps1"
 $packagedShellToolsTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-shell-tools.ps1"
+$packagedInstallTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-install.ps1"
 
 function Get-VsInstallationPath {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -131,6 +132,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot "artifacts\SafeOps-win-x64" -CheckOnly }
 
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")

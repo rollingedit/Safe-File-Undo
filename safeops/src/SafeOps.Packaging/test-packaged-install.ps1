@@ -1,0 +1,96 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [string]$PackageRoot
+)
+
+$ErrorActionPreference = "Stop"
+
+$packageRootPath = Resolve-Path $PackageRoot
+$toolsRoot = Join-Path $packageRootPath "tools"
+$installScript = Join-Path $toolsRoot "install-dev.ps1"
+$uninstallScript = Join-Path $toolsRoot "uninstall-dev.ps1"
+$clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
+$installRoot = Join-Path $env:TEMP "SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
+$registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
+
+function Assert-RegistryValue {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [Parameter(Mandatory)]
+        [string]$Name,
+
+        [Parameter(Mandatory)]
+        [string]$Expected
+    )
+
+    if (-not (Test-Path $Path)) {
+        throw "Expected registry key was not found: $Path"
+    }
+
+    $actual = (Get-ItemProperty -Path $Path -Name $Name).$Name
+    if ($actual -ne $Expected) {
+        throw "Registry value mismatch for $Path [$Name]. Expected '$Expected', got '$actual'."
+    }
+}
+
+if (-not (Test-Path $installScript)) {
+    throw "Packaged install script was not found: $installScript"
+}
+
+if (-not (Test-Path $uninstallScript)) {
+    throw "Packaged uninstall script was not found: $uninstallScript"
+}
+
+try {
+    & $installScript -PackageRoot $packageRootPath -InstallRoot $installRoot -RegistryRoot $registryRoot
+
+    $installedExe = Join-Path $installRoot "SafeOps.exe"
+    $installedShellDll = Join-Path $installRoot "SafeOps.ShellExt.dll"
+    if (-not (Test-Path $installedExe) -or -not (Test-Path $installedShellDll)) {
+        throw "Developer install did not copy SafeOps binaries to $installRoot"
+    }
+
+    $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"
+    $inproc = Join-Path $clsidRoot "InprocServer32"
+    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command"
+    Assert-RegistryValue -Path $inproc -Name "(default)" -Expected $installedShellDll
+    Assert-RegistryValue -Path $inproc -Name "ThreadingModel" -Expected "Apartment"
+
+    foreach ($target in @(
+        (Join-Path $registryRoot "*\shell\SafeOps"),
+        (Join-Path $registryRoot "Directory\shell\SafeOps")
+    )) {
+        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "SafeOps..."
+        Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
+        Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
+    }
+
+    & $uninstallScript -InstallRoot $installRoot -RegistryRoot $registryRoot
+    if (Test-Path $installRoot) {
+        throw "Developer uninstall left install root behind: $installRoot"
+    }
+
+    foreach ($removedPath in @(
+        (Join-Path $registryRoot "*\shell\SafeOps"),
+        (Join-Path $registryRoot "Directory\shell\SafeOps"),
+        (Join-Path $registryRoot "CLSID\$clsid")
+    )) {
+        if (Test-Path $removedPath) {
+            throw "Developer uninstall left registry key behind: $removedPath"
+        }
+    }
+
+    Write-Host "SafeOps packaged install test passed."
+}
+finally {
+    if (Test-Path $installRoot) {
+        Remove-Item -LiteralPath $installRoot -Recurse -Force
+    }
+
+    if (Test-Path $registryRoot) {
+        Remove-Item -Path $registryRoot -Recurse -Force
+    }
+}

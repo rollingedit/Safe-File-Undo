@@ -157,6 +157,12 @@ New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
 Push-Location $repoRoot
 try {
     Invoke-Native { dotnet publish $appProject -c $Configuration -r $Runtime --self-contained false -o $publishRoot }
+    $publishedAppHost = Join-Path $publishRoot "SafeOps.App.exe"
+    if (-not (Test-Path $publishedAppHost)) {
+        throw "Published app host was not found: $publishedAppHost"
+    }
+
+    Copy-Item -LiteralPath $publishedAppHost -Destination (Join-Path $publishRoot "SafeOps.exe") -Force
     Invoke-Native { & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=x64 /m }
 
     $shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
@@ -166,7 +172,7 @@ try {
 
     Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "SafeOps.ShellExt.dll") -Force
     $packageToolsRoot = Join-Path $publishRoot "tools"
-    foreach ($tool in @("dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1")) {
+    foreach ($tool in @("dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "install-dev.ps1", "uninstall-dev.ps1")) {
         Copy-PackageDocument -Source (Join-Path $PSScriptRoot $tool) -Destination (Join-Path $packageToolsRoot $tool)
     }
 

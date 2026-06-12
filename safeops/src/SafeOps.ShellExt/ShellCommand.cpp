@@ -161,10 +161,9 @@ HRESULT WriteSelectionManifest(IShellItemArray* items, std::wstring& manifestPat
     return S_OK;
 }
 
-HRESULT LaunchSafeOps(const std::wstring& manifestPath)
+std::wstring ResolveSafeOpsExecutable()
 {
     wchar_t modulePath[MAX_PATH]{};
-    std::wstring executablePath = L"SafeOps.exe";
     DWORD moduleLength = GetModuleFileNameW(g_module, modulePath, ARRAYSIZE(modulePath));
     if (moduleLength > 0 && moduleLength < ARRAYSIZE(modulePath))
     {
@@ -172,14 +171,39 @@ HRESULT LaunchSafeOps(const std::wstring& manifestPath)
         std::wstring adjacentExe = std::wstring(modulePath) + L"\\SafeOps.exe";
         if (PathFileExistsW(adjacentExe.c_str()))
         {
-            executablePath = adjacentExe;
+            return adjacentExe;
         }
+    }
+
+    wchar_t pathExe[MAX_PATH]{};
+    DWORD pathLength = SearchPathW(nullptr, L"SafeOps.exe", nullptr, ARRAYSIZE(pathExe), pathExe, nullptr);
+    if (pathLength > 0 && pathLength < ARRAYSIZE(pathExe))
+    {
+        return std::wstring(pathExe, pathLength);
+    }
+
+    return L"";
+}
+
+HRESULT LaunchSafeOps(const std::wstring& manifestPath)
+{
+    std::wstring executablePath = ResolveSafeOpsExecutable();
+    if (executablePath.empty())
+    {
+        MessageBoxW(
+            nullptr,
+            L"SafeOps.exe was not found next to the shell extension or on PATH. Reinstall or repair SafeOps.",
+            L"SafeOps",
+            MB_OK | MB_ICONERROR);
+        DeleteFileW(manifestPath.c_str());
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     }
 
     std::wstring parameters = L"--from-explorer --manifest " + QuoteArgument(manifestPath);
     HINSTANCE result = ShellExecuteW(nullptr, L"open", executablePath.c_str(), parameters.c_str(), nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32)
     {
+        DeleteFileW(manifestPath.c_str());
         return HRESULT_FROM_WIN32(static_cast<DWORD>(reinterpret_cast<INT_PTR>(result)));
     }
 

@@ -146,10 +146,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
-        ExplorerContext? keyboardContext = ExplorerContext.TryReadFocused();
-        if (keyboardContext is null)
+        if (!ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused())
         {
-            Trace($"keyboard ignored input={input} reason=no-explorer-context");
+            Trace($"keyboard ignored input={input} reason=not-file-explorer");
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
@@ -163,7 +162,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         {
             try
             {
-                TryHandleOwnedInput(input, keyboardContext);
+                TryHandleOwnedInput(input);
             }
             catch (Exception ex) when (IsRecoverableBridgeException(ex))
             {
@@ -891,12 +890,16 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             IntPtr focusedExplorer = ExplorerCtrlZBridge.GetFocusedExplorerRootWindow();
             if (focusedExplorer == IntPtr.Zero)
             {
+                Trace("context unavailable reason=no-focused-root");
                 return null;
             }
+
+            Trace($"context focusedRoot={focusedExplorer} class={GetWindowClassName(focusedExplorer)} title={GetWindowTextValue(focusedExplorer)}");
 
             Type? shellType = Type.GetTypeFromProgID("Shell.Application");
             if (shellType is null)
             {
+                Trace("context unavailable reason=no-shell-application");
                 return null;
             }
 
@@ -906,6 +909,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 foreach (dynamic window in shell.Windows())
                 {
                     IntPtr shellWindow = new(Convert.ToInt64(window.HWND));
+                    Trace($"context shellWindow={shellWindow} class={GetWindowClassName(shellWindow)} title={GetWindowTextValue(shellWindow)} same={IsSameExplorerWindow(shellWindow, focusedExplorer)}");
                     if (!IsSameExplorerWindow(shellWindow, focusedExplorer))
                     {
                         continue;
@@ -928,14 +932,18 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             }
             catch (COMException)
             {
+                Trace("context unavailable reason=com-exception");
             }
             catch (RuntimeBinderException)
             {
+                Trace("context unavailable reason=runtime-binder");
             }
             catch (InvalidCastException)
             {
+                Trace("context unavailable reason=invalid-cast");
             }
 
+            Trace("context unavailable reason=no-shell-window-match");
             return null;
         }
 

@@ -4,6 +4,7 @@ param(
     [switch]$AllowUnsigned,
     [switch]$RegisterSparsePackage,
     [switch]$Launch,
+    [switch]$RunOwnedInputLive,
     [switch]$AllowExistingSandbox
 )
 
@@ -15,6 +16,8 @@ $sandboxRoot = Join-Path $artifactsRoot "Sandbox"
 $runnerPath = Join-Path $sandboxRoot "run-safeops-sandbox.ps1"
 $wsbPath = Join-Path $sandboxRoot "SafeOpsSandbox.wsb"
 $resultPath = Join-Path $sandboxRoot "sandbox-result.txt"
+$ownedInputLiveSource = Join-Path $PSScriptRoot "test-live-explorer-owned-input.ps1"
+$ownedInputLiveRunner = Join-Path $sandboxRoot "test-live-explorer-owned-input.ps1"
 
 function Resolve-InputPath {
     param(
@@ -51,6 +54,10 @@ if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.exe"))) {
 New-Item -ItemType Directory -Path $sandboxRoot -Force | Out-Null
 if (Test-Path $resultPath) {
     Remove-Item -LiteralPath $resultPath -Force
+}
+
+if ($RunOwnedInputLive) {
+    Copy-Item -LiteralPath $ownedInputLiveSource -Destination $ownedInputLiveRunner -Force
 }
 
 $runner = @'
@@ -98,8 +105,19 @@ try {
     Invoke-SafeOps -Arguments @("--self-test-owned-explorer-operation")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-desktop")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-tray-ui")
+    Invoke-SafeOps -Arguments @("--ui", "--self-test-owned-input-bridge")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
     Invoke-SafeOps -Arguments @("--self-test-notification-actions")
+
+    if (__RUN_OWNED_INPUT_LIVE__) {
+        $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT = Join-Path $desktopArtifacts "Sandbox\OwnedInputLive"
+        & (Join-Path $desktopArtifacts "Sandbox\test-live-explorer-owned-input.ps1") -PackageRoot $packageRoot -AllowForegroundAutomation
+        if ($LASTEXITCODE -ne 0) {
+            throw "Live owned-input Explorer validation failed with exit code $LASTEXITCODE."
+        }
+
+        "OwnedInputLivePASS" | Add-Content -Path $resultPath
+    }
 
     Set-Content -Path $manifest -Value @("C:\Temp\safeops-sandbox.txt")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ui", "--manifest", $manifest)
@@ -122,6 +140,7 @@ catch {
 $runner = $runner.Replace("__SANDBOX_PACKAGE_ROOT__", $sandboxPackageExpression)
 $runner = $runner.Replace("__ALLOW_UNSIGNED__", $(if ($AllowUnsigned.IsPresent) { '$true' } else { '$false' }))
 $runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $(if ($RegisterSparsePackage.IsPresent) { '$true' } else { '$false' }))
+$runner = $runner.Replace("__RUN_OWNED_INPUT_LIVE__", $(if ($RunOwnedInputLive.IsPresent) { '$true' } else { '$false' }))
 Set-Content -Path $runnerPath -Value $runner
 
 $escapedArtifacts = [System.Security.SecurityElement]::Escape($artifactsRoot.Path)

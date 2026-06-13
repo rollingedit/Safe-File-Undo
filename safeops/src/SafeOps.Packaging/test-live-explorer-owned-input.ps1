@@ -23,6 +23,11 @@ if (-not (Test-Path -LiteralPath $safeOpsExe)) {
     throw "SafeOps.exe was not found: $safeOpsExe"
 }
 
+$safeOpsDesktopExe = Join-Path $resolvedPackageRoot "SafeOps.Desktop.exe"
+if (-not (Test-Path -LiteralPath $safeOpsDesktopExe)) {
+    throw "SafeOps.Desktop.exe was not found: $safeOpsDesktopExe"
+}
+
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -TypeDefinition @"
@@ -53,6 +58,9 @@ public static class SafeOpsOwnedInputNative
     [DllImport("user32.dll", SetLastError=true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
+    [DllImport("user32.dll")]
+    public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct INPUT
     {
@@ -79,22 +87,18 @@ public static class SafeOpsOwnedInputNative
 
     public static void SendCtrlV()
     {
-        INPUT[] inputs = new INPUT[4];
-        inputs[0].type = 1; inputs[0].data.ki.wVk = 0x11;
-        inputs[1].type = 1; inputs[1].data.ki.wVk = 0x56;
-        inputs[2].type = 1; inputs[2].data.ki.wVk = 0x56; inputs[2].data.ki.dwFlags = 0x0002;
-        inputs[3].type = 1; inputs[3].data.ki.wVk = 0x11; inputs[3].data.ki.dwFlags = 0x0002;
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        keybd_event(0x56, 0, 0, UIntPtr.Zero);
+        keybd_event(0x56, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
     }
 
     public static void SendCtrlC()
     {
-        INPUT[] inputs = new INPUT[4];
-        inputs[0].type = 1; inputs[0].data.ki.wVk = 0x11;
-        inputs[1].type = 1; inputs[1].data.ki.wVk = 0x43;
-        inputs[2].type = 1; inputs[2].data.ki.wVk = 0x43; inputs[2].data.ki.dwFlags = 0x0002;
-        inputs[3].type = 1; inputs[3].data.ki.wVk = 0x11; inputs[3].data.ki.dwFlags = 0x0002;
-        SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(INPUT)));
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        keybd_event(0x43, 0, 0, UIntPtr.Zero);
+        keybd_event(0x43, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
     }
 
     public static bool ForceForegroundWindow(IntPtr hWnd)
@@ -124,7 +128,7 @@ function Start-SafeOpsTray {
     )
 
     $start = [System.Diagnostics.ProcessStartInfo]::new($Exe)
-    $start.Arguments = "--ui --owned-input-tray-ui"
+    $start.Arguments = "--owned-input-tray-ui"
     $start.UseShellExecute = $false
     $start.Environment["SAFEOPS_APPDATA_ROOT"] = $AppDataRoot
     $start.Environment["SAFEOPS_INSTANCE_SUFFIX"] = $InstanceSuffix
@@ -143,7 +147,9 @@ function Wait-ForExplorerWindow {
     while ((Get-Date) -lt $deadline) {
         foreach ($window in $shell.Windows()) {
             try {
-                if ($window.Document.Folder.Self.Path -eq $Folder) {
+                $windowFolder = [System.IO.Path]::GetFullPath([string]$window.Document.Folder.Self.Path).TrimEnd('\')
+                $expectedFolder = [System.IO.Path]::GetFullPath($Folder).TrimEnd('\')
+                if ($windowFolder.Equals($expectedFolder, [System.StringComparison]::OrdinalIgnoreCase)) {
                     return [IntPtr]([int64]$window.HWND)
                 }
             }
@@ -213,7 +219,13 @@ function Invoke-SafeOpsHistory {
     $output = $process.StandardOutput.ReadToEnd()
     $errorText = $process.StandardError.ReadToEnd()
     if (-not $process.WaitForExit(30000)) {
-        $process.Kill($true)
+        try {
+            $process.Kill($true)
+        }
+        catch [System.Management.Automation.MethodException] {
+            $process.Kill()
+        }
+
         throw "SafeOps history command timed out."
     }
 
@@ -224,7 +236,65 @@ function Invoke-SafeOpsHistory {
     return $output
 }
 
-$testRoot = Join-Path $env:TEMP ("SafeOpsLiveOwnedInput-" + [guid]::NewGuid().ToString("N"))
+function Invoke-SafeOpsHistoryWithRetry {
+    param(
+        [string]$Exe,
+        [string]$AppDataRoot,
+        [string]$InstanceSuffix,
+        [int]$TimeoutSeconds = 20
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastError = $null
+    while ((Get-Date) -lt $deadline) {
+        try {
+            return Invoke-SafeOpsHistory -Exe $Exe -AppDataRoot $AppDataRoot -InstanceSuffix $InstanceSuffix
+        }
+        catch {
+            $lastError = $_
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    throw $lastError
+}
+
+function Wait-ForOwnedInputHook {
+    param(
+        [string]$TracePath,
+        [int]$TimeoutSeconds = 20
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if ((Test-Path -LiteralPath $TracePath) -and
+            ((Get-Content -LiteralPath $TracePath -ErrorAction SilentlyContinue) -match "registered")) {
+            return
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    throw "SafeOps owned-input hook did not register before live Explorer validation."
+}
+
+function Stop-LiveTray {
+    param([System.Diagnostics.Process]$Process)
+
+    if ($Process -ne $null -and -not $Process.HasExited) {
+        try {
+            $Process.Kill($true)
+        }
+        catch [System.Management.Automation.MethodException] {
+            $Process.Kill()
+        }
+
+        $Process.WaitForExit(5000)
+    }
+}
+
+$testRootParent = Join-Path ([Environment]::GetFolderPath("CommonDocuments")) "SafeOpsLiveOwnedInput"
+$testRoot = Join-Path $testRootParent ([guid]::NewGuid().ToString("N"))
 $appDataRoot = Join-Path $testRoot "AppData"
 $sourceRoot = Join-Path $testRoot "Source"
 $destinationRoot = Join-Path $testRoot "Destination"
@@ -232,6 +302,8 @@ $source = Join-Path $sourceRoot "owned-input-source.txt"
 $destination = Join-Path $destinationRoot "owned-input-source.txt"
 $instanceSuffix = ".LiveOwnedInput." + [guid]::NewGuid().ToString("N")
 $logPath = Join-Path $testRoot "live-owned-input.log"
+$externalLogRoot = $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT
+$tracePath = Join-Path $testRoot "owned-input-trace.log"
 $tray = $null
 $passed = $false
 
@@ -248,11 +320,12 @@ try {
     Set-Content -LiteralPath $source -Value "SafeOps live owned input validation"
 
     Write-LiveLog "Starting SafeOps owned-input tray."
-    $tray = Start-SafeOpsTray -Exe $safeOpsExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
+    $tray = Start-SafeOpsTray -Exe $safeOpsDesktopExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
     Start-Sleep -Seconds 2
     if ($tray.HasExited) {
         throw "SafeOps owned-input tray exited early with code $($tray.ExitCode)."
     }
+    Wait-ForOwnedInputHook -TracePath $tracePath
 
     Write-LiveLog "Opening Explorer source selection and sending Ctrl+C."
     Start-Process explorer.exe -ArgumentList "/select,`"$source`""
@@ -265,8 +338,7 @@ try {
         throw "Could not focus source Explorer window $sourceExplorer"
     }
     Start-Sleep -Milliseconds 750
-    $shellKeys = New-Object -ComObject WScript.Shell
-    $shellKeys.SendKeys("^c")
+    [SafeOpsOwnedInputNative]::SendCtrlC()
     Start-Sleep -Milliseconds 750
 
     Write-LiveLog "Opening Explorer destination."
@@ -281,7 +353,7 @@ try {
         throw "Could not focus destination Explorer window $explorer"
     }
     Start-Sleep -Milliseconds 500
-    $shellKeys.SendKeys("^v")
+    [SafeOpsOwnedInputNative]::SendCtrlV()
 
     Write-LiveLog "Waiting for SafeOps prompt."
     $prompt = Wait-ForSafeOpsPrompt
@@ -302,9 +374,11 @@ try {
         throw "SafeOps-owned Explorer Ctrl+V did not create destination file: $destination"
     }
 
+    Stop-LiveTray -Process $tray
+
     Write-LiveLog "Checking SafeOps history."
-    $history = Invoke-SafeOpsHistory -Exe $safeOpsExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
-    if ($history -notmatch "Copy" -or $history -notmatch "Undo available") {
+    $history = Invoke-SafeOpsHistoryWithRetry -Exe $safeOpsExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
+    if ($history -notmatch "Copy" -or $history -notmatch "Undo:\s*Available") {
         throw "SafeOps history did not show an exact copy with undo available. History: $history"
     }
 
@@ -321,15 +395,24 @@ catch {
     throw
 }
 finally {
-    if ($tray -ne $null -and -not $tray.HasExited) {
-        $tray.Kill($true)
-        $tray.WaitForExit(5000)
-    }
+    Stop-LiveTray -Process $tray
 
     if ($passed -and (Test-Path -LiteralPath $testRoot)) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force
     }
     elseif (-not $passed) {
+        if (-not [string]::IsNullOrWhiteSpace($externalLogRoot)) {
+            try {
+                New-Item -ItemType Directory -Path $externalLogRoot -Force | Out-Null
+                Copy-Item -LiteralPath $logPath -Destination (Join-Path $externalLogRoot "live-owned-input.log") -Force -ErrorAction SilentlyContinue
+                if (Test-Path -LiteralPath $tracePath) {
+                    Copy-Item -LiteralPath $tracePath -Destination (Join-Path $externalLogRoot "owned-input-trace.log") -Force -ErrorAction SilentlyContinue
+                }
+            }
+            catch {
+            }
+        }
+
         Write-Warning "Preserving failed live owned-input test root: $testRoot"
     }
 }

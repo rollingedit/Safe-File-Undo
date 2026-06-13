@@ -20,4 +20,4 @@ The managed filesystem layer currently implements:
 - Safe copy-overwrite and replace with the overwritten destination preserved in payload storage.
 - Folder merge with explicit item planning, payload preservation for overwrites, and reverse-order undo.
 
-These operations are covered by real temp-directory tests, journaled operation tests, CLI smoke commands, desktop UI broker smoke paths, packaged install validation, and live classic Shell verb validation. Final Windows 11 signed sparse package Explorer validation remains part of the release gate.
+These operations are covered by real temp-directory tests, journaled operation tests, CLI smoke commands, desktop UI broker smoke paths, packaged install validation, live classic Shell verb validation, and Windows Sandbox install/run/uninstall validation. Trusted sparse package Explorer validation is optional unless a certificate is supplied.

@@ -30,8 +30,9 @@ This repository currently contains the SafeOps developer build:
 - Documented Windows 11 x64, .NET, SQLite, C++20, and UI platform constraints.
 - Tests covering core state, storage, notifications, recovery, UI smoke paths, package install/uninstall, and real temp-directory filesystem operations.
 - Full verification gate at `safeops/tools/build/verify.ps1`.
+- Local release validation gate at `safeops/tools/build/validate-local-release.ps1` for the no-paid-signing distribution path.
 
-The remaining release gates are production signing with a trusted certificate/PFX, signed sparse package Explorer click validation, and final signed Windows Sandbox release validation.
+The trusted-signing release gate is optional unless a certificate is supplied. The no-paid-signing release path uses the packaged per-user installer with `-AllowUnsigned`, SHA256 checksum validation, local self-signed signing proof, live classic Shell verb validation, and Windows Sandbox install/run/uninstall validation.
 
 ## Build and Test
 

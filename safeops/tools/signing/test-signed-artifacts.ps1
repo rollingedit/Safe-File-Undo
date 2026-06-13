@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64"
+    [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [switch]$AllowUntrustedRoot
 )
 
 $ErrorActionPreference = "Stop"
@@ -53,9 +54,28 @@ $targets = @(
 
 foreach ($target in $targets) {
     $signature = Get-AuthenticodeSignature -LiteralPath $target.FullName
-    if ($signature.Status -ne "Valid") {
-        throw "Invalid signature for $($target.FullName): $($signature.Status) $($signature.StatusMessage)"
+    if ($signature.Status -eq "Valid") {
+        continue
     }
+
+    if ($AllowUntrustedRoot -and $signature.Status -eq "UnknownError") {
+        if ($null -eq $signature.SignerCertificate) {
+            throw "Missing signer certificate for $($target.FullName): $($signature.Status) $($signature.StatusMessage)"
+        }
+
+        if (-not [string]::Equals($signature.SignerCertificate.Subject, $manifest.certificateSubject, [StringComparison]::Ordinal)) {
+            throw "Unexpected signer for $($target.FullName): $($signature.SignerCertificate.Subject)"
+        }
+
+        if (-not [string]::IsNullOrWhiteSpace($manifest.certificateThumbprint) -and
+            -not [string]::Equals($signature.SignerCertificate.Thumbprint, $manifest.certificateThumbprint, [StringComparison]::OrdinalIgnoreCase)) {
+            throw "Unexpected signer thumbprint for $($target.FullName): $($signature.SignerCertificate.Thumbprint)"
+        }
+
+        continue
+    }
+
+    throw "Invalid signature for $($target.FullName): $($signature.Status) $($signature.StatusMessage)"
 }
 
 Write-Host "SafeOps signed artifact validation passed."

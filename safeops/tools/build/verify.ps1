@@ -19,6 +19,7 @@ $shellRegistrationTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test
 $packagedShellToolsTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-shell-tools.ps1"
 $packagedInstallTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-install.ps1"
 $windowsSandboxTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-windows-sandbox.ps1"
+$localReleaseValidation = Join-Path $repoRoot "safeops\tools\build\validate-local-release.ps1"
 
 function Get-VsInstallationPath {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -207,6 +208,7 @@ try {
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\SafeOps-win-x64" -AllowUnsigned }
+    [scriptblock]::Create((Get-Content -Raw -Path $localReleaseValidation)) | Out-Null
     $sandboxRunner = Join-Path $repoRoot "artifacts\Sandbox\run-safeops-sandbox.ps1"
     $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
     if ($sandboxRunnerContent.IndexOf('$installParameters = @{', [StringComparison]::Ordinal) -lt 0) {

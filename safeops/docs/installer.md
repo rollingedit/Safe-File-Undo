@@ -1,6 +1,6 @@
 # Installer
 
-The final product must ship as a signed Windows installer or MSIX bundle. Until the MSI/MSIX path is added, the package includes a signed-binary-enforcing per-user installer fallback under `tools/install.ps1`.
+SafeOps ships from this repository as a self-contained Windows package with a per-user installer fallback under `tools/install.ps1`. The installer enforces Authenticode signatures by default and accepts `-AllowUnsigned` for the no-paid-signing distribution path.
 
 Required installer behavior:
 
@@ -42,7 +42,7 @@ Create a local self-contained package and SHA256 checksums:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-dev.ps1
 ```
 
-The package is written under `artifacts/`, which is ignored by Git. It includes the .NET runtime for clean Windows installs. This is not signed and is not the final production installer.
+The package is written under `artifacts/`, which is ignored by Git. It includes the .NET runtime for clean Windows installs.
 
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
@@ -52,13 +52,21 @@ Run the optional live Explorer click validation on an interactive desktop:
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/test-live-explorer-click.ps1 -PackageRoot artifacts/SafeOps-win-x64
 ```
 
-Run final release validation after providing a trusted production signing certificate:
+Run local release validation for the no-paid-signing distribution path:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-local-release.ps1
+```
+
+The local release validator rebuilds the package, validates checksums, checks signing readiness, runs the local self-signed signing proof, validates live classic Shell verb activation, and launches Windows Sandbox install/run/uninstall validation with `-AllowUnsigned`.
+
+Run trusted-signing release validation only when a certificate is supplied:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-release.ps1 -CertificateThumbprint <thumbprint>
 ```
 
-The release validator rebuilds the package, signs binaries and the sparse package, validates signatures, installs with sparse package registration, runs live Explorer click validation, launches Windows Sandbox validation, and fails if any release proof is missing.
+The trusted-signing release validator rebuilds the package, signs binaries and the sparse package, validates signatures, installs with sparse package registration, runs live Explorer click validation, launches Windows Sandbox validation, and fails if any release proof is missing.
 
 When overriding `-PackageRoot`, use a folder named `SafeOps-<runtime>` so the validator can rebuild the requested runtime package, for example `artifacts/Release/SafeOps-win-x64`.
 
@@ -127,7 +135,7 @@ Run a local-only signing proof with a temporary self-signed certificate:
 powershell -ExecutionPolicy Bypass -File safeops/tools/signing/test-local-signing.ps1
 ```
 
-This creates ignored scratch artifacts under `artifacts/LocalSignedProbe`, signs them without timestamping, validates signatures and checksums, and removes the temporary certificate from the current user stores. It proves the signing mechanics only; production release still requires a trusted code-signing certificate.
+This creates ignored scratch artifacts under `artifacts/LocalSignedProbe`, signs them without timestamping, validates signatures against the expected temporary signer, validates checksums, and removes the temporary certificate from the current user personal store. It does not import the temporary certificate into Trusted Root.
 
 Sign with a certificate thumbprint:
 
@@ -142,7 +150,7 @@ $env:SAFEOPS_SIGNING_CERT_PASSWORD = "<password>"
 powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CertificatePath <path-to-pfx>
 ```
 
-After signing, the script marks `PACKAGE_MANIFEST.json` as signed and regenerates `artifacts/SHA256SUMS.txt` against the signed files. Production release must use real code signing. The check-only mode does not make artifacts shippable. Final release validation runs checksum validation after signing.
+After signing, the script marks `PACKAGE_MANIFEST.json` as signed and regenerates `artifacts/SHA256SUMS.txt` against the signed files. The check-only mode only verifies that package files are present for signing. Trusted-signing release validation runs checksum validation after signing.
 
 ## Windows Sandbox Verification
 
@@ -162,4 +170,4 @@ The Sandbox run uses the packaged installer fallback with `-AllowUnsigned` for l
 
 Close any existing Windows Sandbox session before launching the harness. The script refuses to launch into an already-running Sandbox by default so the result log cannot be confused with another run.
 
-Final release validation runs the Sandbox harness without `-AllowUnsigned` and with `-RegisterSparsePackage`, so the clean-machine run exercises the signed installer path and the Windows 11 sparse package registration path.
+Trusted-signing release validation runs the Sandbox harness without `-AllowUnsigned` and with `-RegisterSparsePackage`, so the clean-machine run exercises the signed installer path and the Windows 11 sparse package registration path.

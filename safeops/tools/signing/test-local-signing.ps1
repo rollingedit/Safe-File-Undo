@@ -12,7 +12,6 @@ $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.
 $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
 $signatureTest = Join-Path $repoRoot "safeops\tools\signing\test-signed-artifacts.ps1"
 $checksumTest = Join-Path $repoRoot "safeops\tools\signing\test-package-checksums.ps1"
-$certificatePath = Join-Path $env:TEMP ("safeops-local-signing-" + [guid]::NewGuid().ToString("N") + ".cer")
 
 function Remove-CurrentUserCertificate {
     param(
@@ -73,14 +72,11 @@ try {
         -NotAfter (Get-Date).AddDays($DaysValid)
     $thumbprint = $certificate.Thumbprint
 
-    Export-Certificate -Cert $certificate -FilePath $certificatePath | Out-Null
-    Import-Certificate -FilePath $certificatePath -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
-
     powershell -ExecutionPolicy Bypass -File $packageScript -OutputRoot $OutputRoot
     $packageRoot = Resolve-PackageRoot -Root $OutputRoot
 
     powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot $packageRoot -CertificateThumbprint $thumbprint -SkipTimestamp
-    powershell -ExecutionPolicy Bypass -File $signatureTest -PackageRoot $packageRoot
+    powershell -ExecutionPolicy Bypass -File $signatureTest -PackageRoot $packageRoot -AllowUntrustedRoot
     powershell -ExecutionPolicy Bypass -File $checksumTest -PackageRoot $packageRoot
 
     Write-Host "SafeOps local signing validation passed."
@@ -93,7 +89,4 @@ finally {
 
     Remove-CurrentUserCertificate -Subject $Subject
 
-    if (Test-Path $certificatePath) {
-        Remove-Item -LiteralPath $certificatePath -Force
-    }
 }

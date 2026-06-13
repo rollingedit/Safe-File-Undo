@@ -55,6 +55,9 @@ public static class SafeOpsOwnedInputNative
     [DllImport("user32.dll")]
     public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
 
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
     [DllImport("user32.dll", SetLastError=true)]
     public static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
 
@@ -101,6 +104,26 @@ public static class SafeOpsOwnedInputNative
         keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
     }
 
+    public static void SendCtrlX()
+    {
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        keybd_event(0x58, 0, 0, UIntPtr.Zero);
+        keybd_event(0x58, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
+    }
+
+    public static void SendDelete()
+    {
+        keybd_event(0x2E, 0, 0, UIntPtr.Zero);
+        keybd_event(0x2E, 0, 0x0002, UIntPtr.Zero);
+    }
+
+    public static void SendF2()
+    {
+        keybd_event(0x71, 0, 0, UIntPtr.Zero);
+        keybd_event(0x71, 0, 0x0002, UIntPtr.Zero);
+    }
+
     public static bool ForceForegroundWindow(IntPtr hWnd)
     {
         ShowWindow(hWnd, 5);
@@ -115,7 +138,8 @@ public static class SafeOpsOwnedInputNative
         bool result = SetForegroundWindow(hWnd);
         AttachThreadInput(currentThread, foregroundThread, false);
         AttachThreadInput(currentThread, targetThread, false);
-        return result && GetForegroundWindow() == hWnd;
+        IntPtr foregroundAfter = GetForegroundWindow();
+        return result && (foregroundAfter == hWnd || GetAncestor(foregroundAfter, 2) == hWnd || GetAncestor(hWnd, 2) == foregroundAfter);
     }
 }
 "@
@@ -191,14 +215,112 @@ function Invoke-DialogOk {
         [System.Windows.Automation.ControlType]::Button)
     $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
     foreach ($button in $buttons) {
-        if ($button.Current.Name -in @("OK", "Yes")) {
+        if ($button.Current.Name -in @("OK", "Yes", "Delete", "Move", "Copy", "Rename")) {
             $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
             $pattern.Invoke()
             return
         }
     }
 
-    throw "SafeOps prompt did not contain an OK/Yes button."
+    foreach ($button in $buttons) {
+        if ($button.Current.Name -notin @("Cancel", "No")) {
+            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $pattern.Invoke()
+            return
+        }
+    }
+
+    throw "SafeOps prompt did not contain an affirmative button."
+}
+
+function Wait-ForNamedWindow {
+    param(
+        [string]$Name,
+        [int]$TimeoutSeconds = 15
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty,
+            $Name)
+        $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
+        if ($window -ne $null) {
+            return $window
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    return $null
+}
+
+function Invoke-RenameDialog {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$NewName
+    )
+
+    $editCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Edit)
+    $edit = $Dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
+    if ($edit -eq $null) {
+        throw "SafeOps rename dialog did not contain a text box."
+    }
+
+    $valuePattern = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
+    $valuePattern.SetValue($NewName)
+
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    foreach ($button in $buttons) {
+        if ($button.Current.Name -eq "Rename") {
+            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $pattern.Invoke()
+            return
+        }
+    }
+
+    throw "SafeOps rename dialog did not contain a Rename button."
+}
+
+function Focus-ExplorerSelection {
+    param([string]$Path)
+
+    $folder = Split-Path -Parent $Path
+    Start-Process explorer.exe -ArgumentList "/select,`"$Path`""
+    $window = Wait-ForExplorerWindow -Folder $folder
+    if ($window -eq [IntPtr]::Zero) {
+        throw "Could not find live File Explorer window for $folder"
+    }
+
+    if (-not [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)) {
+        throw "Could not focus Explorer window $window"
+    }
+
+    Start-Sleep -Milliseconds 750
+    return $window
+}
+
+function Focus-ExplorerFolder {
+    param([string]$Folder)
+
+    Start-Process explorer.exe -ArgumentList "`"$Folder`""
+    $window = Wait-ForExplorerWindow -Folder $Folder
+    if ($window -eq [IntPtr]::Zero) {
+        throw "Could not find live File Explorer window for $Folder"
+    }
+
+    if (-not [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)) {
+        throw "Could not focus Explorer window $window"
+    }
+
+    Start-Sleep -Milliseconds 500
+    return $window
 }
 
 function Invoke-SafeOpsHistory {
@@ -298,8 +420,13 @@ $testRoot = Join-Path $testRootParent ([guid]::NewGuid().ToString("N"))
 $appDataRoot = Join-Path $testRoot "AppData"
 $sourceRoot = Join-Path $testRoot "Source"
 $destinationRoot = Join-Path $testRoot "Destination"
-$source = Join-Path $sourceRoot "owned-input-source.txt"
-$destination = Join-Path $destinationRoot "owned-input-source.txt"
+$copySource = Join-Path $sourceRoot "copy-source.txt"
+$copyDestination = Join-Path $destinationRoot "copy-source.txt"
+$moveSource = Join-Path $sourceRoot "move-source.txt"
+$moveDestination = Join-Path $destinationRoot "move-source.txt"
+$deleteSource = Join-Path $sourceRoot "delete-source.txt"
+$renameSource = Join-Path $sourceRoot "rename-source.txt"
+$renameDestination = Join-Path $sourceRoot "renamed-by-safeops.txt"
 $instanceSuffix = ".LiveOwnedInput." + [guid]::NewGuid().ToString("N")
 $logPath = Join-Path $testRoot "live-owned-input.log"
 $externalLogRoot = $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT
@@ -317,7 +444,10 @@ function Write-LiveLog {
 try {
     New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
-    Set-Content -LiteralPath $source -Value "SafeOps live owned input validation"
+    Set-Content -LiteralPath $copySource -Value "SafeOps live owned input copy validation"
+    Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
+    Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
+    Set-Content -LiteralPath $renameSource -Value "SafeOps live owned input rename validation"
 
     Write-LiveLog "Starting SafeOps owned-input tray."
     $tray = Start-SafeOpsTray -Exe $safeOpsDesktopExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
@@ -327,59 +457,103 @@ try {
     }
     Wait-ForOwnedInputHook -TracePath $tracePath
 
-    Write-LiveLog "Opening Explorer source selection and sending Ctrl+C."
-    Start-Process explorer.exe -ArgumentList "/select,`"$source`""
-    $sourceExplorer = Wait-ForExplorerWindow -Folder $sourceRoot
-    if ($sourceExplorer -eq [IntPtr]::Zero) {
-        throw "Could not find live File Explorer source window for $sourceRoot"
-    }
-
-    if (-not [SafeOpsOwnedInputNative]::ForceForegroundWindow($sourceExplorer)) {
-        throw "Could not focus source Explorer window $sourceExplorer"
-    }
-    Start-Sleep -Milliseconds 750
+    Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership."
+    Focus-ExplorerSelection -Path $copySource | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlC()
     Start-Sleep -Milliseconds 750
 
-    Write-LiveLog "Opening Explorer destination."
-    Start-Process explorer.exe -ArgumentList "`"$destinationRoot`""
-    $explorer = Wait-ForExplorerWindow -Folder $destinationRoot
-    if ($explorer -eq [IntPtr]::Zero) {
-        throw "Could not find live File Explorer window for $destinationRoot"
-    }
-
-    Write-LiveLog "Sending Ctrl+V to Explorer window $explorer."
-    if (-not [SafeOpsOwnedInputNative]::ForceForegroundWindow($explorer)) {
-        throw "Could not focus destination Explorer window $explorer"
-    }
-    Start-Sleep -Milliseconds 500
+    Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlV()
-
-    Write-LiveLog "Waiting for SafeOps prompt."
     $prompt = Wait-ForSafeOpsPrompt
     if ($prompt -eq $null) {
         throw "Explorer Ctrl+V did not show a SafeOps ownership prompt."
     }
 
-    Write-LiveLog "Accepting SafeOps prompt."
     Invoke-DialogOk -Dialog $prompt
 
-    Write-LiveLog "Waiting for SafeOps-owned destination file."
     $deadline = (Get-Date).AddSeconds(20)
-    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $destination)) {
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $copyDestination)) {
         Start-Sleep -Milliseconds 250
     }
 
-    if (-not (Test-Path -LiteralPath $destination)) {
-        throw "SafeOps-owned Explorer Ctrl+V did not create destination file: $destination"
+    if (-not (Test-Path -LiteralPath $copyDestination)) {
+        throw "SafeOps-owned Explorer Ctrl+V did not create copied file: $copyDestination"
+    }
+
+    Write-LiveLog "Proving Explorer Ctrl+X then Ctrl+V move ownership."
+    Focus-ExplorerSelection -Path $moveSource | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlX()
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer Ctrl+V after Ctrl+X did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $moveDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $moveDestination) -or (Test-Path -LiteralPath $moveSource)) {
+        throw "SafeOps-owned Explorer move did not move exactly from $moveSource to $moveDestination"
+    }
+
+    Write-LiveLog "Proving Explorer Delete ownership."
+    Focus-ExplorerSelection -Path $deleteSource | Out-Null
+    [SafeOpsOwnedInputNative]::SendDelete()
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer Delete did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $deleteSource)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (Test-Path -LiteralPath $deleteSource) {
+        throw "SafeOps-owned Explorer Delete did not remove $deleteSource"
+    }
+
+    Write-LiveLog "Proving Explorer F2 rename ownership."
+    Focus-ExplorerSelection -Path $renameSource | Out-Null
+    [SafeOpsOwnedInputNative]::SendF2()
+    $renameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
+    if ($renameDialog -eq $null) {
+        throw "Explorer F2 did not show the SafeOps rename dialog."
+    }
+
+    Invoke-RenameDialog -Dialog $renameDialog -NewName (Split-Path -Leaf $renameDestination)
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $renameDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $renameDestination) -or (Test-Path -LiteralPath $renameSource)) {
+        throw "SafeOps-owned Explorer rename did not rename exactly from $renameSource to $renameDestination"
     }
 
     Stop-LiveTray -Process $tray
 
     Write-LiveLog "Checking SafeOps history."
     $history = Invoke-SafeOpsHistoryWithRetry -Exe $safeOpsExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
-    if ($history -notmatch "Copy" -or $history -notmatch "Undo:\s*Available") {
-        throw "SafeOps history did not show an exact copy with undo available. History: $history"
+    foreach ($operation in @("Copy", "Move", "Delete", "Rename")) {
+        if ($history -notmatch $operation) {
+            throw "SafeOps history did not show $operation. History: $history"
+        }
+    }
+
+    $undoAvailableCount = ([regex]::Matches($history, "Undo:\s*Available")).Count
+    if ($undoAvailableCount -lt 4) {
+        throw "SafeOps history did not show undo available for all four operations. History: $history"
     }
 
     $passed = $true

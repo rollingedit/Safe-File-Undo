@@ -37,6 +37,17 @@ using System.Text;
 
 public static class SafeOpsOwnedInputNative
 {
+    public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool EnumWindows(EnumWindowsProc lpEnumFunc, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    public static extern bool IsWindowVisible(IntPtr hWnd);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
@@ -124,6 +135,14 @@ public static class SafeOpsOwnedInputNative
         keybd_event(0x71, 0, 0x0002, UIntPtr.Zero);
     }
 
+    public static void SendCtrlZ()
+    {
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        keybd_event(0x5A, 0, 0, UIntPtr.Zero);
+        keybd_event(0x5A, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
+    }
+
     public static bool ForceForegroundWindow(IntPtr hWnd)
     {
         ShowWindow(hWnd, 5);
@@ -144,6 +163,32 @@ public static class SafeOpsOwnedInputNative
 }
 "@
 
+function Get-WindowText {
+    param([IntPtr]$Window)
+
+    $builder = [System.Text.StringBuilder]::new(512)
+    [void][SafeOpsOwnedInputNative]::GetWindowText($Window, $builder, $builder.Capacity)
+    return $builder.ToString()
+}
+
+function Find-TopLevelWindowByTitle {
+    param([string]$Title)
+
+    $script:SafeOpsOwnedInputFoundWindow = [IntPtr]::Zero
+    [void][SafeOpsOwnedInputNative]::EnumWindows([SafeOpsOwnedInputNative+EnumWindowsProc]{
+        param([IntPtr]$hWnd, [IntPtr]$lParam)
+
+        if ([SafeOpsOwnedInputNative]::IsWindowVisible($hWnd) -and (Get-WindowText -Window $hWnd) -eq $Title) {
+            $script:SafeOpsOwnedInputFoundWindow = $hWnd
+            return $false
+        }
+
+        return $true
+    }, [IntPtr]::Zero)
+
+    return $script:SafeOpsOwnedInputFoundWindow
+}
+
 function Start-SafeOpsTray {
     param(
         [string]$Exe,
@@ -152,11 +197,12 @@ function Start-SafeOpsTray {
     )
 
     $start = [System.Diagnostics.ProcessStartInfo]::new($Exe)
-    $start.Arguments = "--owned-input-tray-ui"
+    $start.Arguments = "--tray-ui"
     $start.UseShellExecute = $false
     $start.Environment["SAFEOPS_APPDATA_ROOT"] = $AppDataRoot
     $start.Environment["SAFEOPS_INSTANCE_SUFFIX"] = $InstanceSuffix
     $start.Environment["SAFEOPS_OWNED_INPUT_TRACE"] = (Join-Path (Split-Path -Parent $AppDataRoot) "owned-input-trace.log")
+    $start.Environment["SAFEOPS_CTRLZ_TRACE"] = (Join-Path (Split-Path -Parent $AppDataRoot) "ctrlz-trace.log")
     return [System.Diagnostics.Process]::Start($start)
 }
 
@@ -187,6 +233,41 @@ function Wait-ForExplorerWindow {
     return [IntPtr]::Zero
 }
 
+function Wait-ForExplorerSelection {
+    param(
+        [string]$Path,
+        [int]$TimeoutSeconds = 20
+    )
+
+    $folder = Split-Path -Parent $Path
+    $expectedPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $shell = New-Object -ComObject Shell.Application
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        foreach ($window in $shell.Windows()) {
+            try {
+                $windowFolder = [System.IO.Path]::GetFullPath([string]$window.Document.Folder.Self.Path).TrimEnd('\')
+                if (-not $windowFolder.Equals([System.IO.Path]::GetFullPath($folder).TrimEnd('\'), [System.StringComparison]::OrdinalIgnoreCase)) {
+                    continue
+                }
+
+                foreach ($item in $window.Document.SelectedItems()) {
+                    $selectedPath = [System.IO.Path]::GetFullPath([string]$item.Path).TrimEnd('\')
+                    if ($selectedPath.Equals($expectedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        return [IntPtr]([int64]$window.HWND)
+                    }
+                }
+            }
+            catch {
+            }
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    return [IntPtr]::Zero
+}
+
 function Wait-ForSafeOpsPrompt {
     param([int]$TimeoutSeconds = 15)
 
@@ -197,7 +278,7 @@ function Wait-ForSafeOpsPrompt {
             [System.Windows.Automation.AutomationElement]::NameProperty,
             "SafeOps")
         $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-        if ($window -ne $null) {
+        if ($window -ne $null -and (Test-SafeOpsPromptWindow -Dialog $window)) {
             return $window
         }
 
@@ -207,7 +288,7 @@ function Wait-ForSafeOpsPrompt {
     return $null
 }
 
-function Invoke-DialogOk {
+function Test-SafeOpsPromptWindow {
     param([System.Windows.Automation.AutomationElement]$Dialog)
 
     $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
@@ -215,7 +296,39 @@ function Invoke-DialogOk {
         [System.Windows.Automation.ControlType]::Button)
     $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
     foreach ($button in $buttons) {
+        if ($button.Current.AutomationId -in @("1", "6") -or $button.Current.Name -in @("OK", "Yes")) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+function Invoke-DialogOk {
+    param([System.Windows.Automation.AutomationElement]$Dialog)
+
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    $buttonNames = @()
+    foreach ($button in $buttons) {
+        $buttonNames += "$($button.Current.Name)/$($button.Current.AutomationId)"
+    }
+
+    Write-LiveLog "SafeOps prompt buttons: $($buttonNames -join ', ')"
+    foreach ($button in $buttons) {
+        if ($button.Current.AutomationId -in @("1", "6")) {
+            Write-LiveLog "Invoking SafeOps prompt button by id: $($button.Current.Name)/$($button.Current.AutomationId)"
+            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $pattern.Invoke()
+            return
+        }
+    }
+
+    foreach ($button in $buttons) {
         if ($button.Current.Name -in @("OK", "Yes", "Delete", "Move", "Copy", "Rename")) {
+            Write-LiveLog "Invoking SafeOps prompt button by name: $($button.Current.Name)/$($button.Current.AutomationId)"
             $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
             $pattern.Invoke()
             return
@@ -224,13 +337,14 @@ function Invoke-DialogOk {
 
     foreach ($button in $buttons) {
         if ($button.Current.Name -notin @("Cancel", "No")) {
+            Write-LiveLog "Invoking SafeOps prompt fallback button: $($button.Current.Name)/$($button.Current.AutomationId)"
             $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
             $pattern.Invoke()
             return
         }
     }
 
-    throw "SafeOps prompt did not contain an affirmative button."
+    throw "SafeOps prompt did not contain an affirmative button. Buttons: $($buttonNames -join ', ')"
 }
 
 function Wait-ForNamedWindow {
@@ -248,6 +362,14 @@ function Wait-ForNamedWindow {
         $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
         if ($window -ne $null) {
             return $window
+        }
+
+        $nativeWindow = Find-TopLevelWindowByTitle -Title $Name
+        if ($nativeWindow -ne [IntPtr]::Zero) {
+            $element = [System.Windows.Automation.AutomationElement]::FromHandle($nativeWindow)
+            if ($element -ne $null) {
+                return $element
+            }
         }
 
         Start-Sleep -Milliseconds 250
@@ -288,17 +410,60 @@ function Invoke-RenameDialog {
     throw "SafeOps rename dialog did not contain a Rename button."
 }
 
+function Get-DialogText {
+    param([System.Windows.Automation.AutomationElement]$Dialog)
+
+    $textCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Text)
+    $texts = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $textCondition)
+    $values = New-Object System.Collections.Generic.List[string]
+    foreach ($text in $texts) {
+        if (-not [string]::IsNullOrWhiteSpace($text.Current.Name)) {
+            $values.Add($text.Current.Name)
+        }
+    }
+
+    return ($values -join "`n")
+}
+
+function Invoke-CtrlZReject {
+    param([System.Windows.Automation.AutomationElement]$Dialog)
+
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    foreach ($button in $buttons) {
+        if ($button.Current.Name -eq "Reject SafeOps Ctrl+Z undo" -or $button.Current.Name -eq "Reject") {
+            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $pattern.Invoke()
+            return
+        }
+    }
+
+    throw "SafeOps Ctrl+Z dialog did not contain a Reject button."
+}
+
 function Focus-ExplorerSelection {
     param([string]$Path)
 
     $folder = Split-Path -Parent $Path
     Start-Process explorer.exe -ArgumentList "/select,`"$Path`""
-    $window = Wait-ForExplorerWindow -Folder $folder
+    $window = Wait-ForExplorerSelection -Path $Path
     if ($window -eq [IntPtr]::Zero) {
-        throw "Could not find live File Explorer window for $folder"
+        throw "Could not find live File Explorer window with selected path $Path"
     }
 
-    if (-not [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)) {
+    $focused = $false
+    for ($i = 0; $i -lt 8 -and -not $focused; $i++) {
+        $focused = [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)
+        if (-not $focused) {
+            Start-Sleep -Milliseconds 250
+        }
+    }
+
+    if (-not $focused) {
         throw "Could not focus Explorer window $window"
     }
 
@@ -315,7 +480,15 @@ function Focus-ExplorerFolder {
         throw "Could not find live File Explorer window for $Folder"
     }
 
-    if (-not [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)) {
+    $focused = $false
+    for ($i = 0; $i -lt 8 -and -not $focused; $i++) {
+        $focused = [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)
+        if (-not $focused) {
+            Start-Sleep -Milliseconds 250
+        }
+    }
+
+    if (-not $focused) {
         throw "Could not focus Explorer window $window"
     }
 
@@ -431,6 +604,7 @@ $instanceSuffix = ".LiveOwnedInput." + [guid]::NewGuid().ToString("N")
 $logPath = Join-Path $testRoot "live-owned-input.log"
 $externalLogRoot = $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT
 $tracePath = Join-Path $testRoot "owned-input-trace.log"
+$ctrlZTracePath = Join-Path $testRoot "ctrlz-trace.log"
 $tray = $null
 $passed = $false
 
@@ -541,6 +715,21 @@ try {
         throw "SafeOps-owned Explorer rename did not rename exactly from $renameSource to $renameDestination"
     }
 
+    Write-LiveLog "Proving Explorer Ctrl+Z prompt after normal owned Explorer operations."
+    Focus-ExplorerFolder -Folder $sourceRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlZ()
+    $ctrlZDialog = Wait-ForNamedWindow -Name "SafeOps Ctrl+Z"
+    if ($ctrlZDialog -eq $null) {
+        throw "Explorer Ctrl+Z did not show the SafeOps Ctrl+Z dialog after owned Explorer operations."
+    }
+
+    $ctrlZText = Get-DialogText -Dialog $ctrlZDialog
+    if ($ctrlZText -notmatch "Rename" -or $ctrlZText -notmatch [regex]::Escape((Split-Path -Leaf $renameDestination))) {
+        throw "SafeOps Ctrl+Z dialog did not identify the latest owned rename. Dialog text: $ctrlZText"
+    }
+
+    Invoke-CtrlZReject -Dialog $ctrlZDialog
+
     Stop-LiveTray -Process $tray
 
     Write-LiveLog "Checking SafeOps history."
@@ -581,6 +770,9 @@ finally {
                 Copy-Item -LiteralPath $logPath -Destination (Join-Path $externalLogRoot "live-owned-input.log") -Force -ErrorAction SilentlyContinue
                 if (Test-Path -LiteralPath $tracePath) {
                     Copy-Item -LiteralPath $tracePath -Destination (Join-Path $externalLogRoot "owned-input-trace.log") -Force -ErrorAction SilentlyContinue
+                }
+                if (Test-Path -LiteralPath $ctrlZTracePath) {
+                    Copy-Item -LiteralPath $ctrlZTracePath -Destination (Join-Path $externalLogRoot "ctrlz-trace.log") -Force -ErrorAction SilentlyContinue
                 }
             }
             catch {

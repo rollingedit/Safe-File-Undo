@@ -15,6 +15,7 @@ namespace SafeOps.Desktop;
 public sealed class ExplorerOwnedInputBridge : IDisposable
 {
     private const string TracePathEnvironmentVariable = "SAFEOPS_OWNED_INPUT_TRACE";
+    private const string SafeOpsDropEffectFormat = "SafeOps Preferred DropEffect";
     private const int WhKeyboardLl = 13;
     private const int WhMouseLl = 14;
     private const int WmKeyDown = 0x0100;
@@ -576,6 +577,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         paths.AddRange(selected);
         var data = new System.Windows.DataObject();
         data.SetFileDropList(paths);
+        data.SetData(SafeOpsDropEffectFormat, move ? "move" : "copy");
         data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(move ? 2 : 1)));
         WpfClipboard.SetDataObject(data, copy: true);
         return true;
@@ -603,6 +605,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         bool move = ClipboardPrefersMove();
         string verb = move ? "move" : "copy";
+        Trace($"paste effect={(move ? "move" : "copy")}");
         string summary = BuildSummary($"{(move ? "Move" : "Copy")} with SafeOps?", sources, context.FolderPath);
         if (!Confirm(summary))
         {
@@ -710,6 +713,12 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     {
         try
         {
+            object? safeOpsEffect = WpfClipboard.GetData(SafeOpsDropEffectFormat);
+            if (safeOpsEffect is string effectText)
+            {
+                return string.Equals(effectText, "move", StringComparison.OrdinalIgnoreCase);
+            }
+
             object? data = WpfClipboard.GetData("Preferred DropEffect");
             byte[]? bytes = data switch
             {

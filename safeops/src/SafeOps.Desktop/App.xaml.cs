@@ -1,5 +1,7 @@
 using System.IO;
 using System.Windows;
+using SafeOps.Core;
+using SafeOps.Storage;
 
 namespace SafeOps.Desktop;
 
@@ -51,6 +53,41 @@ public partial class App : System.Windows.Application
             {
                 SafeOps.Desktop.MainWindow.ReadExplorerManifest(manifestPath, consume: true);
                 Shutdown(File.Exists(manifestPath) ? 1 : 0);
+            }
+            catch
+            {
+                Shutdown(1);
+            }
+
+            return;
+        }
+
+        if (e.Args is ["--self-test-notification-ui"])
+        {
+            try
+            {
+                string root = Path.Combine(Path.GetTempPath(), "SafeOps.DesktopNotificationSmoke", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(root);
+                var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+                database.Migrate();
+                var transactions = new SqliteTransactionRepository(database);
+                Guid transactionId = Guid.NewGuid();
+                DateTimeOffset now = DateTimeOffset.UtcNow;
+                transactions.Upsert(new TransactionRecord(
+                    transactionId,
+                    now,
+                    now,
+                    OperationType.Copy,
+                    TransactionStatus.Completed,
+                    UndoStatus.Available,
+                    """{"text":"Desktop notification view"}"""));
+
+                var window = new MainWindow(
+                    SafeOpsWorkspace.Open(root),
+                    ["--handle-notification", $"safeops://transaction/{transactionId:D}"]);
+                bool passed = window.IsTransactionSelectedForSelfTest(transactionId);
+                window.Close();
+                Shutdown(passed ? 0 : 1);
             }
             catch
             {

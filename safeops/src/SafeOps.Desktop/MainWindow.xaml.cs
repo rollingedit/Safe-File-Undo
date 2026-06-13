@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 using SafeOps.Core;
+using SafeOps.Notifications;
 using Win32OpenFileDialog = Microsoft.Win32.OpenFileDialog;
 using WpfBrushes = System.Windows.Media.Brushes;
 using WpfClipboard = System.Windows.Clipboard;
@@ -22,6 +23,7 @@ public partial class MainWindow : Window
     private readonly SafeOpsWorkspace _workspace;
     private readonly string[] _startupArgs;
     private IReadOnlyList<TransactionRow> _historyRows = [];
+    private Guid? _pendingNotificationUndo;
 
     public MainWindow(SafeOpsWorkspace workspace, string[] startupArgs)
     {
@@ -29,8 +31,9 @@ public partial class MainWindow : Window
         _startupArgs = startupArgs;
         InitializeComponent();
         Closed += (_, _) => _workspace.Dispose();
-        ApplyStartupArgs();
+        Loaded += MainWindow_Loaded;
         RefreshAll();
+        ApplyStartupArgs();
     }
 
     private void ApplyStartupArgs()
@@ -49,7 +52,51 @@ public partial class MainWindow : Window
             string manifest = _startupArgs[2];
             SourcePathText.Text = string.Join("; ", ReadExplorerManifest(manifest, consume: true));
             MainTabs.SelectedIndex = 1;
+            return;
         }
+
+        if (_startupArgs.Length == 2 &&
+            string.Equals(_startupArgs[0], "--handle-notification", StringComparison.Ordinal))
+        {
+            ApplyNotificationRoute(_startupArgs[1]);
+        }
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        if (_pendingNotificationUndo is Guid transactionId)
+        {
+            _pendingNotificationUndo = null;
+            await RunNotificationUndoAsync(transactionId);
+        }
+    }
+
+    private void ApplyNotificationRoute(string routeText)
+    {
+        MainTabs.SelectedIndex = 2;
+        if (!SafeOpsNotificationRouteParser.TryParse(routeText, out NotificationRoute route))
+        {
+            TransactionDetailText.Text = "SafeOps notification action was not recognized.";
+            return;
+        }
+
+        SelectTransaction(route.TransactionId);
+        if (route.Kind == NotificationRouteKind.Undo)
+        {
+            _pendingNotificationUndo = route.TransactionId;
+            TransactionDetailText.Text = $"SafeOps undo requested for transaction {route.TransactionId:D}.";
+        }
+    }
+
+    private async Task RunNotificationUndoAsync(Guid transactionId)
+    {
+        BrokerResult result = await RunBrokerWithProgressAsync(
+            ["--undo", transactionId.ToString("D")],
+            "Running SafeOps undo",
+            $"SafeOps is undoing transaction {transactionId:D}.");
+        RefreshAll();
+        SelectTransaction(transactionId);
+        TransactionDetailText.Text = FormatBrokerResult(result) + Environment.NewLine + TransactionDetailText.Text;
     }
 
     public static IReadOnlyList<string> ReadExplorerManifest(string manifestPath, bool consume)
@@ -63,6 +110,14 @@ public partial class MainWindow : Window
         }
 
         return paths;
+    }
+
+    internal bool IsTransactionSelectedForSelfTest(Guid transactionId)
+    {
+        return MainTabs.SelectedIndex == 2 &&
+            HistoryList.SelectedItem is TransactionRow row &&
+            row.Id == transactionId &&
+            TransactionDetailText.Text.Contains($"Transaction: {transactionId:D}", StringComparison.Ordinal);
     }
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => RefreshAll();
@@ -138,6 +193,20 @@ public partial class MainWindow : Window
         {
             TransactionDetailText.Text = _workspace.GetTransactionDetail(row.Id);
         }
+    }
+
+    private void SelectTransaction(Guid transactionId)
+    {
+        TransactionRow? row = _historyRows.FirstOrDefault(candidate => candidate.Id == transactionId);
+        if (row is null)
+        {
+            TransactionDetailText.Text = $"SafeOps transaction was not found: {transactionId:D}";
+            return;
+        }
+
+        HistoryList.SelectedItem = row;
+        HistoryList.ScrollIntoView(row);
+        TransactionDetailText.Text = _workspace.GetTransactionDetail(transactionId);
     }
 
     private void CopyDetailButton_Click(object sender, RoutedEventArgs e)

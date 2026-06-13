@@ -24,6 +24,6 @@ New-Item -ItemType Directory -Path $defaultIconRoot -Force | Out-Null
 New-ItemProperty -Path $protocolRoot -Name "(default)" -Value "URL:SafeOps" -PropertyType String -Force | Out-Null
 New-ItemProperty -Path $protocolRoot -Name "URL Protocol" -Value "" -PropertyType String -Force | Out-Null
 New-ItemProperty -Path $defaultIconRoot -Name "(default)" -Value "`"$safeOpsExePath`",0" -PropertyType String -Force | Out-Null
-New-ItemProperty -Path $commandRoot -Name "(default)" -Value "`"$safeOpsExePath`" --handle-notification `"%1`"" -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $commandRoot -Name "(default)" -Value "`"$safeOpsExePath`" --ui --handle-notification `"%1`"" -PropertyType String -Force | Out-Null
 
 Write-Host "SafeOps protocol registration updated."

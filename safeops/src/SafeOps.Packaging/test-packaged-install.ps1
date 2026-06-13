@@ -111,6 +111,7 @@ try {
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-desktop")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui")
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-notification-ui")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
     $desktopActivationManifest = Join-Path $testRoot "desktop-explorer-selection.txt"
     Set-Content -Path $desktopActivationManifest -Value @("C:\Temp\desktop-ui.txt")
@@ -138,7 +139,7 @@ try {
     Assert-RegistryValue -Path $protocolRoot -Name "(default)" -Expected "URL:SafeOps"
     Assert-RegistryValue -Path $protocolRoot -Name "URL Protocol" -Expected ""
     Assert-RegistryValue -Path (Join-Path $protocolRoot "DefaultIcon") -Name "(default)" -Expected "`"$installedExe`",0"
-    Assert-RegistryValue -Path (Join-Path $protocolRoot "shell\open\command") -Name "(default)" -Expected "`"$installedExe`" --handle-notification `"%1`""
+    Assert-RegistryValue -Path (Join-Path $protocolRoot "shell\open\command") -Name "(default)" -Expected "`"$installedExe`" --ui --handle-notification `"%1`""
 
     Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedExe`" --ui --tray-ui"
 

@@ -199,6 +199,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
     Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-desktop }
     Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
+    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-notification-ui }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }

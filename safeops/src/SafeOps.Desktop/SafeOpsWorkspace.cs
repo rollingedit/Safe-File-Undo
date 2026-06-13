@@ -44,6 +44,8 @@ public sealed class SafeOpsWorkspace : IDisposable
         return new SafeOpsWorkspace(root);
     }
 
+    public static SafeOpsWorkspace Open(string root) => new(root);
+
     public IReadOnlyList<HealthCheckResult> RunHealth()
     {
         return new SafeOpsHealthChecker(_database, _healthEvents, _transactions, PayloadRoot).Run(DateTimeOffset.UtcNow);

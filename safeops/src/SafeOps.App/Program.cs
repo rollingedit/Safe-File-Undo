@@ -525,7 +525,7 @@ if (args is ["--self-test-integration-repair"])
         AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}\InprocServer32", "", shellDll);
         AssertRegistryValue(classesRoot + $@"\*\shell\SafeOps", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + $@"\Directory\shell\SafeOps", "SafeOpsExe", exe);
-        AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --handle-notification \"%1\"");
+        AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
         AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --tray-background");
     }
     finally

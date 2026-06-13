@@ -97,7 +97,7 @@ internal static class WindowsIntegrationRepair
 
         using RegistryKey command = protocolRoot.CreateSubKey(@"shell\open\command", writable: true)
             ?? throw new InvalidOperationException("SafeOps could not open protocol command registry key.");
-        command.SetValue("", $"\"{safeOpsExe}\" --handle-notification \"%1\"", RegistryValueKind.String);
+        command.SetValue("", $"\"{safeOpsExe}\" --ui --handle-notification \"%1\"", RegistryValueKind.String);
     }
 
     [SupportedOSPlatform("windows")]

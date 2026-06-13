@@ -595,6 +595,8 @@ $sourceRoot = Join-Path $testRoot "Source"
 $destinationRoot = Join-Path $testRoot "Destination"
 $copySource = Join-Path $sourceRoot "copy-source.txt"
 $copyDestination = Join-Path $destinationRoot "copy-source.txt"
+$overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
+$overwriteDestination = Join-Path $destinationRoot "overwrite-source.txt"
 $moveSource = Join-Path $sourceRoot "move-source.txt"
 $moveDestination = Join-Path $destinationRoot "move-source.txt"
 $deleteSource = Join-Path $sourceRoot "delete-source.txt"
@@ -619,6 +621,8 @@ try {
     New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
     Set-Content -LiteralPath $copySource -Value "SafeOps live owned input copy validation"
+    Set-Content -LiteralPath $overwriteSource -Value "SafeOps live owned input overwrite replacement"
+    Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
     Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
     Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
     Set-Content -LiteralPath $renameSource -Value "SafeOps live owned input rename validation"
@@ -652,6 +656,29 @@ try {
 
     if (-not (Test-Path -LiteralPath $copyDestination)) {
         throw "SafeOps-owned Explorer Ctrl+V did not create copied file: $copyDestination"
+    }
+
+    Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V overwrite ownership."
+    Focus-ExplorerSelection -Path $overwriteSource | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlC()
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer Ctrl+V overwrite did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "SafeOps live owned input overwrite replacement")) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "SafeOps live owned input overwrite replacement") {
+        throw "SafeOps-owned Explorer overwrite did not replace destination content: $overwriteDestination"
     }
 
     Write-LiveLog "Proving Explorer Ctrl+X then Ctrl+V move ownership."
@@ -740,9 +767,13 @@ try {
         }
     }
 
+    if ($history -notmatch [regex]::Escape((Split-Path -Leaf $overwriteDestination))) {
+        throw "SafeOps history did not show the overwrite target. History: $history"
+    }
+
     $undoAvailableCount = ([regex]::Matches($history, "Undo:\s*Available")).Count
-    if ($undoAvailableCount -lt 4) {
-        throw "SafeOps history did not show undo available for all four operations. History: $history"
+    if ($undoAvailableCount -lt 5) {
+        throw "SafeOps history did not show undo available for all five operations. History: $history"
     }
 
     $passed = $true

@@ -16,11 +16,10 @@ The transaction engine is the source of truth for exact undo. Native Explorer un
 
 ## Pending Native Components
 
-- Asynchronous progress UI.
-- Final installer/signing.
-- Live Explorer validation.
-- Windows Sandbox release validation.
+- Production signing with a trusted certificate or PFX.
+- Signed sparse package Explorer click validation.
+- Signed Windows Sandbox release validation.
 
-The native shell extension currently builds as a DLL and exports COM entry points. Developer registration and package scripts are present; final signed installer registration and live Explorer validation remain open.
+The native shell extension builds as a DLL and exports COM entry points. Developer registration scripts, packaged installer fallback scripts, sparse package generation, and release validation scripts are present. Final signed Explorer validation remains open until a trusted production certificate or PFX is supplied.
 
 See `platform.md` for target Windows, .NET, SQLite, C++20, and UI stack constraints.

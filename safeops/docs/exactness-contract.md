@@ -18,5 +18,6 @@ The managed filesystem layer currently implements:
 - Safe move and rename with undo blocking when the source path is occupied or the destination changed.
 - Safe copy with undo deleting only the created copy.
 - Safe copy-overwrite and replace with the overwritten destination preserved in payload storage.
+- Folder merge with explicit item planning, payload preservation for overwrites, and reverse-order undo.
 
-These operations are covered by real temp-directory tests. They are not yet wired to the final Explorer UI or installer.
+These operations are covered by real temp-directory tests, journaled operation tests, CLI smoke commands, desktop UI broker smoke paths, and packaged install validation. Explorer right-click entry visibility and click-through require the signed sparse package release validation path.

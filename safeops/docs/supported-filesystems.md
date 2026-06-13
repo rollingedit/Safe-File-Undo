@@ -8,13 +8,12 @@ Network share paths are rejected for exact undo because SafeOps cannot guarantee
 
 Relative, missing, virtual, ZIP-folder, network-share, and offline cloud-placeholder paths are rejected for exact undo.
 
-## Planned Support
+## Implemented Local Support
 
 - Local NTFS/ReFS files and folders.
 - Long paths.
 - Unicode paths.
 - Hidden and read-only files when permissions allow.
-- Reparse points handled as the reparse point itself by default.
 
 ## Blocks
 

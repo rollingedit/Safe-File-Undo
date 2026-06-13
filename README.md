@@ -16,21 +16,22 @@ Every SafeOps operation must be one of:
 
 ## Current Developer Status
 
-This repository currently contains the managed foundation:
+This repository currently contains the SafeOps developer build:
 
 - Core transaction and undo state contracts.
 - SQLite schema, migration bootstrap, transaction storage, and transaction step storage.
-- Real filesystem implementations for safe delete, move, rename, copy, and replace.
+- Real filesystem implementations for safe delete, move, rename, copy, replace, and folder merge.
 - Developer CLI commands for SafeOps-owned delete, move, copy, replace, rename, and folder-merge operations.
-- Native Explorer command handler and developer shell registration tooling.
-- Developer package install/uninstall scripts with per-user Explorer and startup registration.
-- Notification request contracts for operation completion, Undo, and View actions.
+- Native Explorer command handler, sparse package manifest generation, and developer shell registration tooling.
+- Release-named per-user installer fallback plus developer install/uninstall scripts with Explorer, protocol, startup, and shortcut registration.
+- Notification request contracts, Windows toast delivery, and Undo/View activation routing.
 - WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, repair, and tray/status surfaces.
+- Windows application restart/recovery registration and operation recovery handling for interrupted journaled work.
 - Documented Windows 11 x64, .NET, SQLite, C++20, and UI platform constraints.
-- Tests covering core state, storage, and real temp-directory filesystem operations.
-- A developer smoke command for real file-operation execution.
+- Tests covering core state, storage, notifications, recovery, UI smoke paths, package install/uninstall, and real temp-directory filesystem operations.
+- Full verification gate at `safeops/tools/build/verify.ps1`.
 
-The final signed installer, production signing, live Explorer validation, and Windows Sandbox release validation are not complete yet.
+The remaining release gates are production signing with a trusted certificate/PFX, signed sparse package Explorer click validation, and final signed Windows Sandbox release validation.
 
 ## Build and Test
 

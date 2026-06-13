@@ -1,7 +1,9 @@
 # Uninstall
 
-Final uninstall behavior must remove Explorer integration and startup registration cleanly.
+Uninstall behavior must remove Explorer integration, protocol registration, startup registration, and Start Menu shortcuts cleanly.
 
-The developer package includes `tools/uninstall-dev.ps1`, which removes development Explorer registration, removes development startup registration, and deletes the developer install root unless `-KeepFiles` is supplied. The automated packaged install test validates this cleanup in a temporary install root and isolated HKCU registry sandbox.
+The developer package includes `tools/uninstall-dev.ps1`, which removes development Explorer registration, protocol registration, startup registration, and the developer install root unless `-KeepFiles` is supplied.
 
-Restore payload data policy is not finalized in the current managed implementation. The final installer must clearly explain whether restore data is kept, expired, or removed during uninstall.
+The release-named installer fallback includes `tools/uninstall.ps1`, which removes the per-user Explorer integration, protocol registration, startup registration, Start Menu shortcut, installed AppX sparse package identity when present, and install root. The automated packaged install test validates cleanup in a temporary install root and isolated HKCU registry sandbox.
+
+Transaction databases and payload data live outside the app install root by default. Uninstall scripts remove the app integration and binaries, but do not remove external transaction data roots.

@@ -25,7 +25,9 @@ if (-not (Test-Path $ShellDll)) {
     throw "Shell extension DLL was not found: $ShellDll. Run safeops/tools/build/verify.ps1 first."
 }
 
-New-Item -Path $RegistryRoot -Force | Out-Null
+if (-not (Test-Path -LiteralPath $RegistryRoot)) {
+    New-Item -Path $RegistryRoot -Force | Out-Null
+}
 $clsidRoot = Join-Path $RegistryRoot "CLSID\$clsid"
 $inproc = Join-Path $clsidRoot "InprocServer32"
 

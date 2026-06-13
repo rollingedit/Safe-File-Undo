@@ -56,46 +56,6 @@ function Restore-RegistryKeys {
     }
 }
 
-function Wait-ForCondition {
-    param(
-        [Parameter(Mandatory)]
-        [scriptblock]$Condition,
-
-        [int]$TimeoutSeconds = 20,
-
-        [int]$DelayMilliseconds = 250
-    )
-
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while ((Get-Date) -lt $deadline) {
-        $result = $null
-        try {
-            $result = & $Condition
-        }
-        catch [System.Runtime.InteropServices.COMException] {
-            $result = $null
-        }
-
-        if ($result) {
-            return $result
-        }
-
-        Start-Sleep -Milliseconds $DelayMilliseconds
-    }
-
-    return $null
-}
-
-function Find-SafeOpsMenuItem {
-    $root = [System.Windows.Automation.AutomationElement]::RootElement
-    $condition = New-Object System.Windows.Automation.PropertyCondition(
-        [System.Windows.Automation.AutomationElement]::NameProperty,
-        "SafeOps..."
-    )
-
-    return $root.FindFirst([System.Windows.Automation.TreeScope]::Subtree, $condition)
-}
-
 if (-not (Test-Path $installScript)) {
     throw "Packaged installer script was not found: $installScript"
 }
@@ -103,11 +63,6 @@ if (-not (Test-Path $installScript)) {
 if (-not (Test-Path $uninstallScript)) {
     throw "Packaged uninstaller script was not found: $uninstallScript"
 }
-
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName Microsoft.VisualBasic
-Add-Type -AssemblyName UIAutomationClient
-Add-Type -AssemblyName UIAutomationTypes
 
 Backup-RegistryKeys
 try {
@@ -140,56 +95,86 @@ try {
         $beforeManifests = @(Get-ChildItem -Path $manifestRoot -Filter *.txt -File | Select-Object -ExpandProperty FullName)
     }
 
-    $explorer = Start-Process explorer.exe -ArgumentList "/select,`"$testFile`"" -PassThru
+    $beforeListPath = Join-Path $testRoot "before-manifests.txt"
+    Set-Content -Path $beforeListPath -Value $beforeManifests
+    $verbScript = Join-Path $testRoot "invoke-safeops-verb.ps1"
+    Set-Content -Path $verbScript -Value @'
+param(
+    [Parameter(Mandatory)]
+    [string]$TestRoot,
+
+    [Parameter(Mandatory)]
+    [string]$FileName,
+
+    [Parameter(Mandatory)]
+    [string]$ManifestRoot,
+
+    [Parameter(Mandatory)]
+    [string]$BeforeManifestList
+)
+
+$ErrorActionPreference = "Stop"
+
+$beforeManifests = @()
+if (Test-Path $BeforeManifestList) {
+    $beforeManifests = @(Get-Content -Path $BeforeManifestList)
+}
+
+$shell = New-Object -ComObject Shell.Application
+$folder = $shell.Namespace($TestRoot)
+if (-not $folder) {
+    throw "Shell.Application could not open test folder: $TestRoot"
+}
+
+$item = $folder.ParseName($FileName)
+if (-not $item) {
+    throw "Shell.Application could not find test file: $FileName"
+}
+
+$verbs = @($item.Verbs())
+$safeOpsVerb = $verbs |
+    Where-Object { (($_.Name -replace '&', '').Trim()) -like 'SafeOps*' } |
+    Select-Object -First 1
+
+if (-not $safeOpsVerb) {
+    $verbNames = ($verbs | ForEach-Object { "[$($_.Name)]" }) -join ", "
+    throw "SafeOps shell verb was not exposed. Verbs: $verbNames"
+}
+
+$safeOpsVerb.DoIt()
+
+$deadline = (Get-Date).AddSeconds(30)
+while ((Get-Date) -lt $deadline) {
+    $safeOpsProcess = Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue
+    $afterManifests = @()
+    if (Test-Path $ManifestRoot) {
+        $afterManifests = @(Get-ChildItem -Path $ManifestRoot -Filter *.txt -File | Select-Object -ExpandProperty FullName)
+    }
+
+    $newManifest = $afterManifests | Where-Object { $beforeManifests -notcontains $_ } | Select-Object -First 1
+    if ($safeOpsProcess -and -not $newManifest) {
+        return
+    }
+
+    Start-Sleep -Milliseconds 500
+}
+
+throw "SafeOps shell verb did not launch SafeOps and consume the selection manifest."
+'@
+
     try {
-        Start-Sleep -Seconds 3
-        [Microsoft.VisualBasic.Interaction]::AppActivate((Split-Path -Leaf $testRoot)) | Out-Null
-        Start-Sleep -Milliseconds 500
-
-        $ready = Wait-ForCondition -TimeoutSeconds 20 -Condition {
-            [System.Windows.Forms.SendKeys]::SendWait("+{F10}")
-            Start-Sleep -Milliseconds 500
-            $menuItem = Find-SafeOpsMenuItem
-            if (-not $menuItem) {
-                [System.Windows.Forms.SendKeys]::SendWait("{APPS}")
-                Start-Sleep -Milliseconds 500
-                $menuItem = Find-SafeOpsMenuItem
-            }
-
-            $menuItem
-        }
-
-        if (-not $ready) {
-            throw "SafeOps Explorer context menu item did not appear."
-        }
-
-        $pattern = $ready.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-        $pattern.Invoke()
-
-        $consumed = Wait-ForCondition -TimeoutSeconds 30 -Condition {
-            $safeOpsProcess = Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue
-            $afterManifests = @()
-            if (Test-Path $manifestRoot) {
-                $afterManifests = @(Get-ChildItem -Path $manifestRoot -Filter *.txt -File | Select-Object -ExpandProperty FullName)
-            }
-
-            $newManifest = $afterManifests | Where-Object { $beforeManifests -notcontains $_ } | Select-Object -First 1
-            if ($safeOpsProcess -and -not $newManifest) {
-                return $true
-            }
-
-            return $false
-        }
-
-        if (-not $consumed) {
-            throw "SafeOps Explorer click did not launch SafeOps and consume the selection manifest."
+        $testFileName = Split-Path -Leaf $testFile
+        & powershell -NoProfile -ExecutionPolicy Bypass -File $verbScript `
+            -TestRoot $testRoot `
+            -FileName $testFileName `
+            -ManifestRoot $manifestRoot `
+            -BeforeManifestList $beforeListPath
+        if ($LASTEXITCODE -ne 0) {
+            throw "SafeOps Explorer shell verb validation failed with exit code $LASTEXITCODE."
         }
     }
     finally {
         Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Stop-Process -Force
-        if ($explorer -and -not $explorer.HasExited) {
-            $explorer.CloseMainWindow() | Out-Null
-        }
         Start-Process explorer.exe
     }
 

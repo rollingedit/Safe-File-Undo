@@ -9,29 +9,29 @@ The repository requires .NET SDK `10.0.301` or a compatible .NET 10 feature-band
 Run:
 
 ```powershell
-dotnet build safeops/SafeOps.sln
-dotnet test safeops/SafeOps.sln --no-build
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-operations
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-delete
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-move-rename
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-copy-replace
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-folder-merge
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-retention-sweep
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-launch
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray-background
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-explorer-chooser
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-toast
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-restart
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-recovery
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-integration-repair
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-operation-recovery
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
-dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop-layout
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --ui --self-test-notification-undo-ui
-dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --health
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 build safeops/SafeOps.sln
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 test safeops/SafeOps.sln --no-build
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-operations
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-delete
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-move-rename
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-copy-replace
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-cli-undo-folder-merge
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-retention-sweep
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-launch
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-tray-background
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-explorer-chooser
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-notification-actions
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-toast
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-restart
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-application-recovery
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-integration-repair
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-operation-recovery
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop-layout
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --ui --self-test-notification-undo-ui
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --health
 ```
 
 The smoke command creates a temporary directory and performs safe delete, move, rename, copy, and replace, then undoes each operation.

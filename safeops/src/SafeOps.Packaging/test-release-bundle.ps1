@@ -22,6 +22,12 @@ function Resolve-InputPath {
 
 $bundleFullPath = Resolve-InputPath $BundlePath
 $bundleChecksumPath = "$bundleFullPath.sha256"
+$testRoot = Join-Path $env:TEMP ("SafeOpsReleaseBundleTest-" + [guid]::NewGuid().ToString("N"))
+$extractRoot = Join-Path $testRoot "Extracted"
+$installRoot = Join-Path $testRoot "InstallRoot"
+$registryRoot = "HKCU:\Software\Classes\SafeOpsReleaseBundleTest-$([guid]::NewGuid().ToString("N"))"
+$startupRegistryRoot = "HKCU:\Software\SafeOpsReleaseBundleStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
+$startMenuProgramsRoot = Join-Path $testRoot "StartMenu"
 
 if (-not (Test-Path -LiteralPath $bundleChecksumPath)) {
     throw "Bundle checksum was not found: $bundleChecksumPath"
@@ -60,6 +66,57 @@ $requiredEntries = @(
 foreach ($entry in $requiredEntries) {
     if ($entries -notcontains $entry) {
         throw "Release bundle is missing required entry: $entry"
+    }
+}
+
+try {
+    New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
+    [System.IO.Compression.ZipFile]::ExtractToDirectory($bundleFullPath, $extractRoot)
+
+    $extractedPackageRoot = Join-Path $extractRoot "SafeOps-win-x64"
+    $installScript = Join-Path $extractedPackageRoot "tools\install.ps1"
+    $uninstallScript = Join-Path $extractedPackageRoot "tools\uninstall.ps1"
+    $safeOpsExe = Join-Path $installRoot "SafeOps.exe"
+
+    & $installScript `
+        -PackageRoot $extractedPackageRoot `
+        -InstallRoot $installRoot `
+        -RegistryRoot $registryRoot `
+        -StartupRegistryRoot $startupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -AllowUnsigned
+
+    if (-not (Test-Path -LiteralPath $safeOpsExe)) {
+        throw "Extracted release bundle installer did not copy SafeOps.exe to $installRoot"
+    }
+
+    & $safeOpsExe --self-test-launch
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installed SafeOps launch smoke failed with exit code $LASTEXITCODE."
+    }
+
+    & $uninstallScript `
+        -InstallRoot $installRoot `
+        -RegistryRoot $registryRoot `
+        -StartupRegistryRoot $startupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot
+
+    if (Test-Path -LiteralPath $installRoot) {
+        throw "Extracted release bundle uninstaller left install root behind: $installRoot"
+    }
+}
+finally {
+    if (Test-Path -LiteralPath $testRoot) {
+        Remove-Item -LiteralPath $testRoot -Recurse -Force
+    }
+
+    if (Test-Path $registryRoot) {
+        Remove-Item -Path $registryRoot -Recurse -Force
+    }
+
+    $startupRoot = Split-Path -Parent $startupRegistryRoot
+    if (Test-Path $startupRoot) {
+        Remove-Item -Path $startupRoot -Recurse -Force
     }
 }
 

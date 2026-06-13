@@ -1,6 +1,6 @@
 # SafeOps Architecture
 
-SafeOps is planned as a native Windows utility with a minimal Explorer command bridge and a managed transaction engine. The shell extension must only collect Explorer selections, write a manifest, signal or launch SafeOps, and return quickly.
+SafeOps is a native Windows utility with a minimal Explorer command bridge and a managed transaction engine. The shell extension must only collect Explorer selections, write a manifest, signal or launch SafeOps, and return quickly.
 
 The transaction engine is the source of truth for exact undo. Native Explorer undo is not inspected, modeled, or predicted.
 
@@ -21,5 +21,7 @@ The transaction engine is the source of truth for exact undo. Native Explorer un
 - Trusted-signed Windows Sandbox release validation, only if a certificate is supplied.
 
 The native shell extension builds as a DLL and exports COM entry points. Developer registration scripts, packaged installer fallback scripts, sparse package generation, and release validation scripts are present. The classic registered Shell verb path is covered by live validation. Trusted sparse package Explorer validation is optional unless a certificate is supplied.
+
+Desktop notification View and Undo routes are covered through the broker/UI path. The Undo route smoke creates a real transaction, launches the desktop with `safeops://undo/<transaction-id>`, runs undo through the desktop broker path, and verifies the transaction reaches `Undo: Undone`.
 
 See `platform.md` for target Windows, .NET, SQLite, C++20, and UI stack constraints.

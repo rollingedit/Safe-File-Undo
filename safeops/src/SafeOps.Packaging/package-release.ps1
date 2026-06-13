@@ -78,12 +78,16 @@ try {
         "Uninstall:",
         "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\uninstall.ps1",
         "",
+        "Remove app data as well:",
+        "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\uninstall.ps1 -RemoveData",
+        "",
         "Package checksum validation:",
         "The installer validates package contents against SHA256SUMS.txt before copying files.",
         "",
         "Notes:",
         "- This local release is self-contained for $Runtime.",
         "- It uses the no-paid-signing path and must be installed with -AllowUnsigned.",
+        "- Default uninstall removes app integration and binaries but preserves transaction and payload data.",
         "- SafeOps does not inspect or replace File Explorer Ctrl+Z.",
         "- Exact undo applies only to operations performed through SafeOps."
     )

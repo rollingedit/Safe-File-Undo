@@ -21,4 +21,4 @@ The managed filesystem layer currently implements:
 - Folder merge with explicit item planning, payload preservation for overwrites, and reverse-order undo.
 - Reparse points, symbolic links, and junctions are rejected for exact mode until explicit link handling is implemented.
 
-These operations are covered by real temp-directory tests, journaled operation tests, CLI smoke commands, desktop UI broker and layout smoke paths, packaged install validation, live classic Shell verb validation, and Windows Sandbox install/run/uninstall validation. Trusted sparse package Explorer validation is optional unless a certificate is supplied.
+These operations are covered by real temp-directory tests, journaled operation tests, CLI smoke commands, desktop UI broker, layout, and notification Undo smoke paths, packaged install validation, live classic Shell verb validation, and Windows Sandbox install/run/uninstall validation. Trusted sparse package Explorer validation is optional unless a certificate is supplied.

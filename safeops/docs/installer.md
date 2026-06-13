@@ -10,7 +10,7 @@ Required installer behavior:
 - Preserve the transaction database during upgrade.
 - Avoid replacing binaries during active transactions.
 
-The installer fallback checks package contents against `SHA256SUMS.txt`, enforces valid Authenticode signatures by default, blocks upgrades while SafeOps has active transactions, registers Explorer/protocol/startup integration, can register the sparse package identity for Windows 11 File Explorer context menus, creates the Start Menu shortcut, and preserves the transaction database during upgrade and uninstall.
+The installer fallback checks package contents against `SHA256SUMS.txt`, enforces valid Authenticode signatures by default, blocks upgrades while SafeOps has active transactions, registers Explorer/protocol/startup integration, can register the sparse package identity for Windows 11 File Explorer context menus, creates the Start Menu shortcut, and preserves transaction data and payload data during upgrade and default uninstall. Data removal requires the explicit `-RemoveData` uninstall option.
 
 ## Developer Registration
 
@@ -56,7 +56,7 @@ Validate the local release ZIP contents and checksum:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-release-bundle.ps1
 ```
 
-The release bundle validator extracts the ZIP, installs from the extracted package into temporary roots, runs the installed launch and desktop layout smokes, uninstalls, and verifies cleanup.
+The release bundle validator extracts the ZIP, installs from the extracted package into temporary roots, runs the installed launch, single-instance, desktop layout, and notification Undo UI smokes, uninstalls, and verifies cleanup.
 
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
@@ -72,7 +72,7 @@ Run local release validation for the no-paid-signing distribution path:
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-local-release.ps1
 ```
 
-The local release validator rebuilds the package, validates the release ZIP including installed desktop layout smoke, validates checksums, checks signing readiness, runs the local self-signed signing proof, validates live classic Shell verb activation, and launches Windows Sandbox install/run/uninstall validation with `-AllowUnsigned`.
+The local release validator rebuilds the package, validates the release ZIP including installed desktop layout and notification Undo UI smokes, validates checksums, checks signing readiness, runs the local self-signed signing proof, validates live classic Shell verb activation, and launches Windows Sandbox install/run/uninstall validation with `-AllowUnsigned`.
 
 Run trusted-signing release validation only when a certificate is supplied:
 
@@ -100,6 +100,12 @@ Uninstall the packaged per-user fallback:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/uninstall.ps1
+```
+
+Default uninstall removes app binaries and integration but leaves transaction data and payload data under the data root. Remove data only when explicitly intended:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/uninstall.ps1 -RemoveData
 ```
 
 Install the developer package locally:

@@ -28,6 +28,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop-layout
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --ui --self-test-notification-undo-ui
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --health
 ```
 
@@ -49,6 +50,8 @@ The integration repair smoke command verifies shell, protocol, and startup regis
 The operation recovery smoke command simulates interrupted SafeOps operation execution and undo states, then verifies status mode recovers them.
 
 The desktop layout smoke command opens the real WPF window off-screen, forces layout, verifies every expected tab, checks core status/storage content, and requires automation names on the primary controls.
+
+The notification Undo UI smoke creates a real SafeOps transaction, opens the desktop through the broker with a `safeops://undo/<transaction-id>` route, verifies undo removes the copied destination, and verifies transaction detail reports `Undo: Undone`.
 
 The native shell extension can be built with Visual Studio Build Tools:
 

@@ -28,6 +28,7 @@ This repository currently contains the SafeOps developer build:
 - Notification request contracts, Windows toast delivery, and Undo/View activation routing.
 - WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, repair, and tray/status surfaces.
 - Windows application restart/recovery registration and operation recovery handling for interrupted journaled work.
+- Release installer upgrade/uninstall validation for preserving transaction data by default and removing it only when explicitly requested.
 - Documented Windows 11 x64, .NET, SQLite, C++20, and UI platform constraints.
 - Tests covering core state, storage, notifications, recovery, UI smoke and layout paths, package install/uninstall, and real temp-directory filesystem operations.
 - Full verification gate at `safeops/tools/build/verify.ps1`.
@@ -53,6 +54,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop
 dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop-layout
+dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --ui --self-test-notification-undo-ui
 ```
 
 Developer operation commands:

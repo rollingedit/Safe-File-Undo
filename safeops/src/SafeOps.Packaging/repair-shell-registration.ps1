@@ -52,6 +52,7 @@ $targets = @(
     (Join-Path $RegistryRoot "*\shell\SafeOps"),
     (Join-Path $RegistryRoot "Directory\shell\SafeOps")
 )
+$copyHook = Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"
 
 $healthy =
     (Test-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command") -and
@@ -65,6 +66,8 @@ foreach ($target in $targets) {
         (Test-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid) -and
         (Test-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $SafeOpsExe)
 }
+
+$healthy = $healthy -and (Test-RegistryValue -Path $copyHook -Name "(default)" -Expected $clsid)
 
 if ($healthy) {
     Write-Host "SafeOps shell registration is already healthy."

@@ -74,16 +74,16 @@ try {
     Set-Content -Path $testFile -Value "SafeOps Explorer click smoke"
 
     if ($AllowUnsigned -and $RegisterSparsePackage) {
-        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -AllowUnsigned -RegisterSparsePackage
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -NoLaunch -AllowUnsigned -RegisterSparsePackage
     }
     elseif ($AllowUnsigned) {
-        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -AllowUnsigned
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -NoLaunch -AllowUnsigned
     }
     elseif ($RegisterSparsePackage) {
-        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -RegisterSparsePackage
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -NoLaunch -RegisterSparsePackage
     }
     else {
-        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -NoLaunch
     }
 
     Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force

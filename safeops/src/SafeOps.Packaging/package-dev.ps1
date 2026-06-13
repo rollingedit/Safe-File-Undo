@@ -106,7 +106,8 @@ function Write-ReleaseNotes {
         "Important:",
         "- SafeOps never inspects or predicts Explorer's private native Ctrl+Z stack.",
         "- Explorer Ctrl+Z surfaces the SafeOps-owned undo stack when File Explorer is focused and a SafeOps undo is available.",
-        "- Exact undo applies only to SafeOps-owned operations."
+        "- Exact undo applies only to SafeOps-owned operations.",
+        "- Current release status is blocked until ordinary Explorer copy, move, rename, delete, and replace operations create exact SafeOps transactions."
     )
 
     Set-Content -Path $Destination -Value $lines

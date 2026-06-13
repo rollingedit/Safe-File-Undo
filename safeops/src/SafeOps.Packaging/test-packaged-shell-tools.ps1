@@ -66,10 +66,13 @@ try {
         Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected "SafeOps.exe"
     }
 
+    Assert-RegistryValue -Path (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+
     & $unregisterScript -RegistryRoot $registryRoot
     foreach ($removedPath in @(
         (Join-Path $registryRoot "*\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shell\SafeOps"),
+        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
         (Join-Path $registryRoot "CLSID\$clsid")
     )) {
         if (Test-Path $removedPath) {

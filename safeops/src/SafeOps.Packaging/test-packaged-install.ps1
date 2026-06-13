@@ -28,6 +28,9 @@ $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().T
 $startupRegistryRoot = "HKCU:\Software\SafeOpsStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 $releaseRegistryRoot = "HKCU:\Software\Classes\SafeOpsReleaseInstallTest-$([guid]::NewGuid().ToString("N"))"
 $releaseStartupRegistryRoot = "HKCU:\Software\SafeOpsReleaseStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
+$instanceEnvironment = @{
+    "SAFEOPS_INSTANCE_SUFFIX" = ".PackageInstallTest-$([guid]::NewGuid().ToString("N"))"
+}
 
 function Assert-RegistryValue {
     param(
@@ -199,15 +202,15 @@ try {
 
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-single-instance")
-    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-desktop")
-    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui")
-    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-notification-ui")
-    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-notification-undo-ui")
-    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-desktop") -Environment $instanceEnvironment | Out-Null
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui") -Environment $instanceEnvironment | Out-Null
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-notification-ui") -Environment $instanceEnvironment | Out-Null
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-notification-undo-ui") -Environment $instanceEnvironment | Out-Null
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
     $desktopActivationManifest = Join-Path $testRoot "desktop-explorer-selection.txt"
     Set-Content -Path $desktopActivationManifest -Value @("C:\Temp\desktop-ui.txt")
-    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ui", "--manifest", $desktopActivationManifest)
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ui", "--manifest", $desktopActivationManifest) -Environment $instanceEnvironment | Out-Null
     if (Test-Path $desktopActivationManifest) {
         throw "Installed desktop UI did not consume Explorer activation manifest: $desktopActivationManifest"
     }
@@ -226,6 +229,7 @@ try {
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
         Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
     }
+    Assert-RegistryValue -Path (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
 
     $protocolRoot = Join-Path $registryRoot "safeops"
     Assert-RegistryValue -Path $protocolRoot -Name "(default)" -Expected "URL:SafeOps"
@@ -260,6 +264,7 @@ try {
     foreach ($removedPath in @(
         (Join-Path $registryRoot "*\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shell\SafeOps"),
+        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
         (Join-Path $registryRoot "CLSID\$clsid"),
         (Join-Path $registryRoot "safeops")
     )) {
@@ -285,6 +290,7 @@ try {
             -RegistryRoot $releaseRegistryRoot `
             -StartupRegistryRoot $releaseStartupRegistryRoot `
             -StartMenuProgramsRoot $startMenuProgramsRoot `
+            -NoLaunch `
             -AllowUnsigned
     }
 
@@ -294,6 +300,7 @@ try {
         -RegistryRoot $releaseRegistryRoot `
         -StartupRegistryRoot $releaseStartupRegistryRoot `
         -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -NoLaunch `
         -AllowUnsigned
 
     $releaseInstalledExe = Join-Path $releaseInstallRoot "SafeOps.exe"
@@ -307,12 +314,13 @@ try {
 
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--can-upgrade")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-single-instance")
-    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui")
-    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-undo-ui")
-    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
-    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-desktop-layout")
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui") -Environment $instanceEnvironment | Out-Null
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-undo-ui") -Environment $instanceEnvironment | Out-Null
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-desktop-layout") -Environment $instanceEnvironment | Out-Null
 
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
     if (-not (Test-Path $toastShortcut)) {
@@ -321,6 +329,7 @@ try {
 
     Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "safeops") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $releaseStartupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue
@@ -338,6 +347,7 @@ try {
 
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Name "ExplorerCommandHandler" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "SafeOps.ShellExt.dll")
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
@@ -348,6 +358,7 @@ try {
         -RegistryRoot $releaseRegistryRoot `
         -StartupRegistryRoot $releaseStartupRegistryRoot `
         -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -NoLaunch `
         -AllowUnsigned
 
     if (-not (Test-Path $releaseInstalledExe)) {
@@ -396,6 +407,7 @@ try {
     foreach ($removedPath in @(
         (Join-Path $releaseRegistryRoot "*\shell\SafeOps"),
         (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps"),
+        (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
         (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
         (Join-Path $releaseRegistryRoot "safeops")
     )) {

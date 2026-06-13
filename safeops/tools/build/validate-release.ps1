@@ -16,6 +16,7 @@ $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
 $signatureTest = Join-Path $repoRoot "safeops\tools\signing\test-signed-artifacts.ps1"
 $checksumTest = Join-Path $repoRoot "safeops\tools\signing\test-package-checksums.ps1"
 $liveExplorerClick = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-click.ps1"
+$nativeExplorerOwnershipTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-native-explorer-operation-ownership.ps1"
 $sandboxTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-windows-sandbox.ps1"
 
 function Resolve-InputPath {
@@ -113,6 +114,7 @@ try {
 
     if (-not $SkipLiveExplorerClick) {
         Invoke-Native { powershell -ExecutionPolicy Bypass -File $liveExplorerClick -PackageRoot $PackageRoot -RegisterSparsePackage }
+        Invoke-Native { powershell -ExecutionPolicy Bypass -File $nativeExplorerOwnershipTest -PackageRoot $PackageRoot }
     }
 
     if (-not $SkipSandbox) {

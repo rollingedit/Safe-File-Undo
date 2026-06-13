@@ -81,6 +81,7 @@ try {
     $installParameters = @{
         PackageRoot = $packageRoot
         InstallRoot = $installRoot
+        NoLaunch = $true
     }
     if (__ALLOW_UNSIGNED__) {
         $installParameters.AllowUnsigned = $true

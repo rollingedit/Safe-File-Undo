@@ -36,6 +36,34 @@ $startupRegistryRoot = "HKCU:\Software\SafeOpsReleaseBundleStartupTest-$([guid]:
 $setupStartupRegistryRoot = "HKCU:\Software\SafeOpsSetupStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 $startMenuProgramsRoot = Join-Path $testRoot "StartMenu"
 $setupStartMenuProgramsRoot = Join-Path $testRoot "SetupStartMenu"
+$instanceEnvironment = @{
+    "SAFEOPS_INSTANCE_SUFFIX" = ".ReleaseBundleTest-$([guid]::NewGuid().ToString("N"))"
+}
+
+function Invoke-WithEnvironment {
+    param(
+        [Parameter(Mandatory)]
+        [scriptblock]$Command,
+
+        [Parameter(Mandatory)]
+        [hashtable]$Environment
+    )
+
+    $previousValues = @{}
+    foreach ($key in $Environment.Keys) {
+        $previousValues[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
+        [Environment]::SetEnvironmentVariable($key, $Environment[$key], "Process")
+    }
+
+    try {
+        & $Command
+    }
+    finally {
+        foreach ($key in $Environment.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $previousValues[$key], "Process")
+        }
+    }
+}
 
 if (-not (Test-Path -LiteralPath $bundleChecksumPath)) {
     throw "Bundle checksum was not found: $bundleChecksumPath"
@@ -115,6 +143,7 @@ try {
         -RegistryRoot $registryRoot `
         -StartupRegistryRoot $startupRegistryRoot `
         -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -NoLaunch `
         -AllowUnsigned
 
     if (-not (Test-Path -LiteralPath $safeOpsExe)) {
@@ -131,17 +160,17 @@ try {
         throw "Installed SafeOps single-instance smoke failed with exit code $LASTEXITCODE."
     }
 
-    & $safeOpsExe --ui --self-test-desktop-layout
+    Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $safeOpsExe --ui --self-test-desktop-layout }
     if ($LASTEXITCODE -ne 0) {
         throw "Installed SafeOps desktop layout smoke failed with exit code $LASTEXITCODE."
     }
 
-    & $safeOpsExe --ui --self-test-notification-undo-ui
+    Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $safeOpsExe --ui --self-test-notification-undo-ui }
     if ($LASTEXITCODE -ne 0) {
         throw "Installed SafeOps notification undo UI smoke failed with exit code $LASTEXITCODE."
     }
 
-    & $safeOpsExe --ui --self-test-explorer-ctrl-z-ui
+    Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $safeOpsExe --ui --self-test-explorer-ctrl-z-ui }
     if ($LASTEXITCODE -ne 0) {
         throw "Installed SafeOps Explorer Ctrl+Z UI smoke failed with exit code $LASTEXITCODE."
     }
@@ -171,7 +200,7 @@ try {
         throw "SafeOpsSetup.exe did not install SafeOps.exe to $setupInstallRoot"
     }
 
-    & $setupInstalledExe --ui --self-test-explorer-ctrl-z-ui
+    Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $setupInstalledExe --ui --self-test-explorer-ctrl-z-ui }
     if ($LASTEXITCODE -ne 0) {
         throw "SafeOpsSetup.exe installed app failed Explorer Ctrl+Z UI smoke with exit code $LASTEXITCODE."
     }

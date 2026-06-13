@@ -16,6 +16,12 @@ try
     string tempRoot = Path.Combine(Path.GetTempPath(), "SafeOpsSetup-" + Guid.NewGuid().ToString("N"));
     try
     {
+        if (!options.Quiet)
+        {
+            Console.WriteLine("SafeOps setup started.");
+            Console.WriteLine("Extracting bundled package...");
+        }
+
         Directory.CreateDirectory(tempRoot);
         string bundlePath = Path.Combine(tempRoot, "SafeOpsPayload.zip");
         ExtractEmbeddedPayload(bundlePath);
@@ -45,6 +51,11 @@ try
             "-AllowUnsigned"
         ];
         options.AppendInstallArguments(installArguments);
+
+        if (!options.Quiet)
+        {
+            Console.WriteLine("Installing SafeOps...");
+        }
 
         int exitCode = RunPowerShell(installArguments, options.Quiet);
         if (exitCode != 0)
@@ -87,19 +98,26 @@ static void ExtractEmbeddedPayload(string destination)
 
 static int RunPowerShell(IReadOnlyList<string> arguments, bool quiet)
 {
-    using Process process = Process.Start(new ProcessStartInfo("powershell.exe")
+    var startInfo = new ProcessStartInfo("powershell.exe")
     {
         UseShellExecute = false,
-        RedirectStandardOutput = true,
-        RedirectStandardError = true,
         CreateNoWindow = quiet
-    }.AddArguments(arguments)) ?? throw new InvalidOperationException("Failed to start PowerShell.");
+    };
 
-    string output = process.StandardOutput.ReadToEnd();
-    string error = process.StandardError.ReadToEnd();
+    if (quiet)
+    {
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+    }
+
+    startInfo.AddArguments(arguments);
+    using Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start PowerShell.");
+
+    string output = quiet ? process.StandardOutput.ReadToEnd() : string.Empty;
+    string error = quiet ? process.StandardError.ReadToEnd() : string.Empty;
     process.WaitForExit();
 
-    if (!quiet && !string.IsNullOrWhiteSpace(output))
+    if (quiet && !string.IsNullOrWhiteSpace(output))
     {
         Console.Write(output);
     }
@@ -120,6 +138,7 @@ internal sealed record SetupOptions(
     string? StartupRegistryRoot,
     string? StartMenuProgramsRoot,
     bool NoStartup,
+    bool NoLaunch,
     bool RegisterSparsePackage)
 {
     public const string HelpText = """
@@ -132,6 +151,7 @@ internal sealed record SetupOptions(
           --startup-registry-root <HKCU path>
           --start-menu-programs-root <path>
           --no-startup
+          --no-launch
           --register-sparse-package
           --help
         """;
@@ -141,6 +161,7 @@ internal sealed record SetupOptions(
         bool quiet = false;
         bool help = false;
         bool noStartup = false;
+        bool noLaunch = false;
         bool registerSparsePackage = false;
         string? installRoot = null;
         string? registryRoot = null;
@@ -162,6 +183,9 @@ internal sealed record SetupOptions(
                     break;
                 case "--no-startup":
                     noStartup = true;
+                    break;
+                case "--no-launch":
+                    noLaunch = true;
                     break;
                 case "--register-sparse-package":
                     registerSparsePackage = true;
@@ -191,6 +215,7 @@ internal sealed record SetupOptions(
             startupRegistryRoot,
             startMenuProgramsRoot,
             noStartup,
+            noLaunch,
             registerSparsePackage);
     }
 
@@ -203,6 +228,11 @@ internal sealed record SetupOptions(
         if (NoStartup)
         {
             arguments.Add("-NoStartup");
+        }
+
+        if (Quiet || NoLaunch)
+        {
+            arguments.Add("-NoLaunch");
         }
 
         if (RegisterSparsePackage)

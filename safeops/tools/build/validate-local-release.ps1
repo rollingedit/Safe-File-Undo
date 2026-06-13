@@ -16,6 +16,7 @@ $localSigningScript = Join-Path $repoRoot "safeops\tools\signing\test-local-sign
 $checksumTest = Join-Path $repoRoot "safeops\tools\signing\test-package-checksums.ps1"
 $liveExplorerClick = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-click.ps1"
 $liveExplorerCtrlZ = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-ctrl-z.ps1"
+$nativeExplorerOwnershipTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-native-explorer-operation-ownership.ps1"
 $sandboxTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-windows-sandbox.ps1"
 
 function Resolve-InputPath {
@@ -126,6 +127,7 @@ try {
     if (-not $SkipLiveExplorerClick) {
         Invoke-Native { powershell -ExecutionPolicy Bypass -File $liveExplorerClick -PackageRoot $PackageRoot -AllowUnsigned }
         Invoke-Native { powershell -ExecutionPolicy Bypass -File $liveExplorerCtrlZ -PackageRoot $PackageRoot }
+        Invoke-Native { powershell -ExecutionPolicy Bypass -File $nativeExplorerOwnershipTest -PackageRoot $PackageRoot }
     }
 
     if (-not $SkipSandbox) {

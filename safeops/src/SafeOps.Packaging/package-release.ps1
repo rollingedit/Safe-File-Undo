@@ -21,6 +21,7 @@ $bundlePath = Join-Path $outputRootPath "SafeOps-$Runtime-local-release.zip"
 $bundleChecksumPath = "$bundlePath.sha256"
 $setupPublishRoot = Join-Path $outputRootPath "SafeOpsSetup-publish"
 $setupPath = Join-Path $outputRootPath "SafeOpsSetup.exe"
+$topLevelSparsePackage = Join-Path $outputRootPath "SafeOps.Sparse.msix"
 
 . $dotNetSdkResolver
 $dotnet = Initialize-SafeOpsDotNetSdk -RepoRoot $repoRoot
@@ -105,7 +106,8 @@ try {
         "- Default uninstall removes app integration and binaries but preserves transaction and payload data.",
         "- SafeOps never inspects or predicts Explorer's private native Ctrl+Z stack.",
         "- Explorer Ctrl+Z surfaces the SafeOps-owned undo stack when File Explorer is focused and a SafeOps undo is available.",
-        "- Exact undo applies only to operations performed through SafeOps."
+        "- Exact undo applies only to operations performed through SafeOps.",
+        "- Current release status is blocked until ordinary Explorer copy, move, rename, delete, and replace operations create exact SafeOps transactions."
     )
     Set-Content -Path (Join-Path $bundleRoot "LOCAL_RELEASE_README.txt") -Value $readme
 
@@ -122,6 +124,10 @@ try {
     Copy-Item -LiteralPath $publishedSetup -Destination $setupPath -Force
     $setupHash = Get-FileHash -Algorithm SHA256 -LiteralPath $setupPath
     Set-Content -Path "$setupPath.sha256" -Value "$($setupHash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $setupPath)"
+
+    if (Test-Path -LiteralPath $topLevelSparsePackage) {
+        Remove-Item -LiteralPath $topLevelSparsePackage -Force
+    }
 
     Write-Host "SafeOps local release bundle created: $bundlePath"
     Write-Host "Bundle checksum: $bundleChecksumPath"

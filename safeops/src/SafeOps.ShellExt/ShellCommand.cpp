@@ -1,5 +1,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <shlobj.h>
 #include <shobjidl.h>
 #include <shellapi.h>
 #include <shlwapi.h>
@@ -227,7 +228,7 @@ HRESULT LaunchSafeOps(const std::wstring& manifestPath)
     return S_OK;
 }
 
-class SafeOpsExplorerCommand final : public IExplorerCommand
+class SafeOpsExplorerCommand final : public IExplorerCommand, public ICopyHookW
 {
 public:
     SafeOpsExplorerCommand()
@@ -251,6 +252,13 @@ public:
         if (riid == IID_IUnknown || riid == IID_IExplorerCommand)
         {
             *object = static_cast<IExplorerCommand*>(this);
+            AddRef();
+            return S_OK;
+        }
+
+        if (riid == IID_ICopyHookW)
+        {
+            *object = static_cast<ICopyHookW*>(this);
             AddRef();
             return S_OK;
         }
@@ -349,6 +357,18 @@ public:
 
         *enumCommands = nullptr;
         return E_NOTIMPL;
+    }
+
+    IFACEMETHODIMP_(UINT) CopyCallback(
+        HWND,
+        UINT,
+        UINT,
+        LPCWSTR,
+        DWORD,
+        LPCWSTR,
+        DWORD) override
+    {
+        return IDYES;
     }
 
 private:

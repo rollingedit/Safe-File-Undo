@@ -11,10 +11,10 @@ public sealed class TrayStatusController : IDisposable
     private readonly SafeOpsWorkspace _workspace;
     private readonly Func<MainWindow> _openWindow;
     private readonly Forms.NotifyIcon _notifyIcon;
-    private readonly ExplorerCtrlZBridge _ctrlZBridge;
+    private readonly ExplorerCtrlZBridge? _ctrlZBridge;
     private bool _disposed;
 
-    public TrayStatusController(SafeOpsWorkspace workspace, Func<MainWindow> openWindow)
+    public TrayStatusController(SafeOpsWorkspace workspace, Func<MainWindow> openWindow, bool enableCtrlZBridge = true)
     {
         _workspace = workspace;
         _openWindow = openWindow;
@@ -31,7 +31,10 @@ public sealed class TrayStatusController : IDisposable
             Visible = true
         };
         _notifyIcon.DoubleClick += (_, _) => OpenSafeOps();
-        _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
+        if (enableCtrlZBridge)
+        {
+            _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
+        }
     }
 
     public void RunHealthCheck()
@@ -56,7 +59,7 @@ public sealed class TrayStatusController : IDisposable
         }
 
         _notifyIcon.Visible = false;
-        _ctrlZBridge.Dispose();
+        _ctrlZBridge?.Dispose();
         _notifyIcon.Dispose();
         _workspace.Dispose();
         _disposed = true;

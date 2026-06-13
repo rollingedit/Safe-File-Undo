@@ -24,6 +24,7 @@ $releasePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\packa
 $releaseBundleTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-release-bundle.ps1"
 $virtualBoxReadinessTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-readiness.ps1"
 $liveExplorerCtrlZ = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-ctrl-z.ps1"
+$nativeExplorerOwnershipTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-native-explorer-operation-ownership.ps1"
 $virtualBoxReleaseTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-release.ps1"
 $virtualBoxInstallMediaScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-install-media.ps1"
 $virtualBoxWindows11ReadinessScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-windows11-readiness.ps1"
@@ -82,6 +83,7 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\docs\architecture.md"),
         (Join-Path $repoRoot "safeops\docs\exactness-contract.md"),
         (Join-Path $repoRoot "safeops\docs\installer.md"),
+        (Join-Path $repoRoot "safeops\docs\operation-ownership.md"),
         (Join-Path $repoRoot "safeops\docs\privacy.md"),
         (Join-Path $repoRoot "safeops\docs\platform.md"),
         (Join-Path $repoRoot "safeops\docs\supported-filesystems.md"),
@@ -224,12 +226,14 @@ try {
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $nativeExplorerOwnershipTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\SafeOps-win-x64" -AllowUnsigned }
     [scriptblock]::Create((Get-Content -Raw -Path $localReleaseValidation)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $releasePackageScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $releaseBundleTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReadinessTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $liveExplorerCtrlZ)) | Out-Null
+    [scriptblock]::Create((Get-Content -Raw -Path $nativeExplorerOwnershipTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReleaseTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxInstallMediaScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxWindows11ReadinessScript)) | Out-Null

@@ -6,6 +6,7 @@ param(
     [string]$StartupRegistryRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
     [string]$StartMenuProgramsRoot = (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs"),
     [switch]$NoStartup,
+    [switch]$NoLaunch,
     [switch]$RegisterSparsePackage,
     [switch]$AllowUnsigned
 )
@@ -172,6 +173,40 @@ function Invoke-UpgradeGuard {
     }
 }
 
+function Stop-InstalledSafeOpsProcesses {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root
+    )
+
+    if (-not (Test-Path -LiteralPath $Root)) {
+        return
+    }
+
+    $rootPath = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    $processes = @(Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Where-Object {
+        try {
+            -not [string]::IsNullOrWhiteSpace($_.Path) -and
+                [System.IO.Path]::GetFullPath($_.Path).StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)
+        }
+        catch {
+            $false
+        }
+    })
+
+    foreach ($process in $processes) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+
+    foreach ($process in $processes) {
+        try {
+            $process.WaitForExit(5000)
+        }
+        catch {
+        }
+    }
+}
+
 function New-SafeOpsShortcut {
     param(
         [Parameter(Mandatory)]
@@ -190,6 +225,18 @@ function New-SafeOpsShortcut {
     $shortcut.WorkingDirectory = Split-Path -Parent $SafeOpsExe
     $shortcut.IconLocation = "$SafeOpsExe,0"
     $shortcut.Save()
+}
+
+function Assert-SparsePackageTrusted {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    $signature = Get-AuthenticodeSignature -LiteralPath $Path
+    if ($signature.Status -ne "Valid") {
+        throw "Sparse package registration requires a trusted signed MSIX. Use SafeOpsSetup.exe without --register-sparse-package for the no-paid-signing install path. MSIX signature status: $($signature.Status)."
+    }
 }
 
 if ([string]::IsNullOrWhiteSpace($PackageRoot)) {
@@ -215,6 +262,7 @@ if (-not $AllowUnsigned) {
 $existingExe = Join-Path $InstallRoot "SafeOps.exe"
 if (Test-Path $existingExe) {
     Invoke-UpgradeGuard -SafeOpsExe $existingExe
+    Stop-InstalledSafeOpsProcesses -Root $InstallRoot
 }
 
 $installParent = Split-Path -Parent $InstallRoot
@@ -274,6 +322,7 @@ if ($RegisterSparsePackage) {
         throw "SafeOps sparse package was not found: $sparsePackage"
     }
 
+    Assert-SparsePackageTrusted -Path $sparsePackage
     Add-AppxPackage -Path $sparsePackage -ExternalLocation $InstallRoot
 }
 
@@ -287,6 +336,11 @@ $receipt | ConvertTo-Json | Set-Content -Path (Join-Path $InstallRoot "INSTALL_R
 
 if (Test-Path $backupRoot) {
     Remove-Item -LiteralPath $backupRoot -Recurse -Force
+}
+
+if (-not $NoLaunch) {
+    Start-Process -FilePath $installedExe -ArgumentList @("--ui", "--tray-ui") -WorkingDirectory $InstallRoot
+    Write-Host "SafeOps tray started."
 }
 
 Write-Host "SafeOps installed."

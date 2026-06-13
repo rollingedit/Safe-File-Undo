@@ -58,7 +58,7 @@ Validate the local release ZIP contents and checksum:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-release-bundle.ps1
 ```
 
-The release bundle validator extracts the ZIP, installs from the extracted package into temporary roots, runs the installed launch, single-instance, desktop layout, notification Undo UI, and Explorer Ctrl+Z owned-stack smokes, uninstalls, and verifies cleanup.
+The release bundle validator extracts the ZIP, installs from the extracted package into temporary roots, runs the installed launch, single-instance, desktop layout, notification Undo UI, and Explorer Ctrl+Z owned-stack smokes, uninstalls, and verifies cleanup. Those smokes do not prove ownership of ordinary Explorer operations.
 
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
@@ -74,7 +74,7 @@ Run local release validation for the no-paid-signing distribution path:
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-local-release.ps1
 ```
 
-The local release validator rebuilds the package, validates the release ZIP including installed desktop layout and notification Undo UI smokes, validates checksums, checks signing readiness, runs the local self-signed signing proof, validates live classic Shell verb activation, and launches Windows Sandbox install/run/uninstall validation with `-AllowUnsigned`.
+The local release validator rebuilds the package, validates the release ZIP including installed desktop layout and notification Undo UI smokes, validates checksums, checks signing readiness, runs the local self-signed signing proof, validates live classic Shell verb activation, runs the native Explorer operation ownership gate, and launches Windows Sandbox install/run/uninstall validation with `-AllowUnsigned`. The ownership gate currently fails until ordinary Explorer copy, move, rename, delete, and replace operations create exact SafeOps transactions.
 
 Run trusted-signing release validation only when a certificate is supplied:
 
@@ -82,7 +82,7 @@ Run trusted-signing release validation only when a certificate is supplied:
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-release.ps1 -CertificateThumbprint <thumbprint>
 ```
 
-The trusted-signing release validator rebuilds the package, signs binaries and the sparse package, validates signatures, installs with sparse package registration, runs live Explorer click validation, launches Windows Sandbox validation, and fails if any release proof is missing.
+The trusted-signing release validator rebuilds the package, signs binaries and the sparse package, validates signatures, installs with sparse package registration, runs live Explorer click validation, runs the native Explorer operation ownership gate, launches Windows Sandbox validation, and fails if any release proof is missing.
 
 When overriding `-PackageRoot`, use a folder named `SafeOps-<runtime>` so the validator can rebuild the requested runtime package, for example `artifacts/Release/SafeOps-win-x64`.
 

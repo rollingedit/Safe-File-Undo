@@ -19,6 +19,7 @@ $manifest = Join-Path $env:TEMP "SafeOpsLiveExplorerManifest-$([guid]::NewGuid()
 $registryKeys = @(
     @{ Provider = "HKCU:\Software\Classes\*\shell\SafeOps"; Reg = "HKCU\Software\Classes\*\shell\SafeOps"; Name = "star-shell" },
     @{ Provider = "HKCU:\Software\Classes\Directory\shell\SafeOps"; Reg = "HKCU\Software\Classes\Directory\shell\SafeOps"; Name = "directory-shell" },
+    @{ Provider = "HKCU:\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps"; Reg = "HKCU\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps"; Name = "directory-copyhook" },
     @{ Provider = "HKCU:\Software\Classes\CLSID\$clsid"; Reg = "HKCU\Software\Classes\CLSID\$clsid"; Name = "clsid" },
     @{ Provider = "HKCU:\Software\Classes\safeops"; Reg = "HKCU\Software\Classes\safeops"; Name = "protocol" }
 )
@@ -108,6 +109,7 @@ try {
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
         Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
     }
+    Assert-RegistryValue -Path "HKCU:\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps" -Name "(default)" -Expected $clsid
 
     Set-Content -Path $manifest -Value @("C:\Temp\safeops-live-explorer.txt")
     & $installedExe --ui --self-test-explorer-ui --manifest $manifest

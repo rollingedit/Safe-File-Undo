@@ -62,16 +62,34 @@ public partial class App : System.Windows.Application
 
         if (e.Args is ["--self-test-tray-ui"])
         {
+            string root = Path.Combine(Path.GetTempPath(), "SafeOps.TrayUiSmoke", Guid.NewGuid().ToString("N"));
             try
             {
-                using SafeOpsWorkspace workspace = SafeOpsWorkspace.OpenDefault();
-                using var tray = new TrayStatusController(workspace, () => new MainWindow(SafeOpsWorkspace.OpenDefault(), []));
+                Directory.CreateDirectory(root);
+                using SafeOpsWorkspace workspace = SafeOpsWorkspace.Open(root);
+                using var tray = new TrayStatusController(
+                    workspace,
+                    () => new MainWindow(SafeOpsWorkspace.Open(root), []),
+                    enableCtrlZBridge: false);
                 tray.RunHealthCheck();
                 Shutdown(0);
             }
             catch
             {
                 Shutdown(1);
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                {
+                    try
+                    {
+                        Directory.Delete(root, recursive: true);
+                    }
+                    catch
+                    {
+                    }
+                }
             }
 
             return;

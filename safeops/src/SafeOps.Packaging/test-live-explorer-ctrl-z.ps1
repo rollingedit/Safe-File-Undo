@@ -5,6 +5,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+Write-Warning "This test validates only the Ctrl+Z prompt for a pre-existing SafeOps-owned transaction. It does not prove ownership of ordinary File Explorer copy/move/rename/delete/replace operations."
+
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $packageRootPath = if ([System.IO.Path]::IsPathRooted($PackageRoot)) {
     Resolve-Path $PackageRoot

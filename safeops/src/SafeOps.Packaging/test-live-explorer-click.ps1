@@ -3,7 +3,9 @@ param(
     [Parameter(Mandatory)]
     [string]$PackageRoot,
 
-    [string]$InstallRoot = (Join-Path $env:TEMP "SafeOpsLiveExplorerClick-App")
+    [string]$InstallRoot = (Join-Path $env:TEMP "SafeOpsLiveExplorerClick-App"),
+    [switch]$RegisterSparsePackage,
+    [switch]$AllowUnsigned
 )
 
 $ErrorActionPreference = "Stop"
@@ -116,7 +118,20 @@ try {
     New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
     Set-Content -Path $testFile -Value "SafeOps Explorer click smoke"
 
-    & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -AllowUnsigned
+    $installArguments = @(
+        "-PackageRoot", $packageRootPath,
+        "-InstallRoot", $InstallRoot,
+        "-NoStartup"
+    )
+    if ($AllowUnsigned) {
+        $installArguments += "-AllowUnsigned"
+    }
+
+    if ($RegisterSparsePackage) {
+        $installArguments += "-RegisterSparsePackage"
+    }
+
+    & $installScript @installArguments
 
     Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Process explorer.exe

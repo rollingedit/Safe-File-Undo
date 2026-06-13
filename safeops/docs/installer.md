@@ -52,6 +52,14 @@ Run the optional live Explorer click validation on an interactive desktop:
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/test-live-explorer-click.ps1 -PackageRoot artifacts/SafeOps-win-x64
 ```
 
+Run final release validation after providing a trusted production signing certificate:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-release.ps1 -CertificateThumbprint <thumbprint>
+```
+
+The release validator rebuilds the package, signs binaries and the sparse package, validates signatures, installs with sparse package registration, runs live Explorer click validation, launches Windows Sandbox validation, and fails if any release proof is missing.
+
 Install the packaged per-user fallback after signing binaries:
 
 ```powershell

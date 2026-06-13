@@ -16,6 +16,8 @@ $testRoot = Join-Path $env:TEMP "SafeOpsInstallTest-$([guid]::NewGuid().ToString
 $installRoot = Join-Path $testRoot "App"
 $dataRoot = Join-Path $testRoot "Data"
 $dataSentinel = Join-Path $dataRoot "safeops.db"
+$startMenuProgramsRoot = Join-Path $testRoot "StartMenu\Programs"
+$toastShortcut = Join-Path $startMenuProgramsRoot "SafeOps.lnk"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
 $startupRegistryRoot = "HKCU:\Software\SafeOpsStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 
@@ -84,6 +86,8 @@ foreach ($requiredFile in $manifest.requiredFiles) {
 try {
     New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
     Set-Content -Path $dataSentinel -Value "transaction data sentinel"
+    New-Item -ItemType Directory -Path $startMenuProgramsRoot -Force | Out-Null
+    Set-Content -Path $toastShortcut -Value "toast shortcut sentinel"
 
     & $installScript `
         -PackageRoot $packageRootPath `
@@ -132,9 +136,14 @@ try {
     & $uninstallScript `
         -InstallRoot $installRoot `
         -RegistryRoot $registryRoot `
-        -StartupRegistryRoot $startupRegistryRoot
+        -StartupRegistryRoot $startupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot
     if (Test-Path $installRoot) {
         throw "Developer uninstall left install root behind: $installRoot"
+    }
+
+    if (Test-Path $toastShortcut) {
+        throw "Developer uninstall left toast shortcut behind: $toastShortcut"
     }
 
     if (-not (Test-Path $dataSentinel)) {
@@ -184,7 +193,8 @@ try {
     & $uninstallScript `
         -InstallRoot $noStartupInstallRoot `
         -RegistryRoot $registryRoot `
-        -StartupRegistryRoot $startupRegistryRoot
+        -StartupRegistryRoot $startupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot
 
     Write-Host "SafeOps packaged install test passed."
 }

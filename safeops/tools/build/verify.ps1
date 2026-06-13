@@ -222,6 +222,11 @@ try {
         throw "Windows Sandbox release validation runner did not include -RegisterSparsePackage."
     }
 
+    $signingScriptContent = Get-Content -Raw -Path $signingScript
+    if ($signingScriptContent.IndexOf('"-OutputRoot", "artifacts"', [StringComparison]::Ordinal) -ge 0) {
+        throw "Signing script must build the sparse package under the selected package root parent, not hardcoded artifacts."
+    }
+
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot "artifacts\SafeOps-win-x64" -CheckOnly }
 
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")

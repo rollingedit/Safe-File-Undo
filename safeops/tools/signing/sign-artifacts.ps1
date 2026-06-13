@@ -32,6 +32,21 @@ $symbolsPath = Join-Path $packageParent "$packageLeaf-symbols.zip"
 $manifestPath = Join-Path $packagePath "PACKAGE_MANIFEST.json"
 $sparsePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\build-sparse-package.ps1"
 $sparsePackagePath = Join-Path $packagePath "SafeOps.Sparse.msix"
+$sparsePackageOutputPath = Join-Path $packageParent "SafeOps.Sparse.msix"
+
+function Get-RelativePath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$BasePath,
+
+        [Parameter(Mandatory)]
+        [string]$TargetPath
+    )
+
+    $baseUri = [Uri]((Resolve-Path $BasePath).Path.TrimEnd('\') + '\')
+    $targetUri = [Uri](Resolve-Path $TargetPath).Path
+    return [Uri]::UnescapeDataString($baseUri.MakeRelativeUri($targetUri).ToString()).Replace('/', '\')
+}
 
 function Write-Checksums {
     param(
@@ -158,7 +173,8 @@ else {
     $certificateSubject = $certificate.Subject
 }
 
-$sparseArguments = @("-ExecutionPolicy", "Bypass", "-File", $sparsePackageScript, "-OutputRoot", "artifacts", "-Publisher", $certificateSubject)
+$sparseOutputRoot = Get-RelativePath -BasePath $repoRoot -TargetPath $packageParent
+$sparseArguments = @("-ExecutionPolicy", "Bypass", "-File", $sparsePackageScript, "-OutputRoot", $sparseOutputRoot, "-Publisher", $certificateSubject)
 if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
     $sparseArguments += @("-CertificateThumbprint", $CertificateThumbprint)
 }
@@ -174,7 +190,7 @@ if ($LASTEXITCODE -ne 0) {
     throw "Sparse package build/signing failed."
 }
 
-Copy-Item -LiteralPath (Join-Path $repoRoot "artifacts\SafeOps.Sparse.msix") -Destination (Join-Path $packagePath "SafeOps.Sparse.msix") -Force
+Copy-Item -LiteralPath $sparsePackageOutputPath -Destination $sparsePackagePath -Force
 
 $manifest = Get-Content -Raw -Path $manifestPath | ConvertFrom-Json
 $manifest.signed = $true

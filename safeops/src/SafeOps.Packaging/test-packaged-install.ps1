@@ -72,7 +72,7 @@ if (-not (Test-Path $packageManifest)) {
 }
 
 $manifest = Get-Content -Raw -Path $packageManifest | ConvertFrom-Json
-if ($manifest.entryPoint -ne "SafeOps.exe" -or $manifest.shellExtension -ne "SafeOps.ShellExt.dll" -or $manifest.notificationProtocol -ne "safeops") {
+if ($manifest.entryPoint -ne "SafeOps.exe" -or $manifest.desktopEntryPoint -ne "SafeOps.Desktop.exe" -or $manifest.shellExtension -ne "SafeOps.ShellExt.dll" -or $manifest.notificationProtocol -ne "safeops") {
     throw "Package manifest does not describe the expected SafeOps entry points."
 }
 
@@ -96,9 +96,10 @@ try {
         -StartupRegistryRoot $startupRegistryRoot
 
     $installedExe = Join-Path $installRoot "SafeOps.exe"
+    $installedDesktopExe = Join-Path $installRoot "SafeOps.Desktop.exe"
     $installedShellDll = Join-Path $installRoot "SafeOps.ShellExt.dll"
     $installedNotificationsDll = Join-Path $installRoot "SafeOps.Notifications.dll"
-    if (-not (Test-Path $installedExe) -or -not (Test-Path $installedShellDll) -or -not (Test-Path $installedNotificationsDll)) {
+    if (-not (Test-Path $installedExe) -or -not (Test-Path $installedDesktopExe) -or -not (Test-Path $installedShellDll) -or -not (Test-Path $installedNotificationsDll)) {
         throw "Developer install did not copy required SafeOps binaries to $installRoot"
     }
 
@@ -108,6 +109,7 @@ try {
     }
 
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-desktop")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
 
     $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"

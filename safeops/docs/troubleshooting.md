@@ -45,7 +45,7 @@ The application recovery smoke command verifies Windows recovery callback regist
 
 The integration repair smoke command verifies shell, protocol, and startup registration repair against isolated current-user registry keys.
 
-The operation recovery smoke command simulates interrupted Safe Move execution and undo states, then verifies status mode recovers them.
+The operation recovery smoke command simulates interrupted SafeOps operation execution and undo states, then verifies status mode recovers them.
 
 The native shell extension can be built with Visual Studio Build Tools:
 

@@ -25,11 +25,12 @@ This repository currently contains the managed foundation:
 - Native Explorer command handler and developer shell registration tooling.
 - Developer package install/uninstall scripts with per-user Explorer and startup registration.
 - Notification request contracts for operation completion, Undo, and View actions.
-- Documented Windows 11 x64, .NET, SQLite, C++20, and WinUI 3 platform constraints.
+- WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, and repair surfaces.
+- Documented Windows 11 x64, .NET, SQLite, C++20, and UI platform constraints.
 - Tests covering core state, storage, and real temp-directory filesystem operations.
 - A developer smoke command for real file-operation execution.
 
-The WinUI app, Windows toast delivery, final signed installer, production signing, rich tray UI, live Explorer validation, and full crash recovery are not complete yet.
+The final signed installer, production signing, rich tray UI, live Explorer validation, asynchronous progress UI, and Windows Sandbox release validation are not complete yet.
 
 ## Build and Test
 
@@ -47,6 +48,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-operation-recovery
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
+dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop
 ```
 
 Developer operation commands:

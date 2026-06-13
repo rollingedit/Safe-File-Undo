@@ -3,12 +3,19 @@ using SafeOps.FileSystem;
 using SafeOps.Notifications;
 using SafeOps.Operations;
 using SafeOps.Storage;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 
 if (args.Length == 0)
 {
     Environment.ExitCode = RunDefaultLaunch(GetLocalAppDataRoot(), Console.Out);
+    return;
+}
+
+if (args.Length >= 1 && string.Equals(args[0], "--ui", StringComparison.Ordinal))
+{
+    Environment.ExitCode = RunDesktopUi(args.Skip(1).ToArray(), Console.Error);
     return;
 }
 
@@ -2110,6 +2117,54 @@ static int RunStatusMode(string root, TextWriter writer)
     return results.Any(result => result.Status == HealthCheckStatus.Failed) ? 1 : 0;
 }
 
+static int RunDesktopUi(string[] desktopArgs, TextWriter error)
+{
+    string desktopExe = FindDesktopExecutable();
+    if (!File.Exists(desktopExe))
+    {
+        error.WriteLine($"SafeOps desktop UI was not found: {desktopExe}");
+        return 1;
+    }
+
+    string argumentText = string.Join(" ", desktopArgs.Select(QuoteProcessArgument));
+    using Process process = Process.Start(new ProcessStartInfo(desktopExe, argumentText)
+    {
+        WorkingDirectory = AppContext.BaseDirectory,
+        UseShellExecute = false
+    }) ?? throw new InvalidOperationException("Failed to start SafeOps desktop UI.");
+    process.WaitForExit();
+    return process.ExitCode;
+}
+
+static string FindDesktopExecutable()
+{
+    string adjacent = Path.Combine(AppContext.BaseDirectory, "SafeOps.Desktop.exe");
+    if (File.Exists(adjacent))
+    {
+        return adjacent;
+    }
+
+    DirectoryInfo? outputDirectory = new(AppContext.BaseDirectory);
+    string configuration = outputDirectory.Parent?.Name ?? "Debug";
+    DirectoryInfo? sourceDirectory = outputDirectory.Parent?.Parent?.Parent?.Parent;
+    if (sourceDirectory is not null)
+    {
+        string development = Path.Combine(
+            sourceDirectory.FullName,
+            "SafeOps.Desktop",
+            "bin",
+            configuration,
+            "net9.0-windows10.0.19041.0",
+            "SafeOps.Desktop.exe");
+        if (File.Exists(development))
+        {
+            return development;
+        }
+    }
+
+    return adjacent;
+}
+
 static int RunStatusBackground(
     string root,
     TextWriter writer,
@@ -2310,6 +2365,13 @@ static void AssertRegistryValue(string subKey, string valueName, string expected
 static string GetPayloadRoot(string root)
 {
     return Path.Combine(root, "Payloads");
+}
+
+static string QuoteProcessArgument(string value)
+{
+    return value.Contains(' ', StringComparison.Ordinal) || value.Contains('"', StringComparison.Ordinal)
+        ? "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\""
+        : value;
 }
 
 static void WriteCompletedTransaction(TransactionRecord transaction, TextWriter writer)

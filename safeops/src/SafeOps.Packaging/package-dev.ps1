@@ -9,6 +9,7 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
+$desktopProject = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOps.Desktop.csproj"
 $shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellExt.vcxproj"
 $outputRootPath = Join-Path $repoRoot $OutputRoot
 $publishRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
@@ -167,6 +168,7 @@ function Write-PackageManifest {
         runtime = $Runtime
         builtAtUtc = $builtAt
         entryPoint = "SafeOps.exe"
+        desktopEntryPoint = "SafeOps.Desktop.exe"
         shellExtension = "SafeOps.ShellExt.dll"
         notificationProtocol = "safeops"
         startupCommand = "SafeOps.exe --tray-background"
@@ -196,9 +198,15 @@ New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
 Push-Location $repoRoot
 try {
     Invoke-Native { dotnet publish $appProject -c $Configuration -r $Runtime --self-contained false -o $publishRoot }
+    Invoke-Native { dotnet publish $desktopProject -c $Configuration -r $Runtime --self-contained false -o $publishRoot }
     $publishedAppHost = Join-Path $publishRoot "SafeOps.App.exe"
+    $publishedDesktopHost = Join-Path $publishRoot "SafeOps.Desktop.exe"
     if (-not (Test-Path $publishedAppHost)) {
         throw "Published app host was not found: $publishedAppHost"
+    }
+
+    if (-not (Test-Path $publishedDesktopHost)) {
+        throw "Published desktop host was not found: $publishedDesktopHost"
     }
 
     Copy-Item -LiteralPath $publishedAppHost -Destination (Join-Path $publishRoot "SafeOps.exe") -Force
@@ -229,6 +237,7 @@ try {
     $requiredFiles = @(
         "SafeOps.exe",
         "SafeOps.App.exe",
+        "SafeOps.Desktop.exe",
         "SafeOps.ShellExt.dll",
         "SafeOps.Notifications.dll",
         "README.md",

@@ -11,6 +11,7 @@ $solution = Join-Path $repoRoot "safeops\SafeOps.sln"
 $shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellExt.vcxproj"
 $shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
 $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
+$desktopProject = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOps.Desktop.csproj"
 $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.ps1"
 $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
 $shellRegistrationTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-shell-registration.ps1"
@@ -73,11 +74,17 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\docs\troubleshooting.md"),
         (Join-Path $repoRoot "safeops\docs\uninstall.md"),
         (Join-Path $repoRoot "safeops\src\SafeOps.App\Program.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\App.xaml"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\App.xaml.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\MainWindow.xaml"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\MainWindow.xaml.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOpsWorkspace.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Notifications\SafeOpsNotificationFactory.cs")
     )
 
     foreach ($path in $paths) {
         $content = Get-Content -Raw -Path $path
+        $content = $content.Replace("partial class", "class")
         foreach ($word in $prohibited) {
             if ($content.IndexOf($word, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
                 throw "Prohibited undo language '$word' was found in $path"
@@ -92,6 +99,7 @@ function Assert-PlatformStack {
         [xml]$project = Get-Content -Raw -Path $projectFile.FullName
         $targetFramework = $project.Project.PropertyGroup.TargetFramework | Select-Object -First 1
         $allowsWindowsApi = $projectFile.FullName -like "*\SafeOps.App\*" -or
+            $projectFile.FullName -like "*\SafeOps.Desktop\*" -or
             $projectFile.FullName -like "*\SafeOps.Notifications\*" -or
             $projectFile.FullName -like "*\SafeOps.Notifications.Tests\*"
         if ($allowsWindowsApi) {
@@ -186,6 +194,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-replace }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
+    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-desktop }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }

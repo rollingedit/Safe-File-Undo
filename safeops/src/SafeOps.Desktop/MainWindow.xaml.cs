@@ -1,0 +1,339 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Text;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+using Microsoft.Win32;
+using SafeOps.Core;
+
+namespace SafeOps.Desktop;
+
+public partial class MainWindow : Window
+{
+    private readonly SafeOpsWorkspace _workspace;
+    private readonly string[] _startupArgs;
+    private IReadOnlyList<TransactionRow> _historyRows = [];
+
+    public MainWindow(SafeOpsWorkspace workspace, string[] startupArgs)
+    {
+        _workspace = workspace;
+        _startupArgs = startupArgs;
+        InitializeComponent();
+        Closed += (_, _) => _workspace.Dispose();
+        ApplyStartupArgs();
+        RefreshAll();
+    }
+
+    private void ApplyStartupArgs()
+    {
+        if (_startupArgs.Length == 0)
+        {
+            return;
+        }
+
+        FooterText.Text = "Started with: " + string.Join(" ", _startupArgs);
+        if (_startupArgs.Length == 3 &&
+            string.Equals(_startupArgs[0], "--from-explorer", StringComparison.Ordinal) &&
+            string.Equals(_startupArgs[1], "--manifest", StringComparison.Ordinal) &&
+            File.Exists(_startupArgs[2]))
+        {
+            string manifest = _startupArgs[2];
+            SourcePathText.Text = string.Join("; ", File.ReadAllLines(manifest).Where(line => !string.IsNullOrWhiteSpace(line)));
+            MainTabs.SelectedIndex = 1;
+        }
+    }
+
+    private void RefreshButton_Click(object sender, RoutedEventArgs e) => RefreshAll();
+
+    private void PreviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        string[] arguments = BuildBrokerArguments(preview: true);
+        if (arguments.Length == 0)
+        {
+            PreviewText.Text = "Source and destination fields are required for this operation.";
+            return;
+        }
+
+        BrokerResult result = _workspace.RunBroker(arguments);
+        PreviewText.Text = FormatBrokerResult(result);
+    }
+
+    private void RunOperationButton_Click(object sender, RoutedEventArgs e)
+    {
+        string[] arguments = BuildBrokerArguments(preview: false);
+        if (arguments.Length == 0)
+        {
+            PreviewText.Text = "Source and destination fields are required for this operation.";
+            return;
+        }
+
+        MessageBoxResult confirmation = MessageBox.Show(
+            this,
+            "Run this SafeOps operation now?",
+            "SafeOps",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Question,
+            MessageBoxResult.Cancel);
+        if (confirmation != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        BrokerResult result = _workspace.RunBroker(arguments);
+        PreviewText.Text = FormatBrokerResult(result);
+        RefreshAll();
+    }
+
+    private void BrowseSourceButton_Click(object sender, RoutedEventArgs e)
+    {
+        string? selected = PickPath();
+        if (selected is not null)
+        {
+            SourcePathText.Text = selected;
+        }
+    }
+
+    private void BrowseDestinationButton_Click(object sender, RoutedEventArgs e)
+    {
+        string? selected = PickPath();
+        if (selected is not null)
+        {
+            DestinationPathText.Text = selected;
+        }
+    }
+
+    private void CopyPreviewButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(PreviewText.Text))
+        {
+            Clipboard.SetText(PreviewText.Text);
+        }
+    }
+
+    private void HistoryList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (HistoryList.SelectedItem is TransactionRow row)
+        {
+            TransactionDetailText.Text = _workspace.GetTransactionDetail(row.Id);
+        }
+    }
+
+    private void CopyDetailButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (!string.IsNullOrWhiteSpace(TransactionDetailText.Text))
+        {
+            Clipboard.SetText(TransactionDetailText.Text);
+        }
+    }
+
+    private void UndoSelectedButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (HistoryList.SelectedItem is not TransactionRow row)
+        {
+            TransactionDetailText.Text = "Select a transaction first.";
+            return;
+        }
+
+        MessageBoxResult confirmation = MessageBox.Show(
+            this,
+            $"Undo transaction {row.Id:D}?",
+            "SafeOps",
+            MessageBoxButton.OKCancel,
+            MessageBoxImage.Question,
+            MessageBoxResult.Cancel);
+        if (confirmation != MessageBoxResult.OK)
+        {
+            return;
+        }
+
+        BrokerResult result = _workspace.RunBroker(["--undo", row.Id.ToString("D")]);
+        TransactionDetailText.Text = FormatBrokerResult(result);
+        RefreshAll();
+    }
+
+    private void RepairButton_Click(object sender, RoutedEventArgs e)
+    {
+        RepairText.Text = string.Join(Environment.NewLine, _workspace.RunRepair().Select(result =>
+            $"{(result.Repaired ? "Repaired" : "Failed")}: {result.Component}: {result.Message}"));
+        RefreshAll();
+    }
+
+    private void OpenDataButton_Click(object sender, RoutedEventArgs e) => OpenDirectory(_workspace.Root);
+
+    private void OpenToolsButton_Click(object sender, RoutedEventArgs e)
+    {
+        string tools = Path.Combine(AppContext.BaseDirectory, "tools");
+        OpenDirectory(Directory.Exists(tools) ? tools : AppContext.BaseDirectory);
+    }
+
+    private void ThemeCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded)
+        {
+            return;
+        }
+
+        ApplyTheme(ThemeCombo.SelectedIndex);
+    }
+
+    private void RefreshAll()
+    {
+        IReadOnlyList<HealthCheckResult> health = _workspace.RunHealth();
+        HealthList.ItemsSource = health;
+        StatusSummaryText.Text = health.Any(result => result.Status == HealthCheckStatus.Failed)
+            ? "Health check failed"
+            : health.Any(result => result.Status == HealthCheckStatus.Warning)
+                ? "Health check warning"
+                : "Health check passed";
+        StatusLogText.Text = string.Join(Environment.NewLine, health.Select(result => $"{result.Status}: {result.Component}: {result.Message}"));
+
+        _historyRows = _workspace.ListHistory(100);
+        HistoryList.ItemsSource = _historyRows;
+        if (_historyRows.Count > 0 && HistoryList.SelectedItem is null)
+        {
+            HistoryList.SelectedIndex = 0;
+        }
+
+        DatabasePathText.Text = $"Database:{Environment.NewLine}{_workspace.DatabasePath}";
+        PayloadPathText.Text = $"Payloads:{Environment.NewLine}{_workspace.PayloadRoot}";
+        RetentionText.Text = $"Retention:{Environment.NewLine}{RetentionSettings.Default.PayloadRetention.TotalDays:N0} days, {FormatBytes(RetentionSettings.Default.PayloadQuotaBytes)} quota";
+        PayloadRetentionSettingText.Text = $"{RetentionSettings.Default.PayloadRetention.TotalDays:N0} days";
+        PayloadQuotaSettingText.Text = FormatBytes(RetentionSettings.Default.PayloadQuotaBytes);
+        StorageText.Text = _workspace.GetStorageSummary();
+        FooterText.Text = $"Data root: {_workspace.Root}";
+    }
+
+    private string[] BuildBrokerArguments(bool preview)
+    {
+        string operation = ((ComboBoxItem)OperationCombo.SelectedItem).Tag?.ToString() ?? "";
+        string source = SourcePathText.Text.Trim();
+        string destination = DestinationPathText.Text.Trim();
+
+        return operation switch
+        {
+            "delete" when !string.IsNullOrWhiteSpace(source) => [preview ? "--preview-delete" : "--safe-delete", source],
+            "move" when !string.IsNullOrWhiteSpace(source) && !string.IsNullOrWhiteSpace(destination) => [preview ? "--preview-move" : "--safe-move", source, destination],
+            "copy" when !string.IsNullOrWhiteSpace(source) && !string.IsNullOrWhiteSpace(destination) => [preview ? "--preview-copy" : "--safe-copy", source, destination],
+            "replace" when !string.IsNullOrWhiteSpace(source) && !string.IsNullOrWhiteSpace(destination) => [preview ? "--preview-replace" : "--safe-replace", source, destination],
+            "rename" when !string.IsNullOrWhiteSpace(source) && !string.IsNullOrWhiteSpace(destination) => [preview ? "--preview-rename" : "--safe-rename", source, destination],
+            "folder-merge" when !string.IsNullOrWhiteSpace(source) && !string.IsNullOrWhiteSpace(destination) => [preview ? "--preview-folder-merge" : "--safe-folder-merge", source, destination],
+            _ => []
+        };
+    }
+
+    private static string FormatBrokerResult(BrokerResult result)
+    {
+        var builder = new StringBuilder();
+        if (!string.IsNullOrWhiteSpace(result.Output))
+        {
+            builder.AppendLine(result.Output.TrimEnd());
+        }
+
+        if (!string.IsNullOrWhiteSpace(result.Error))
+        {
+            builder.AppendLine(result.Error.TrimEnd());
+        }
+
+        builder.AppendLine(CultureInfo.InvariantCulture, $"ExitCode: {result.ExitCode}");
+        return builder.ToString();
+    }
+
+    private static string? PickPath()
+    {
+        var dialog = new OpenFileDialog
+        {
+            CheckFileExists = false,
+            CheckPathExists = false,
+            Multiselect = false,
+            Title = "Select a SafeOps path"
+        };
+
+        return dialog.ShowDialog() == true ? dialog.FileName : null;
+    }
+
+    private static void OpenDirectory(string directory)
+    {
+        Directory.CreateDirectory(directory);
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{directory}\"") { UseShellExecute = true });
+    }
+
+    private void ApplyTheme(int selectedIndex)
+    {
+        ResourceDictionary resources = Resources;
+        resources.Clear();
+
+        switch (selectedIndex)
+        {
+            case 1:
+                Background = Brushes.White;
+                Foreground = Brushes.Black;
+                break;
+            case 2:
+                Background = new SolidColorBrush(Color.FromRgb(31, 35, 39));
+                Foreground = Brushes.WhiteSmoke;
+                break;
+            case 3:
+                Background = SystemColors.WindowBrush;
+                Foreground = SystemColors.WindowTextBrush;
+                break;
+            default:
+                Background = SystemColors.ControlBrush;
+                Foreground = SystemColors.ControlTextBrush;
+                break;
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        string[] units = ["B", "KB", "MB", "GB", "TB"];
+        double value = bytes;
+        int unit = 0;
+        while (value >= 1024 && unit < units.Length - 1)
+        {
+            value /= 1024;
+            unit++;
+        }
+
+        return $"{value:N1} {units[unit]}";
+    }
+}
+
+public sealed record TransactionRow(
+    Guid Id,
+    string Created,
+    string Operation,
+    string Status,
+    string Undo,
+    string Summary)
+{
+    public static TransactionRow FromRecord(TransactionRecord record)
+    {
+        return new TransactionRow(
+            record.Id,
+            record.CreatedAtUtc.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture),
+            record.OperationType.ToString(),
+            record.Status.ToString(),
+            record.UndoStatus.ToString(),
+            SummaryText(record.Summary));
+    }
+
+    public static string SummaryText(string summary)
+    {
+        try
+        {
+            using JsonDocument document = JsonDocument.Parse(summary);
+            if (document.RootElement.TryGetProperty("text", out JsonElement text))
+            {
+                return text.GetString() ?? summary;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        return summary;
+    }
+}

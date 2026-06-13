@@ -72,15 +72,37 @@ public sealed class FolderMergeOperationRunner
             Path.GetFullPath(sourceDirectory),
             Path.GetFullPath(destinationDirectory),
             mergePlan);
+        AddRootMetadata(operationPlan);
         var completedItems = new List<FolderMergeOperationItem>();
 
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Executing, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);
 
+        var stepIds = new Dictionary<FolderMergeOperationItem, Guid>();
+        int order = 1;
+        foreach (FolderMergeOperationItem operationItem in operationPlan.Items)
+        {
+            if (operationItem.Item.Action == FolderMergeAction.SkipUnchangedFile)
+            {
+                continue;
+            }
+
+            Guid stepId = Guid.NewGuid();
+            stepIds.Add(operationItem, stepId);
+            _steps.Add(new TransactionStepRecord(
+                stepId,
+                transactionId,
+                order++,
+                $"FolderMerge:{operationItem.Item.Action}",
+                "Pending",
+                operationItem.Item.SourcePath,
+                operationItem.Item.DestinationPath,
+                operationItem.PreservedDestinationPayloadPath));
+        }
+
         var startedSteps = new List<Guid>();
         try
         {
-            int order = 1;
             foreach (FolderMergeOperationItem operationItem in operationPlan.Items)
             {
                 if (operationItem.Item.Action == FolderMergeAction.SkipUnchangedFile)
@@ -88,16 +110,7 @@ public sealed class FolderMergeOperationRunner
                     continue;
                 }
 
-                Guid stepId = Guid.NewGuid();
-                _steps.Add(new TransactionStepRecord(
-                    stepId,
-                    transactionId,
-                    order++,
-                    $"FolderMerge:{operationItem.Item.Action}",
-                    "Pending",
-                    operationItem.Item.SourcePath,
-                    operationItem.Item.DestinationPath,
-                    operationItem.PreservedDestinationPayloadPath));
+                Guid stepId = stepIds[operationItem];
                 _steps.UpdateStatus(stepId, "Started");
                 startedSteps.Add(stepId);
 
@@ -320,30 +333,6 @@ public sealed class FolderMergeOperationRunner
             return;
         }
 
-        _items.Add(new TransactionItemRecord(
-            Guid.NewGuid(),
-            plan.TransactionId,
-            "FolderMergeRoot",
-            plan.SourceDirectory,
-            plan.DestinationDirectory,
-            plan.SourceDirectory,
-            plan.DestinationDirectory,
-            null,
-            true,
-            true,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            "Completed",
-            null));
-
         foreach (FolderMergeOperationItem operationItem in plan.Items.Where(item => item.Item.Action != FolderMergeAction.SkipUnchangedFile))
         {
             FileSnapshot? snapshot = operationItem.DestinationSnapshotAfterMerge;
@@ -371,5 +360,42 @@ public sealed class FolderMergeOperationRunner
                 "Completed",
                 operationItem.Item.Reason));
         }
+    }
+
+    private void AddRootMetadata(FolderMergeOperationPlan plan)
+    {
+        if (_items is null)
+        {
+            return;
+        }
+
+        if (_items.List(plan.TransactionId).Any(item => item.ItemKind == "FolderMergeRoot"))
+        {
+            return;
+        }
+
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            plan.TransactionId,
+            "FolderMergeRoot",
+            plan.SourceDirectory,
+            plan.DestinationDirectory,
+            plan.SourceDirectory,
+            plan.DestinationDirectory,
+            null,
+            true,
+            true,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
     }
 }

@@ -149,6 +149,95 @@ public sealed class FolderMergeOperationRunnerTests
         Assert.Equal(TransactionStatus.Expired, transactions.Get(result.Transaction.Id)?.Status);
     }
 
+    [Fact]
+    public void Recovery_WhenFolderMergeHasPendingSteps_ResumesAndCompletesUndoableTransaction()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string destination = Path.Combine(root, "destination");
+        CreateMergeFixture(source, destination);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, FolderMergeOperationRunner runner) = CreateRunner(root);
+        Guid transactionId = Guid.NewGuid();
+        string payloadPath = Path.Combine(root, "payload-root", "overwrite.payload");
+        Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        transactions.Upsert(new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.FolderMerge,
+            TransactionStatus.Executing,
+            UndoStatus.UnavailableUnsupported,
+            """{"text":"Folder merge recovery"}"""));
+        AddFolderMergeRoot(items, transactionId, source, destination);
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), transactionId, 1, "FolderMerge:CreateDirectory", "Pending", Path.Combine(source, "nested"), Path.Combine(destination, "nested"), null));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), transactionId, 2, "FolderMerge:CopyFile", "Pending", Path.Combine(source, "nested", "new.txt"), Path.Combine(destination, "nested", "new.txt"), null));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), transactionId, 3, "FolderMerge:OverwriteFile", "Pending", Path.Combine(source, "overwrite.txt"), Path.Combine(destination, "overwrite.txt"), payloadPath));
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Completed, recovered.Status);
+        Assert.Equal(UndoStatus.Available, recovered.UndoStatus);
+        Assert.All(steps.List(transactionId), step => Assert.Equal("Completed", step.Status));
+        Assert.Equal("new nested", File.ReadAllText(Path.Combine(destination, "nested", "new.txt")));
+        Assert.Equal("new overwrite", File.ReadAllText(Path.Combine(destination, "overwrite.txt")));
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(transactionId));
+        Assert.Equal("Active", payload.Status);
+        Assert.Equal("old overwrite", File.ReadAllText(payload.Path));
+
+        TransactionRecord undone = runner.Undo(ReconstructFolderMergePlanForTest(transactionId, source, destination, items));
+
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.False(File.Exists(Path.Combine(destination, "nested", "new.txt")));
+        Assert.False(Directory.Exists(Path.Combine(destination, "nested")));
+        Assert.Equal("old overwrite", File.ReadAllText(Path.Combine(destination, "overwrite.txt")));
+    }
+
+    [Fact]
+    public void Recovery_WhenFolderMergeOverwriteStartedAndFinished_CompletesPayloadMetadata()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string destination = Path.Combine(root, "destination");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(destination);
+        string sourceOverwrite = Path.Combine(source, "overwrite.txt");
+        string destinationOverwrite = Path.Combine(destination, "overwrite.txt");
+        File.WriteAllText(sourceOverwrite, "new overwrite");
+        File.WriteAllText(destinationOverwrite, "old overwrite");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, FolderMergeOperationRunner runner) = CreateRunner(root);
+        Guid transactionId = Guid.NewGuid();
+        string payloadPath = Path.Combine(root, "payload-root", "overwrite-started.payload");
+        Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        transactions.Upsert(new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.FolderMerge,
+            TransactionStatus.Executing,
+            UndoStatus.UnavailableUnsupported,
+            """{"text":"Folder merge started recovery"}"""));
+        AddFolderMergeRoot(items, transactionId, source, destination);
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), transactionId, 1, "FolderMerge:OverwriteFile", "Started", sourceOverwrite, destinationOverwrite, payloadPath));
+        File.Move(destinationOverwrite, payloadPath);
+        File.Copy(sourceOverwrite, destinationOverwrite);
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Completed, recovered.Status);
+        Assert.Equal(UndoStatus.Available, recovered.UndoStatus);
+        Assert.Equal("Completed", Assert.Single(steps.List(transactionId)).Status);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(transactionId));
+        Assert.Equal("Active", payload.Status);
+        Assert.Equal("old overwrite", File.ReadAllText(payload.Path));
+
+        TransactionRecord undone = runner.Undo(ReconstructFolderMergePlanForTest(transactionId, source, destination, items));
+
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal("old overwrite", File.ReadAllText(destinationOverwrite));
+    }
+
     private static void CreateMergeFixture(string source, string destination)
     {
         Directory.CreateDirectory(Path.Combine(source, "nested"));
@@ -188,5 +277,55 @@ public sealed class FolderMergeOperationRunnerTests
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Integration.Tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         return root;
+    }
+
+    private static void AddFolderMergeRoot(SqliteTransactionItemRepository items, Guid transactionId, string source, string destination)
+    {
+        items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            "FolderMergeRoot",
+            source,
+            destination,
+            source,
+            destination,
+            null,
+            true,
+            true,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+    }
+
+    private static FolderMergeOperationPlan ReconstructFolderMergePlanForTest(
+        Guid transactionId,
+        string source,
+        string destination,
+        SqliteTransactionItemRepository items)
+    {
+        var operationItems = new List<FolderMergeOperationItem>();
+        foreach (TransactionItemRecord item in items.List(transactionId).Where(item => item.ItemKind.StartsWith("FolderMerge:", StringComparison.Ordinal)))
+        {
+            string actionName = item.ItemKind["FolderMerge:".Length..];
+            FolderMergeAction action = Enum.Parse<FolderMergeAction>(actionName);
+            FileSnapshot? snapshot = action is FolderMergeAction.CopyFile or FolderMergeAction.OverwriteFile
+                ? new FileSnapshot(item.SizeAfter!.Value, item.ModifiedUtcAfter!.Value.UtcDateTime)
+                : null;
+            operationItems.Add(new FolderMergeOperationItem(
+                new FolderMergeItem(action, item.OriginalPath!, item.CurrentPath!, item.Reason),
+                item.PayloadPath,
+                snapshot));
+        }
+
+        return new FolderMergeOperationPlan(transactionId, source, destination, operationItems);
     }
 }

@@ -543,7 +543,7 @@ if (args is ["--self-test-operation-recovery"])
     string executionSource = Path.Combine(root, "execution-source.txt");
     string executionDestination = Path.Combine(root, "execution-destination.txt");
     File.WriteAllText(executionSource, "execution recovery");
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items) = CreateRepositories(root);
 
     Guid executionTransactionId = Guid.NewGuid();
     DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -703,6 +703,70 @@ if (args is ["--self-test-operation-recovery"])
         File.ReadAllText(recoveryReplaceDestination) != "replace recovery original")
     {
         throw new InvalidOperationException("Operation recovery smoke could not undo recovered replace state.");
+    }
+
+    string recoveryMergeSource = Path.Combine(root, "merge-source");
+    string recoveryMergeDestination = Path.Combine(root, "merge-destination");
+    Directory.CreateDirectory(recoveryMergeSource);
+    Directory.CreateDirectory(recoveryMergeDestination);
+    File.WriteAllText(Path.Combine(recoveryMergeSource, "created.txt"), "merge recovery created");
+    File.WriteAllText(Path.Combine(recoveryMergeSource, "overwrite.txt"), "merge recovery new");
+    File.WriteAllText(Path.Combine(recoveryMergeDestination, "overwrite.txt"), "merge recovery original");
+    Guid mergeTransactionId = Guid.NewGuid();
+    string mergePayload = Path.Combine(GetPayloadRoot(root), "merge-overwrite.payload");
+    Directory.CreateDirectory(Path.GetDirectoryName(mergePayload)!);
+    transactions.Upsert(new TransactionRecord(
+        mergeTransactionId,
+        DateTimeOffset.UtcNow,
+        DateTimeOffset.UtcNow,
+        OperationType.FolderMerge,
+        TransactionStatus.Executing,
+        UndoStatus.UnavailableUnsupported,
+        """{"text":"Folder merge execution recovery"}"""));
+    items.Add(new TransactionItemRecord(
+        Guid.NewGuid(),
+        mergeTransactionId,
+        "FolderMergeRoot",
+        recoveryMergeSource,
+        recoveryMergeDestination,
+        recoveryMergeSource,
+        recoveryMergeDestination,
+        null,
+        true,
+        true,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        "Completed",
+        null));
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), mergeTransactionId, 1, "FolderMerge:CopyFile", "Pending", Path.Combine(recoveryMergeSource, "created.txt"), Path.Combine(recoveryMergeDestination, "created.txt"), null));
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), mergeTransactionId, 2, "FolderMerge:OverwriteFile", "Pending", Path.Combine(recoveryMergeSource, "overwrite.txt"), Path.Combine(recoveryMergeDestination, "overwrite.txt"), mergePayload));
+
+    using var mergeOutput = new StringWriter();
+    int mergeExit = RunStatusMode(root, mergeOutput);
+    TransactionRecord mergeRecovered = transactions.Get(mergeTransactionId)
+        ?? throw new InvalidOperationException("Operation recovery smoke lost folder-merge transaction.");
+    if (mergeExit != 0 ||
+        mergeRecovered.Status != TransactionStatus.Completed ||
+        mergeRecovered.UndoStatus != UndoStatus.Available ||
+        mergeOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Operation recovery smoke did not recover folder-merge execution state.");
+    }
+
+    TransactionRecord mergeUndone = RunUndo(root, mergeTransactionId);
+    if (mergeUndone.Status != TransactionStatus.Undone ||
+        File.Exists(Path.Combine(recoveryMergeDestination, "created.txt")) ||
+        File.ReadAllText(Path.Combine(recoveryMergeDestination, "overwrite.txt")) != "merge recovery original")
+    {
+        throw new InvalidOperationException("Operation recovery smoke could not undo recovered folder-merge state.");
     }
 
     Console.WriteLine("SafeOps operation recovery smoke passed.");

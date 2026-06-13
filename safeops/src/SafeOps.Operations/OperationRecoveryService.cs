@@ -42,6 +42,7 @@ public sealed class OperationRecoveryService
             {
                 OperationType.Copy => RecoverCopyTransaction(transaction),
                 OperationType.Delete => RecoverDeleteTransaction(transaction),
+                OperationType.FolderMerge => RecoverFolderMergeTransaction(transaction),
                 OperationType.Move or OperationType.Rename => RecoverMoveLikeTransaction(transaction),
                 OperationType.Replace => RecoverReplaceTransaction(transaction),
                 _ => null
@@ -263,6 +264,76 @@ public sealed class OperationRecoveryService
         };
     }
 
+    private TransactionRecord? RecoverFolderMergeTransaction(TransactionRecord transaction)
+    {
+        if (_payloads is null)
+        {
+            return null;
+        }
+
+        TransactionItemRecord? root = _items.List(transaction.Id).SingleOrDefault(item => item.ItemKind == "FolderMergeRoot");
+        if (root?.OriginalPath is null || root.CurrentPath is null)
+        {
+            return null;
+        }
+
+        IReadOnlyList<TransactionStepRecord> storedSteps = _steps.List(transaction.Id)
+            .Where(step => step.StepType.StartsWith("FolderMerge:", StringComparison.Ordinal))
+            .OrderBy(step => step.StepOrder)
+            .ToArray();
+        if (storedSteps.Count == 0 || storedSteps.Any(step => step.Status == "Failed"))
+        {
+            return null;
+        }
+
+        foreach (TransactionStepRecord step in storedSteps)
+        {
+            if (!TryParseFolderMergeStep(step, out FolderMergeAction action) ||
+                string.IsNullOrWhiteSpace(step.FromPath) ||
+                string.IsNullOrWhiteSpace(step.ToPath))
+            {
+                return null;
+            }
+
+            if (step.Status == "Pending")
+            {
+                if (!TryExecuteFolderMergeStep(action, step))
+                {
+                    return null;
+                }
+
+                _steps.UpdateStatus(step.Id, "Completed");
+                AddFolderMergeStepMetadata(transaction.Id, action, step);
+                continue;
+            }
+
+            if (step.Status == "Started")
+            {
+                if (!IsFolderMergeStepComplete(action, step))
+                {
+                    if (!TryExecuteFolderMergeStep(action, step))
+                    {
+                        return null;
+                    }
+                }
+
+                _steps.UpdateStatus(step.Id, "Completed");
+                AddFolderMergeStepMetadata(transaction.Id, action, step);
+                continue;
+            }
+
+            if (step.Status == "Completed")
+            {
+                AddFolderMergeStepMetadata(transaction.Id, action, step);
+                continue;
+            }
+
+            return null;
+        }
+
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Completed);
+    }
+
     private TransactionRecord? RecoverCompletedReplaceExecution(
         TransactionRecord transaction,
         TransactionStepRecord step,
@@ -430,6 +501,130 @@ public sealed class OperationRecoveryService
             null,
             "Completed",
             null));
+    }
+
+    private void AddFolderMergeStepMetadata(Guid transactionId, FolderMergeAction action, TransactionStepRecord step)
+    {
+        if (_items.List(transactionId).Any(item =>
+                item.ItemKind == $"FolderMerge:{action}" &&
+                string.Equals(item.OriginalPath, step.FromPath, StringComparison.OrdinalIgnoreCase) &&
+                string.Equals(item.CurrentPath, step.ToPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        if (action == FolderMergeAction.OverwriteFile)
+        {
+            if (string.IsNullOrWhiteSpace(step.PayloadPath))
+            {
+                return;
+            }
+
+            UpsertActivePayload(transactionId, step.PayloadPath);
+        }
+
+        FileSnapshot? snapshot = action is FolderMergeAction.CopyFile or FolderMergeAction.OverwriteFile
+            ? FileSnapshot.Capture(step.ToPath!)
+            : null;
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            $"FolderMerge:{action}",
+            step.FromPath,
+            step.ToPath,
+            step.FromPath,
+            step.ToPath,
+            step.PayloadPath,
+            true,
+            action == FolderMergeAction.OverwriteFile,
+            null,
+            snapshot?.Length,
+            null,
+            null,
+            snapshot is null ? null : new DateTimeOffset(snapshot.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+    }
+
+    private static bool TryParseFolderMergeStep(TransactionStepRecord step, out FolderMergeAction action)
+    {
+        action = FolderMergeAction.Unsupported;
+        const string prefix = "FolderMerge:";
+        return step.StepType.StartsWith(prefix, StringComparison.Ordinal) &&
+            Enum.TryParse(step.StepType[prefix.Length..], out action) &&
+            action != FolderMergeAction.Unsupported &&
+            action != FolderMergeAction.SkipUnchangedFile;
+    }
+
+    private static bool IsFolderMergeStepComplete(FolderMergeAction action, TransactionStepRecord step)
+    {
+        return action switch
+        {
+            FolderMergeAction.CreateDirectory => Directory.Exists(step.ToPath),
+            FolderMergeAction.CopyFile => File.Exists(step.ToPath),
+            FolderMergeAction.OverwriteFile => File.Exists(step.ToPath) &&
+                !string.IsNullOrWhiteSpace(step.PayloadPath) &&
+                File.Exists(step.PayloadPath),
+            _ => false
+        };
+    }
+
+    private static bool TryExecuteFolderMergeStep(FolderMergeAction action, TransactionStepRecord step)
+    {
+        if (string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            return false;
+        }
+
+        switch (action)
+        {
+            case FolderMergeAction.CreateDirectory:
+                Directory.CreateDirectory(step.ToPath);
+                return true;
+            case FolderMergeAction.CopyFile:
+                if (!File.Exists(step.FromPath))
+                {
+                    return false;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(step.ToPath)!);
+                if (!File.Exists(step.ToPath))
+                {
+                    File.Copy(step.FromPath, step.ToPath, overwrite: false);
+                }
+
+                return File.Exists(step.ToPath);
+            case FolderMergeAction.OverwriteFile:
+                if (string.IsNullOrWhiteSpace(step.PayloadPath) || !File.Exists(step.FromPath))
+                {
+                    return false;
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(step.ToPath)!);
+                if (!File.Exists(step.PayloadPath))
+                {
+                    if (!File.Exists(step.ToPath))
+                    {
+                        return false;
+                    }
+
+                    File.Move(step.ToPath, step.PayloadPath);
+                }
+
+                if (!File.Exists(step.ToPath))
+                {
+                    File.Copy(step.FromPath, step.ToPath, overwrite: false);
+                }
+
+                return File.Exists(step.ToPath) && File.Exists(step.PayloadPath);
+            default:
+                return false;
+        }
     }
 
     private void UpsertActivePayload(Guid transactionId, string payloadPath)

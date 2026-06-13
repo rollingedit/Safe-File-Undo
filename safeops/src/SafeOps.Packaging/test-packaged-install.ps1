@@ -19,6 +19,9 @@ $installRoot = Join-Path $testRoot "App"
 $releaseInstallRoot = Join-Path $testRoot "ReleaseApp"
 $dataRoot = Join-Path $testRoot "Data"
 $dataSentinel = Join-Path $dataRoot "safeops.db"
+$releaseDataRoot = Join-Path $testRoot "ReleaseData"
+$releaseDataSentinel = Join-Path $releaseDataRoot "safeops.db"
+$releasePayloadSentinel = Join-Path $releaseDataRoot "Payloads\payload-sentinel.txt"
 $startMenuProgramsRoot = Join-Path $testRoot "StartMenu\Programs"
 $toastShortcut = Join-Path $startMenuProgramsRoot "SafeOps.lnk"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
@@ -297,6 +300,10 @@ try {
         throw "Installer did not copy SafeOps.exe to $releaseInstallRoot"
     }
 
+    New-Item -ItemType Directory -Path (Split-Path -Parent $releasePayloadSentinel) -Force | Out-Null
+    Set-Content -Path $releaseDataSentinel -Value "release transaction data sentinel"
+    Set-Content -Path $releasePayloadSentinel -Value "release payload sentinel"
+
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--can-upgrade")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-single-instance")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui")
@@ -345,14 +352,39 @@ try {
         throw "Installer upgrade did not preserve installed SafeOps.exe at $releaseInstallRoot"
     }
 
+    if ((Get-Content -Raw -Path $releaseDataSentinel).Trim() -ne "release transaction data sentinel") {
+        throw "Installer upgrade changed release data sentinel: $releaseDataSentinel"
+    }
+
+    if ((Get-Content -Raw -Path $releasePayloadSentinel).Trim() -ne "release payload sentinel") {
+        throw "Installer upgrade changed release payload sentinel: $releasePayloadSentinel"
+    }
+
     & $releaseUninstallScript `
         -InstallRoot $releaseInstallRoot `
         -RegistryRoot $releaseRegistryRoot `
         -StartupRegistryRoot $releaseStartupRegistryRoot `
-        -StartMenuProgramsRoot $startMenuProgramsRoot
+        -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -DataRoot $releaseDataRoot
 
     if (Test-Path $releaseInstallRoot) {
         throw "Uninstaller left install root behind: $releaseInstallRoot"
+    }
+
+    if (-not (Test-Path $releaseDataSentinel) -or -not (Test-Path $releasePayloadSentinel)) {
+        throw "Uninstaller removed release data without -RemoveData."
+    }
+
+    & $releaseUninstallScript `
+        -InstallRoot $releaseInstallRoot `
+        -RegistryRoot $releaseRegistryRoot `
+        -StartupRegistryRoot $releaseStartupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -DataRoot $releaseDataRoot `
+        -RemoveData
+
+    if (Test-Path $releaseDataRoot) {
+        throw "Uninstaller left release data root behind after -RemoveData: $releaseDataRoot"
     }
 
     if (Test-Path $toastShortcut) {

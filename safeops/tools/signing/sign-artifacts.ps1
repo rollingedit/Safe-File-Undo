@@ -10,9 +10,25 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
-$packagePath = Join-Path $repoRoot $PackageRoot
-$checksumsPath = Join-Path $repoRoot "artifacts\SHA256SUMS.txt"
-$symbolsPath = Join-Path $repoRoot "artifacts\SafeOps-win-x64-symbols.zip"
+
+function Resolve-InputPath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if ([System.IO.Path]::IsPathRooted($Path)) {
+        return (Resolve-Path $Path).Path
+    }
+
+    return (Resolve-Path (Join-Path $repoRoot $Path)).Path
+}
+
+$packagePath = Resolve-InputPath $PackageRoot
+$packageParent = Split-Path -Parent $packagePath
+$packageLeaf = Split-Path -Leaf $packagePath
+$checksumsPath = Join-Path $packageParent "SHA256SUMS.txt"
+$symbolsPath = Join-Path $packageParent "$packageLeaf-symbols.zip"
 $manifestPath = Join-Path $packagePath "PACKAGE_MANIFEST.json"
 $sparsePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\build-sparse-package.ps1"
 $sparsePackagePath = Join-Path $packagePath "SafeOps.Sparse.msix"

@@ -6,7 +6,21 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
-$packagePath = Join-Path $repoRoot $PackageRoot
+
+function Resolve-InputPath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if ([System.IO.Path]::IsPathRooted($Path)) {
+        return (Resolve-Path $Path).Path
+    }
+
+    return (Resolve-Path (Join-Path $repoRoot $Path)).Path
+}
+
+$packagePath = Resolve-InputPath $PackageRoot
 $manifestPath = Join-Path $packagePath "PACKAGE_MANIFEST.json"
 $sparsePackagePath = Join-Path $packagePath "SafeOps.Sparse.msix"
 

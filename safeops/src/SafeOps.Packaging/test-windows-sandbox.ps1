@@ -9,12 +9,39 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
-$packageRootPath = Resolve-Path (Join-Path $repoRoot $PackageRoot)
 $artifactsRoot = Resolve-Path (Join-Path $repoRoot "artifacts")
 $sandboxRoot = Join-Path $artifactsRoot "Sandbox"
 $runnerPath = Join-Path $sandboxRoot "run-safeops-sandbox.ps1"
 $wsbPath = Join-Path $sandboxRoot "SafeOpsSandbox.wsb"
 $resultPath = Join-Path $sandboxRoot "sandbox-result.txt"
+
+function Resolve-InputPath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if ([System.IO.Path]::IsPathRooted($Path)) {
+        return (Resolve-Path $Path).Path
+    }
+
+    return (Resolve-Path (Join-Path $repoRoot $Path)).Path
+}
+
+$packageRootPath = Resolve-InputPath $PackageRoot
+$artifactsRootPath = $artifactsRoot.Path.TrimEnd('\')
+if (-not $packageRootPath.StartsWith($artifactsRootPath + "\", [StringComparison]::OrdinalIgnoreCase)) {
+    throw "PackageRoot must be under the mapped artifacts directory for Windows Sandbox validation: $packageRootPath"
+}
+
+$sandboxPackageRelativePath = $packageRootPath.Substring($artifactsRootPath.Length).TrimStart('\')
+$sandboxPackageExpression = '$desktopArtifacts'
+foreach ($part in ($sandboxPackageRelativePath -split '\\')) {
+    if (-not [string]::IsNullOrWhiteSpace($part)) {
+        $escapedPart = $part.Replace("'", "''")
+        $sandboxPackageExpression = "Join-Path ($sandboxPackageExpression) '$escapedPart'"
+    }
+}
 
 if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.exe"))) {
     throw "SafeOps package was not found at $packageRootPath. Run package-dev.ps1 first."
@@ -43,7 +70,7 @@ $runner = @'
 $ErrorActionPreference = "Stop"
 
 $desktopArtifacts = Join-Path $env:USERPROFILE "Desktop\artifacts"
-$packageRoot = Join-Path $desktopArtifacts "SafeOps-win-x64"
+$packageRoot = __SANDBOX_PACKAGE_ROOT__
 $resultPath = Join-Path $desktopArtifacts "Sandbox\sandbox-result.txt"
 $installRoot = Join-Path $env:LOCALAPPDATA "SafeOps\App"
 $manifest = Join-Path $env:TEMP "safeops-sandbox-explorer.txt"
@@ -90,6 +117,7 @@ catch {
     throw
 }
 '@
+$runner = $runner.Replace("__SANDBOX_PACKAGE_ROOT__", $sandboxPackageExpression)
 $runner = $runner.Replace("__INSTALL_ARGUMENTS__", $installArgumentText)
 Set-Content -Path $runnerPath -Value $runner
 

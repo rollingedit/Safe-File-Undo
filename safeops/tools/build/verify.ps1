@@ -213,19 +213,19 @@ try {
         throw "Windows Sandbox runner must bind installer arguments by name."
     }
 
-    if ($sandboxRunnerContent.IndexOf('if (true) {', [StringComparison]::Ordinal) -lt 0 -or
+    if ($sandboxRunnerContent.IndexOf('if ($true) {', [StringComparison]::Ordinal) -lt 0 -or
         $sandboxRunnerContent.IndexOf('$installParameters.AllowUnsigned = $true', [StringComparison]::Ordinal) -lt 0) {
         throw "Windows Sandbox local validation runner did not include AllowUnsigned."
     }
 
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\SafeOps-win-x64" -RegisterSparsePackage }
     $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
-    if ($sandboxRunnerContent.IndexOf('if (false) {', [StringComparison]::Ordinal) -lt 0 -or
+    if ($sandboxRunnerContent.IndexOf('if ($false) {', [StringComparison]::Ordinal) -lt 0 -or
         $sandboxRunnerContent.IndexOf('$installParameters.AllowUnsigned = $true', [StringComparison]::Ordinal) -lt 0) {
         throw "Windows Sandbox release validation runner must not include AllowUnsigned."
     }
 
-    if ($sandboxRunnerContent.IndexOf('if (true) {', [StringComparison]::Ordinal) -lt 0 -or
+    if ($sandboxRunnerContent.IndexOf('if ($true) {', [StringComparison]::Ordinal) -lt 0 -or
         $sandboxRunnerContent.IndexOf('$installParameters.RegisterSparsePackage = $true', [StringComparison]::Ordinal) -lt 0) {
         throw "Windows Sandbox release validation runner did not include RegisterSparsePackage."
     }

@@ -116,8 +116,8 @@ catch {
 }
 '@
 $runner = $runner.Replace("__SANDBOX_PACKAGE_ROOT__", $sandboxPackageExpression)
-$runner = $runner.Replace("__ALLOW_UNSIGNED__", $AllowUnsigned.IsPresent.ToString().ToLowerInvariant())
-$runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $RegisterSparsePackage.IsPresent.ToString().ToLowerInvariant())
+$runner = $runner.Replace("__ALLOW_UNSIGNED__", $(if ($AllowUnsigned.IsPresent) { '$true' } else { '$false' }))
+$runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $(if ($RegisterSparsePackage.IsPresent) { '$true' } else { '$false' }))
 Set-Content -Path $runnerPath -Value $runner
 
 $escapedArtifacts = [System.Security.SecurityElement]::Escape($artifactsRoot.Path)

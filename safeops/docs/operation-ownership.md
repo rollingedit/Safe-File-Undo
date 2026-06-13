@@ -16,7 +16,7 @@ Required live coverage:
 Current implemented subpath:
 
 - `SafeOps.ShellExt` now exposes `ICopyHookW` on the existing shell COM object.
-- Installer and repair scripts register `HKCU\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps`.
+- Installer and repair scripts register copy-hook keys under `Directory`, `*`, and `AllFilesystemObjects` so live validation can prove which Explorer file paths actually invoke `ICopyHookW`.
 - The hook writes an operation manifest, launches `SafeOps.exe --own-explorer-operation --manifest <path>`, and returns `IDCANCEL` when the handoff succeeds so Explorer does not perform the folder operation.
 - `SafeOps.App --self-test-owned-explorer-operation` proves manifest-driven folder copy, move, rename, and delete create SafeOps transactions through the existing runners.
 

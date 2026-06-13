@@ -10,6 +10,8 @@ $paths = @(
     (Join-Path $RegistryRoot "*\shell\SafeOps"),
     (Join-Path $RegistryRoot "Directory\shell\SafeOps"),
     (Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+    (Join-Path $RegistryRoot "*\shellex\CopyHookHandlers\SafeOps"),
+    (Join-Path $RegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
     (Join-Path $RegistryRoot "CLSID\$clsid")
 )
 

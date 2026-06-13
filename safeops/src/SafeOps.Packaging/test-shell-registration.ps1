@@ -58,7 +58,13 @@ function Assert-ShellRegistration {
         Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected "SafeOps.exe"
     }
 
-    Assert-RegistryValue -Path (Join-Path $Root "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    foreach ($copyHook in @(
+        (Join-Path $Root "Directory\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $Root "*\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $Root "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps")
+    )) {
+        Assert-RegistryValue -Path $copyHook -Name "(default)" -Expected $clsid
+    }
 }
 
 try {
@@ -85,6 +91,8 @@ try {
         (Join-Path $registryRoot "*\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
         (Join-Path $registryRoot "CLSID\$clsid")
     )) {
         if (Test-Path $removedPath) {

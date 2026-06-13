@@ -558,6 +558,8 @@ if (args is ["--self-test-integration-repair"])
         AssertRegistryValue(classesRoot + $@"\*\shell\SafeOps", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + $@"\Directory\shell\SafeOps", "SafeOpsExe", exe);
         AssertRegistryValue(classesRoot + @"\Directory\shellex\CopyHookHandlers\SafeOps", "", WindowsIntegrationRepair.ShellClsid);
+        AssertRegistryValue(classesRoot + @"\*\shellex\CopyHookHandlers\SafeOps", "", WindowsIntegrationRepair.ShellClsid);
+        AssertRegistryValue(classesRoot + @"\AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps", "", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
         AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --ui --tray-ui");
     }

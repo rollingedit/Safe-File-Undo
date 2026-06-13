@@ -230,7 +230,13 @@ try {
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
         Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
     }
-    Assert-RegistryValue -Path (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    foreach ($copyHook in @(
+        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps")
+    )) {
+        Assert-RegistryValue -Path $copyHook -Name "(default)" -Expected $clsid
+    }
 
     $protocolRoot = Join-Path $registryRoot "safeops"
     Assert-RegistryValue -Path $protocolRoot -Name "(default)" -Expected "URL:SafeOps"
@@ -266,6 +272,8 @@ try {
         (Join-Path $registryRoot "*\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shell\SafeOps"),
         (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
         (Join-Path $registryRoot "CLSID\$clsid"),
         (Join-Path $registryRoot "safeops")
     )) {
@@ -323,6 +331,8 @@ try {
 
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
     if (-not (Test-Path $toastShortcut)) {
@@ -332,6 +342,8 @@ try {
     Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "safeops") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $releaseStartupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue
@@ -350,6 +362,8 @@ try {
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Name "ExplorerCommandHandler" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "SafeOps.ShellExt.dll")
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
@@ -410,6 +424,8 @@ try {
         (Join-Path $releaseRegistryRoot "*\shell\SafeOps"),
         (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps"),
         (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
         (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
         (Join-Path $releaseRegistryRoot "safeops")
     )) {

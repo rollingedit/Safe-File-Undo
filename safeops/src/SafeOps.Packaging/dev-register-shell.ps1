@@ -48,9 +48,16 @@ foreach ($target in $targets) {
     Set-ItemProperty -Path $target -Name "SafeOpsExe" -Value $SafeOpsExe
 }
 
-$copyHook = Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"
-New-Item -Path $copyHook -Force | Out-Null
-Set-ItemProperty -Path $copyHook -Name "(default)" -Value $clsid
+$copyHookTargets = @(
+    (Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+    (Join-Path $RegistryRoot "*\shellex\CopyHookHandlers\SafeOps"),
+    (Join-Path $RegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps")
+)
+
+foreach ($copyHook in $copyHookTargets) {
+    New-Item -Path $copyHook -Force | Out-Null
+    Set-ItemProperty -Path $copyHook -Name "(default)" -Value $clsid
+}
 
 Write-Host "Registered SafeOps shell extension for the current user."
 Write-Host "CLSID: $clsid"

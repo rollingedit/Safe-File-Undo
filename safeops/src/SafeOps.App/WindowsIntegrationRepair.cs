@@ -87,9 +87,17 @@ internal static class WindowsIntegrationRepair
             command.SetValue("SafeOpsExe", safeOpsExe, RegistryValueKind.String);
         }
 
-        using RegistryKey copyHook = classesRoot.CreateSubKey(@"Directory\shellex\CopyHookHandlers\SafeOps", writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open Explorer copy hook registry key.");
-        copyHook.SetValue("", ShellClsid, RegistryValueKind.String);
+        foreach (string copyHookTarget in new[]
+        {
+            @"Directory\shellex\CopyHookHandlers\SafeOps",
+            @"*\shellex\CopyHookHandlers\SafeOps",
+            @"AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"
+        })
+        {
+            using RegistryKey copyHook = classesRoot.CreateSubKey(copyHookTarget, writable: true)
+                ?? throw new InvalidOperationException("SafeOps could not open Explorer copy hook registry key.");
+            copyHook.SetValue("", ShellClsid, RegistryValueKind.String);
+        }
     }
 
     [SupportedOSPlatform("windows")]

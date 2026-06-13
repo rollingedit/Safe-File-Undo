@@ -9,6 +9,8 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.Principal;
 
+const string InstanceSuffixEnvironmentVariable = "SAFEOPS_INSTANCE_SUFFIX";
+
 if (args.Length == 0)
 {
     Environment.ExitCode = RunDefaultLaunch(GetLocalAppDataRoot(), Console.Out);
@@ -2311,11 +2313,51 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
         cancellation.Token,
         error);
 
-    int sendResult = SendDesktopActivationToRunningBroker(pipeName, expected, error);
-    if (sendResult != 0)
+    string? currentExecutable = Environment.ProcessPath;
+    if (string.IsNullOrWhiteSpace(currentExecutable) || !File.Exists(currentExecutable))
     {
         cancellation.Cancel();
-        return sendResult;
+        error.WriteLine("SafeOps single-instance self-test could not resolve the current executable path.");
+        return 1;
+    }
+
+    var childStart = new ProcessStartInfo(currentExecutable)
+    {
+        UseShellExecute = false,
+        RedirectStandardError = true,
+        RedirectStandardOutput = true,
+    };
+    childStart.Environment[InstanceSuffixEnvironmentVariable] = suffix;
+    childStart.ArgumentList.Add("--ui");
+    foreach (string argument in expected)
+    {
+        childStart.ArgumentList.Add(argument);
+    }
+
+    using Process child = Process.Start(childStart)
+        ?? throw new InvalidOperationException("Failed to start SafeOps single-instance child process.");
+
+    if (!child.WaitForExit(5000))
+    {
+        cancellation.Cancel();
+        try
+        {
+            child.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+
+        error.WriteLine("SafeOps single-instance self-test child process did not exit.");
+        return 1;
+    }
+
+    if (child.ExitCode != 0)
+    {
+        cancellation.Cancel();
+        error.WriteLine($"SafeOps single-instance self-test child process failed with exit code {child.ExitCode}.");
+        error.Write(child.StandardError.ReadToEnd());
+        return 1;
     }
 
     if (!received.Task.Wait(TimeSpan.FromSeconds(5)))
@@ -2346,12 +2388,12 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
 
 static string GetSingleInstanceMutexName(string? suffix = null)
 {
-    return $"SafeOps.User.{GetCurrentUserSid()}{suffix}";
+    return $"SafeOps.User.{GetCurrentUserSid()}{suffix ?? Environment.GetEnvironmentVariable(InstanceSuffixEnvironmentVariable)}";
 }
 
 static string GetSingleInstancePipeName(string? suffix = null)
 {
-    return $"SafeOps.{GetCurrentUserSid()}{suffix}";
+    return $"SafeOps.{GetCurrentUserSid()}{suffix ?? Environment.GetEnvironmentVariable(InstanceSuffixEnvironmentVariable)}";
 }
 
 static string GetCurrentUserSid()

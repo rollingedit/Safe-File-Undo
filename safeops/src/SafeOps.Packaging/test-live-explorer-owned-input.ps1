@@ -664,6 +664,37 @@ function Invoke-ExplorerContextMenuCommand {
     Click-ElementCenter -Element $menuItem
 }
 
+function Invoke-ExplorerCommandButton {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$CommandName
+    )
+
+    $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($ExplorerWindow)
+    if ($windowElement -eq $null) {
+        throw "Could not read Explorer automation window $ExplorerWindow"
+    }
+
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $deadline = (Get-Date).AddSeconds(10)
+    while ((Get-Date) -lt $deadline) {
+        $buttons = $windowElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+        foreach ($button in $buttons) {
+            $normalized = ($button.Current.Name -replace '&', '').Trim()
+            if ($normalized -eq $CommandName -and -not $button.Current.IsOffscreen) {
+                Click-ElementCenter -Element $button
+                return
+            }
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    throw "Could not find visible Explorer command button '$CommandName'."
+}
+
 function Focus-ExplorerSelection {
     param([string]$Path)
 
@@ -826,6 +857,13 @@ $contextCutDestination = Join-Path $contextDestinationRoot "context-cut-source.t
 $contextDeleteSource = Join-Path $sourceRoot "context-delete-source.txt"
 $contextRenameSource = Join-Path $sourceRoot "context-rename-source.txt"
 $contextRenameDestination = Join-Path $sourceRoot "context-renamed-by-safeops.txt"
+$commandCopySource = Join-Path $sourceRoot "command-copy-source.txt"
+$commandCopyDestination = Join-Path $destinationRoot "command-copy-source.txt"
+$commandCutSource = Join-Path $sourceRoot "command-cut-source.txt"
+$commandCutDestination = Join-Path $destinationRoot "command-cut-source.txt"
+$commandDeleteSource = Join-Path $sourceRoot "command-delete-source.txt"
+$commandRenameSource = Join-Path $sourceRoot "command-rename-source.txt"
+$commandRenameDestination = Join-Path $sourceRoot "command-renamed-by-safeops.txt"
 $dragSource = Join-Path $dragSourceRoot "drag-source.txt"
 $dragDestination = Join-Path $dragDestinationRoot "drag-source.txt"
 $moveSource = Join-Path $sourceRoot "move-source.txt"
@@ -860,6 +898,10 @@ try {
     Set-Content -LiteralPath $contextCutSource -Value "SafeOps live owned context menu cut validation"
     Set-Content -LiteralPath $contextDeleteSource -Value "SafeOps live owned context menu delete validation"
     Set-Content -LiteralPath $contextRenameSource -Value "SafeOps live owned context menu rename validation"
+    Set-Content -LiteralPath $commandCopySource -Value "SafeOps live owned command bar copy validation"
+    Set-Content -LiteralPath $commandCutSource -Value "SafeOps live owned command bar cut validation"
+    Set-Content -LiteralPath $commandDeleteSource -Value "SafeOps live owned command bar delete validation"
+    Set-Content -LiteralPath $commandRenameSource -Value "SafeOps live owned command bar rename validation"
     Set-Content -LiteralPath $dragSource -Value "SafeOps live owned drag drop validation"
     Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
     Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
@@ -1002,6 +1044,90 @@ try {
 
     if (-not (Test-Path -LiteralPath $contextRenameDestination) -or (Test-Path -LiteralPath $contextRenameSource)) {
         throw "SafeOps-owned Explorer context-menu Rename did not rename exactly from $contextRenameSource to $contextRenameDestination"
+    }
+
+    Write-LiveLog "Proving Explorer command-bar Copy then Paste ownership."
+    $commandCopyWindow = Focus-ExplorerSelection -Path $commandCopySource
+    Invoke-ExplorerCommandButton -ExplorerWindow $commandCopyWindow -CommandName "Copy"
+    Start-Sleep -Milliseconds 750
+
+    $commandDestinationWindow = Focus-ExplorerFolder -Folder $destinationRoot
+    Invoke-ExplorerCommandButton -ExplorerWindow $commandDestinationWindow -CommandName "Paste"
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer command-bar Paste did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $commandCopyDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $commandCopyDestination)) {
+        throw "SafeOps-owned Explorer command-bar Copy/Paste did not create $commandCopyDestination"
+    }
+
+    Write-LiveLog "Proving Explorer command-bar Cut then Paste ownership."
+    $commandCutWindow = Focus-ExplorerSelection -Path $commandCutSource
+    Invoke-ExplorerCommandButton -ExplorerWindow $commandCutWindow -CommandName "Cut"
+    Start-Sleep -Milliseconds 750
+
+    $commandDestinationWindow = Focus-ExplorerFolder -Folder $destinationRoot
+    Invoke-ExplorerCommandButton -ExplorerWindow $commandDestinationWindow -CommandName "Paste"
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer command-bar Paste after Cut did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $commandCutDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $commandCutDestination) -or (Test-Path -LiteralPath $commandCutSource)) {
+        throw "SafeOps-owned Explorer command-bar Cut/Paste did not move exactly from $commandCutSource to $commandCutDestination"
+    }
+
+    Write-LiveLog "Proving Explorer command-bar Delete ownership."
+    $commandDeleteWindow = Focus-ExplorerSelection -Path $commandDeleteSource
+    Invoke-ExplorerCommandButton -ExplorerWindow $commandDeleteWindow -CommandName "Delete"
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer command-bar Delete did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $commandDeleteSource)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (Test-Path -LiteralPath $commandDeleteSource) {
+        throw "SafeOps-owned Explorer command-bar Delete did not remove $commandDeleteSource"
+    }
+
+    Write-LiveLog "Proving Explorer command-bar Rename ownership."
+    $commandRenameWindow = Focus-ExplorerSelection -Path $commandRenameSource
+    Invoke-ExplorerCommandButton -ExplorerWindow $commandRenameWindow -CommandName "Rename"
+    $renameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
+    if ($renameDialog -eq $null) {
+        throw "Explorer command-bar Rename did not show the SafeOps rename dialog."
+    }
+
+    Invoke-RenameDialog -Dialog $renameDialog -NewName (Split-Path -Leaf $commandRenameDestination)
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $commandRenameDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $commandRenameDestination) -or (Test-Path -LiteralPath $commandRenameSource)) {
+        throw "SafeOps-owned Explorer command-bar Rename did not rename exactly from $commandRenameSource to $commandRenameDestination"
     }
 
     Write-LiveLog "Proving Explorer drag/drop ownership."

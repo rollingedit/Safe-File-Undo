@@ -58,6 +58,9 @@ public static class SafeOpsOwnedInputNative
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
+    public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
+
+    [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
     [DllImport("kernel32.dll")]
@@ -163,6 +166,24 @@ public static class SafeOpsOwnedInputNative
         mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
     }
 
+    public static void LeftDown(int x, int y)
+    {
+        SetCursorPos(x, y);
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    public static void LeftUp(int x, int y)
+    {
+        SetCursorPos(x, y);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    public static void MoveMouse(int x, int y)
+    {
+        SetCursorPos(x, y);
+        mouse_event(0x0001, 0, 0, 0, UIntPtr.Zero);
+    }
+
     public static bool ForceForegroundWindow(IntPtr hWnd)
     {
         ShowWindow(hWnd, 5);
@@ -182,6 +203,41 @@ public static class SafeOpsOwnedInputNative
     }
 }
 "@
+
+function Set-WindowRectangle {
+    param(
+        [IntPtr]$Window,
+        [int]$X,
+        [int]$Y,
+        [int]$Width,
+        [int]$Height
+    )
+
+    [void][SafeOpsOwnedInputNative]::ShowWindow($Window, 9)
+    Start-Sleep -Milliseconds 150
+    [void][SafeOpsOwnedInputNative]::MoveWindow($Window, $X, $Y, $Width, $Height, $true)
+    Start-Sleep -Milliseconds 300
+}
+
+function Set-WindowsByTitleRectangle {
+    param(
+        [string]$Title,
+        [int]$X,
+        [int]$Y,
+        [int]$Width,
+        [int]$Height
+    )
+
+    [void][SafeOpsOwnedInputNative]::EnumWindows([SafeOpsOwnedInputNative+EnumWindowsProc]{
+        param([IntPtr]$hWnd, [IntPtr]$lParam)
+
+        if ([SafeOpsOwnedInputNative]::IsWindowVisible($hWnd) -and (Get-WindowText -Window $hWnd) -eq $Title) {
+            Set-WindowRectangle -Window $hWnd -X $X -Y $Y -Width $Width -Height $Height
+        }
+
+        return $true
+    }, [IntPtr]::Zero)
+}
 
 function Get-WindowText {
     param([IntPtr]$Window)
@@ -486,6 +542,35 @@ function Click-ElementCenter {
     }
 }
 
+function Drag-ElementCenterToElementCenter {
+    param(
+        [System.Windows.Automation.AutomationElement]$Source,
+        [System.Windows.Automation.AutomationElement]$Destination
+    )
+
+    $sourceRect = $Source.Current.BoundingRectangle
+    $destinationRect = $Destination.Current.BoundingRectangle
+    if ($sourceRect.IsEmpty -or $destinationRect.IsEmpty) {
+        throw "Cannot drag with an empty source or destination rectangle."
+    }
+
+    $startX = [int]($sourceRect.Left + ($sourceRect.Width / 2))
+    $startY = [int]($sourceRect.Top + ($sourceRect.Height / 2))
+    $endX = [int]($destinationRect.Left + ($destinationRect.Width / 2))
+    $endY = [int]($destinationRect.Top + ($destinationRect.Height / 2))
+
+    [SafeOpsOwnedInputNative]::LeftDown($startX, $startY)
+    Start-Sleep -Milliseconds 250
+    for ($i = 1; $i -le 8; $i++) {
+        $x = [int]($startX + (($endX - $startX) * $i / 8))
+        $y = [int]($startY + (($endY - $startY) * $i / 8))
+        [SafeOpsOwnedInputNative]::MoveMouse($x, $y)
+        Start-Sleep -Milliseconds 80
+    }
+
+    [SafeOpsOwnedInputNative]::LeftUp($endX, $endY)
+}
+
 function Find-DescendantByName {
     param(
         [System.Windows.Automation.AutomationElement]$Root,
@@ -715,6 +800,8 @@ $appDataRoot = Join-Path $testRoot "AppData"
 $sourceRoot = Join-Path $testRoot "Source"
 $destinationRoot = Join-Path $testRoot "Destination"
 $contextDestinationRoot = Join-Path $testRoot "ContextDestination"
+$dragSourceRoot = Join-Path $testRoot "DragSource"
+$dragDestinationRoot = Join-Path $testRoot "DragDestination"
 $copySource = Join-Path $sourceRoot "copy-source.txt"
 $copyDestination = Join-Path $destinationRoot "copy-source.txt"
 $overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
@@ -726,6 +813,8 @@ $contextCutDestination = Join-Path $contextDestinationRoot "context-cut-source.t
 $contextDeleteSource = Join-Path $sourceRoot "context-delete-source.txt"
 $contextRenameSource = Join-Path $sourceRoot "context-rename-source.txt"
 $contextRenameDestination = Join-Path $sourceRoot "context-renamed-by-safeops.txt"
+$dragSource = Join-Path $dragSourceRoot "drag-source.txt"
+$dragDestination = Join-Path $dragDestinationRoot "drag-source.txt"
 $moveSource = Join-Path $sourceRoot "move-source.txt"
 $moveDestination = Join-Path $destinationRoot "move-source.txt"
 $deleteSource = Join-Path $sourceRoot "delete-source.txt"
@@ -747,7 +836,7 @@ function Write-LiveLog {
 }
 
 try {
-    New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot, $contextDestinationRoot | Out-Null
+    New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot, $contextDestinationRoot, $dragSourceRoot, $dragDestinationRoot | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
     Set-Content -LiteralPath $copySource -Value "SafeOps live owned input copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "SafeOps live owned input overwrite replacement"
@@ -756,6 +845,7 @@ try {
     Set-Content -LiteralPath $contextCutSource -Value "SafeOps live owned context menu cut validation"
     Set-Content -LiteralPath $contextDeleteSource -Value "SafeOps live owned context menu delete validation"
     Set-Content -LiteralPath $contextRenameSource -Value "SafeOps live owned context menu rename validation"
+    Set-Content -LiteralPath $dragSource -Value "SafeOps live owned drag drop validation"
     Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
     Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
     Set-Content -LiteralPath $renameSource -Value "SafeOps live owned input rename validation"
@@ -898,6 +988,48 @@ try {
         throw "SafeOps-owned Explorer context-menu Rename did not rename exactly from $contextRenameSource to $contextRenameDestination"
     }
 
+    Write-LiveLog "Proving Explorer drag/drop ownership."
+    $dragSourceWindow = Focus-ExplorerSelection -Path $dragSource
+    Set-WindowRectangle -Window $dragSourceWindow -X 30 -Y 90 -Width 580 -Height 560
+    Set-WindowsByTitleRectangle -Title "DragSource - File Explorer" -X 30 -Y 90 -Width 580 -Height 560
+
+    $dragDestinationWindow = Focus-ExplorerFolder -Folder $dragDestinationRoot
+    Set-WindowRectangle -Window $dragDestinationWindow -X 650 -Y 90 -Width 430 -Height 560
+    Set-WindowsByTitleRectangle -Title "DragDestination - File Explorer" -X 650 -Y 90 -Width 430 -Height 560
+
+    [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($dragSourceWindow)
+    Start-Sleep -Milliseconds 500
+    Set-WindowsByTitleRectangle -Title "DragSource - File Explorer" -X 30 -Y 90 -Width 580 -Height 560
+
+    $dragSourceElement = Find-DescendantByName -Root ([System.Windows.Automation.AutomationElement]::FromHandle($dragSourceWindow)) -Name (Split-Path -Leaf $dragSource)
+    if ($dragSourceElement -eq $null) {
+        $dragSourceElement = Find-DescendantByName -Root ([System.Windows.Automation.AutomationElement]::FromHandle($dragSourceWindow)) -Name ([System.IO.Path]::GetFileNameWithoutExtension($dragSource))
+    }
+
+    if ($dragSourceElement -eq $null) {
+        throw "Could not find Explorer drag source element for $dragSource"
+    }
+
+    $dragDestinationElement = [System.Windows.Automation.AutomationElement]::FromHandle($dragDestinationWindow)
+    Write-LiveLog "Drag source rectangle: $($dragSourceElement.Current.BoundingRectangle)"
+    Write-LiveLog "Drag destination rectangle: $($dragDestinationElement.Current.BoundingRectangle)"
+    Drag-ElementCenterToElementCenter -Source $dragSourceElement -Destination $dragDestinationElement
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer drag/drop did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $dragDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $dragDestination) -or (Test-Path -LiteralPath $dragSource)) {
+        throw "SafeOps-owned Explorer drag/drop did not move exactly from $dragSource to $dragDestination"
+    }
+
     Write-LiveLog "Proving Explorer Ctrl+X then Ctrl+V move ownership."
     Focus-ExplorerSelection -Path $moveSource | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlX()
@@ -989,8 +1121,8 @@ try {
     }
 
     $undoAvailableCount = ([regex]::Matches($history, "Undo:\s*Available")).Count
-    if ($undoAvailableCount -lt 9) {
-        throw "SafeOps history did not show undo available for all nine operations. History: $history"
+    if ($undoAvailableCount -lt 10) {
+        throw "SafeOps history did not show undo available for all ten operations. History: $history"
     }
 
     $passed = $true

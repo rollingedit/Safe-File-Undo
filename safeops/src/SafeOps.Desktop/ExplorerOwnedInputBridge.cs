@@ -207,7 +207,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return CallNextHookEx(_mouseHook, code, wParam, lParam);
         }
 
-        if (message == WmLButtonDown && ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused())
+        if (message == WmLButtonDown && IsExplorerWindowAtPoint(Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam).Point))
         {
             MOUSEHOOKSTRUCT mouseDown = Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam);
             if (TryReadFocusedExplorerInlineRename(out string? editedName) &&
@@ -254,10 +254,22 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 return 1;
             }
 
-            ExplorerContext? context = ExplorerContext.TryReadFocused();
-            string[] selected = context?.SelectedPaths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray() ?? [];
-            _lastSingleSelectionPath = selected.Length == 1 ? selected[0] : _lastSingleSelectionPath;
-            _dragCandidate = selected.Length == 0 ? null : new DragCandidate(mouseDown.Point, context!, false);
+            _dragCandidate = null;
+            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    ExplorerContext? context = ExplorerContext.TryReadAtPoint(mouseDown.Point) ?? ExplorerContext.TryReadFocused();
+                    string[] selected = context?.SelectedPaths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray() ?? [];
+                    _lastSingleSelectionPath = selected.Length == 1 ? selected[0] : _lastSingleSelectionPath;
+                    _dragCandidate = selected.Length == 0 ? null : new DragCandidate(mouseDown.Point, context!, false);
+                    Trace($"drag cache selected={selected.Length} start={mouseDown.Point.X},{mouseDown.Point.Y}");
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    Trace($"drag cache unavailable {ex.GetType().Name}: {ex.Message}");
+                }
+            });
             return CallNextHookEx(_mouseHook, code, wParam, lParam);
         }
 
@@ -272,15 +284,22 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return CallNextHookEx(_mouseHook, code, wParam, lParam);
         }
 
-        if (message == WmLButtonUp && _dragCandidate is DragCandidate { Moved: true } dragCandidate)
+        if (message == WmLButtonUp && _dragCandidate is DragCandidate dragCandidate)
         {
             _dragCandidate = null;
+            MOUSEHOOKSTRUCT mouseUp = Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam);
+            Trace($"drag mouse-up moved={dragCandidate.Moved} distance={Distance(dragCandidate.Start, mouseUp.Point):F1} release={mouseUp.Point.X},{mouseUp.Point.Y}");
+            if (!dragCandidate.Moved && Distance(dragCandidate.Start, mouseUp.Point) < 8)
+            {
+                return CallNextHookEx(_mouseHook, code, wParam, lParam);
+            }
+
             if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
             {
+                Trace("drag drop skipped reason=busy");
                 return 1;
             }
 
-            MOUSEHOOKSTRUCT mouseUp = Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam);
             System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
             {
                 try
@@ -383,13 +402,15 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private bool TryHandleDragDrop(ExplorerContext sourceContext, POINT releasePoint)
     {
         string[] selected = sourceContext.SelectedPaths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
+        Trace($"drag drop handle selected={selected.Length} release={releasePoint.X},{releasePoint.Y}");
         if (selected.Length == 0)
         {
             ShowUnavailable("SafeOps cannot prove the exact dragged file or folder.");
             return false;
         }
 
-        string? destinationFolder = TryReadExplorerFolderAtPoint(releasePoint);
+        string? destinationFolder = ExplorerContext.TryReadAtPoint(releasePoint)?.FolderPath ?? TryReadExplorerFolderAtPoint(releasePoint);
+        Trace($"drag drop destination={destinationFolder ?? "<null>"}");
         if (string.IsNullOrWhiteSpace(destinationFolder) || !Directory.Exists(destinationFolder))
         {
             ShowUnavailable("SafeOps blocked Explorer drag/drop because the exact destination folder was unavailable.");
@@ -537,6 +558,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         IntPtr window = WindowFromPoint(point);
         if (window == IntPtr.Zero)
         {
+            Trace("folder-at-point unavailable reason=no-window");
             return null;
         }
 
@@ -546,9 +568,12 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             root = window;
         }
 
+        Trace($"folder-at-point root={root} class={GetWindowClassName(root)} title={GetWindowTextValue(root)} point={point.X},{point.Y}");
+
         Type? shellType = Type.GetTypeFromProgID("Shell.Application");
         if (shellType is null)
         {
+            Trace("folder-at-point unavailable reason=no-shell-application");
             return null;
         }
 
@@ -557,7 +582,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             dynamic shell = Activator.CreateInstance(shellType)!;
             foreach (dynamic shellWindow in shell.Windows())
             {
-                if (new IntPtr(Convert.ToInt64(shellWindow.HWND)) != root)
+                IntPtr shellRoot = new(Convert.ToInt64(shellWindow.HWND));
+                Trace($"folder-at-point shellWindow={shellRoot} class={GetWindowClassName(shellRoot)} title={GetWindowTextValue(shellRoot)} same={IsSameExplorerWindow(shellRoot, root)}");
+                if (!IsSameExplorerWindow(shellRoot, root))
                 {
                     continue;
                 }
@@ -567,15 +594,58 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         }
         catch (COMException)
         {
+            Trace("folder-at-point unavailable reason=com-exception");
         }
         catch (RuntimeBinderException)
         {
+            Trace("folder-at-point unavailable reason=runtime-binder");
         }
         catch (InvalidCastException)
         {
+            Trace("folder-at-point unavailable reason=invalid-cast");
         }
 
+        Trace("folder-at-point unavailable reason=no-shell-window-match");
         return null;
+    }
+
+    private static bool IsExplorerWindowAtPoint(POINT point)
+    {
+        IntPtr window = WindowFromPoint(point);
+        if (window == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        IntPtr root = GetAncestor(window, 2);
+        if (root == IntPtr.Zero)
+        {
+            root = window;
+        }
+
+        _ = GetWindowThreadProcessId(root, out uint processId);
+        if (processId == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            using Process process = Process.GetProcessById((int)processId);
+            return string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (Win32Exception)
+        {
+            return false;
+        }
     }
 
     private static double Distance(POINT first, POINT second)
@@ -976,6 +1046,74 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             }
 
             Trace("context unavailable reason=no-shell-window-match");
+            return null;
+        }
+
+        public static ExplorerContext? TryReadAtPoint(POINT point)
+        {
+            IntPtr window = WindowFromPoint(point);
+            if (window == IntPtr.Zero)
+            {
+                Trace("context unavailable reason=no-point-window");
+                return null;
+            }
+
+            IntPtr root = GetAncestor(window, 2);
+            if (root == IntPtr.Zero)
+            {
+                root = window;
+            }
+
+            Trace($"context pointRoot={root} class={GetWindowClassName(root)} title={GetWindowTextValue(root)} point={point.X},{point.Y}");
+
+            Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+            if (shellType is null)
+            {
+                Trace("context unavailable reason=no-shell-application");
+                return null;
+            }
+
+            try
+            {
+                dynamic shell = Activator.CreateInstance(shellType)!;
+                foreach (dynamic windowItem in shell.Windows())
+                {
+                    IntPtr shellWindow = new(Convert.ToInt64(windowItem.HWND));
+                    Trace($"context shellWindow={shellWindow} class={GetWindowClassName(shellWindow)} title={GetWindowTextValue(shellWindow)} samePoint={IsSameExplorerWindow(shellWindow, root)}");
+                    if (!IsSameExplorerWindow(shellWindow, root))
+                    {
+                        continue;
+                    }
+
+                    dynamic document = windowItem.Document;
+                    string? folder = TryGetPath(document.Folder.Self);
+                    var selected = new List<string>();
+                    foreach (dynamic item in document.SelectedItems())
+                    {
+                        string? path = TryGetPath(item);
+                        if (!string.IsNullOrWhiteSpace(path))
+                        {
+                            selected.Add(path);
+                        }
+                    }
+
+                    return new ExplorerContext(folder, selected);
+                }
+            }
+            catch (COMException)
+            {
+                Trace("context unavailable reason=com-exception");
+            }
+            catch (RuntimeBinderException)
+            {
+                Trace("context unavailable reason=runtime-binder");
+            }
+            catch (InvalidCastException)
+            {
+                Trace("context unavailable reason=invalid-cast");
+            }
+
+            Trace("context unavailable reason=no-point-shell-window-match");
             return null;
         }
 

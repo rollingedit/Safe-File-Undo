@@ -111,6 +111,13 @@ Sign with a certificate thumbprint:
 powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CertificateThumbprint <thumbprint>
 ```
 
+Sign with a PFX file:
+
+```powershell
+$env:SAFEOPS_SIGNING_CERT_PASSWORD = "<password>"
+powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CertificatePath <path-to-pfx>
+```
+
 After signing, the script marks `PACKAGE_MANIFEST.json` as signed and regenerates `artifacts/SHA256SUMS.txt` against the signed files. Production release must use real code signing. The check-only mode does not make artifacts shippable.
 
 ## Windows Sandbox Verification

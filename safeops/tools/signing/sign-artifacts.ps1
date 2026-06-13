@@ -2,6 +2,8 @@
 param(
     [string]$PackageRoot = "artifacts\SafeOps-win-x64",
     [string]$CertificateThumbprint = "",
+    [string]$CertificatePath = "",
+    [string]$CertificatePassword = $env:SAFEOPS_SIGNING_CERT_PASSWORD,
     [switch]$CheckOnly
 )
 
@@ -78,8 +80,12 @@ if ($CheckOnly) {
     return
 }
 
-if ([string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
-    throw "CertificateThumbprint is required unless -CheckOnly is used."
+if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -and -not [string]::IsNullOrWhiteSpace($CertificatePath)) {
+    throw "Use either CertificateThumbprint or CertificatePath, not both."
+}
+
+if ([string]::IsNullOrWhiteSpace($CertificateThumbprint) -and [string]::IsNullOrWhiteSpace($CertificatePath)) {
+    throw "CertificateThumbprint or CertificatePath is required unless -CheckOnly is used."
 }
 
 $signtool = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue |
@@ -91,20 +97,63 @@ if ([string]::IsNullOrWhiteSpace($signtool)) {
 }
 
 foreach ($target in $signTargets) {
-    & $signtool sign /sha1 $CertificateThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $target.FullName
+    if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
+        & $signtool sign /sha1 $CertificateThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $target.FullName
+    }
+    else {
+        if (-not (Test-Path $CertificatePath)) {
+            throw "CertificatePath was not found: $CertificatePath"
+        }
+
+        $certificateArguments = @("sign", "/f", $CertificatePath, "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256")
+        if (-not [string]::IsNullOrWhiteSpace($CertificatePassword)) {
+            $certificateArguments += @("/p", $CertificatePassword)
+        }
+
+        $certificateArguments += $target.FullName
+        & $signtool @certificateArguments
+    }
+
     if ($LASTEXITCODE -ne 0) {
         throw "Signing failed for $($target.FullName)."
     }
 }
 
-$certificate = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -ErrorAction SilentlyContinue |
-    Where-Object { $_.Thumbprint -eq $CertificateThumbprint } |
-    Select-Object -First 1
-if ($null -eq $certificate) {
-    throw "Signing certificate was not found in CurrentUser or LocalMachine certificate stores: $CertificateThumbprint"
+$certificateSubject = ""
+if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
+    $certificate = Get-ChildItem Cert:\CurrentUser\My, Cert:\LocalMachine\My -ErrorAction SilentlyContinue |
+        Where-Object { $_.Thumbprint -eq $CertificateThumbprint } |
+        Select-Object -First 1
+    if ($null -eq $certificate) {
+        throw "Signing certificate was not found in CurrentUser or LocalMachine certificate stores: $CertificateThumbprint"
+    }
+
+    $certificateSubject = $certificate.Subject
+}
+else {
+    $flags = [System.Security.Cryptography.X509Certificates.X509KeyStorageFlags]::EphemeralKeySet
+    $certificate = if ([string]::IsNullOrWhiteSpace($CertificatePassword)) {
+        [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($CertificatePath, "", $flags)
+    }
+    else {
+        [System.Security.Cryptography.X509Certificates.X509Certificate2]::new($CertificatePath, $CertificatePassword, $flags)
+    }
+
+    $certificateSubject = $certificate.Subject
 }
 
-& powershell -ExecutionPolicy Bypass -File $sparsePackageScript -OutputRoot "artifacts" -Publisher $certificate.Subject -CertificateThumbprint $CertificateThumbprint
+$sparseArguments = @("-ExecutionPolicy", "Bypass", "-File", $sparsePackageScript, "-OutputRoot", "artifacts", "-Publisher", $certificateSubject)
+if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
+    $sparseArguments += @("-CertificateThumbprint", $CertificateThumbprint)
+}
+else {
+    $sparseArguments += @("-CertificatePath", $CertificatePath)
+    if (-not [string]::IsNullOrWhiteSpace($CertificatePassword)) {
+        $sparseArguments += @("-CertificatePassword", $CertificatePassword)
+    }
+}
+
+& powershell @sparseArguments
 if ($LASTEXITCODE -ne 0) {
     throw "Sparse package build/signing failed."
 }
@@ -114,7 +163,11 @@ Copy-Item -LiteralPath (Join-Path $repoRoot "artifacts\SafeOps.Sparse.msix") -De
 $manifest = Get-Content -Raw -Path $manifestPath | ConvertFrom-Json
 $manifest.signed = $true
 $manifest | Add-Member -NotePropertyName "signedAtUtc" -NotePropertyValue ((Get-Date).ToUniversalTime().ToString("O")) -Force
-$manifest | Add-Member -NotePropertyName "certificateThumbprint" -NotePropertyValue $CertificateThumbprint -Force
+if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
+    $manifest | Add-Member -NotePropertyName "certificateThumbprint" -NotePropertyValue $CertificateThumbprint -Force
+}
+
+$manifest | Add-Member -NotePropertyName "certificateSubject" -NotePropertyValue $certificateSubject -Force
 $manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath
 
 Write-Checksums -PackagePath $packagePath -SymbolsPath $symbolsPath -Destination $checksumsPath

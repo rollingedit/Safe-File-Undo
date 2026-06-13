@@ -3,7 +3,9 @@ param(
     [string]$OutputRoot = "artifacts",
     [string]$Publisher = "CN=SafeOps",
     [string]$Version = "0.0.1.0",
-    [string]$CertificateThumbprint = ""
+    [string]$CertificateThumbprint = "",
+    [string]$CertificatePath = "",
+    [string]$CertificatePassword = $env:SAFEOPS_SIGNING_CERT_PASSWORD
 )
 
 $ErrorActionPreference = "Stop"
@@ -135,9 +137,29 @@ if ($LASTEXITCODE -ne 0) {
     throw "Sparse package creation failed."
 }
 
-if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
+if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -and -not [string]::IsNullOrWhiteSpace($CertificatePath)) {
+    throw "Use either CertificateThumbprint or CertificatePath, not both."
+}
+
+if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -or -not [string]::IsNullOrWhiteSpace($CertificatePath)) {
     $signtool = Get-WindowsSdkTool "signtool.exe"
-    & $signtool sign /sha1 $CertificateThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $sparsePackagePath
+    if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
+        & $signtool sign /sha1 $CertificateThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $sparsePackagePath
+    }
+    else {
+        if (-not (Test-Path $CertificatePath)) {
+            throw "CertificatePath was not found: $CertificatePath"
+        }
+
+        $certificateArguments = @("sign", "/f", $CertificatePath, "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256")
+        if (-not [string]::IsNullOrWhiteSpace($CertificatePassword)) {
+            $certificateArguments += @("/p", $CertificatePassword)
+        }
+
+        $certificateArguments += $sparsePackagePath
+        & $signtool @certificateArguments
+    }
+
     if ($LASTEXITCODE -ne 0) {
         throw "Sparse package signing failed: $sparsePackagePath"
     }

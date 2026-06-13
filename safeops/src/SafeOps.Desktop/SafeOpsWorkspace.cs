@@ -194,7 +194,7 @@ public sealed class SafeOpsWorkspace : IDisposable
                 "SafeOps.App",
                 "bin",
                 configuration,
-                "net9.0-windows10.0.19041.0",
+                "net10.0-windows10.0.19041.0",
                 "SafeOps.App.exe");
             if (File.Exists(development))
             {

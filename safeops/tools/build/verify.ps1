@@ -116,11 +116,11 @@ function Assert-PlatformStack {
             $projectFile.FullName -like "*\SafeOps.Notifications\*" -or
             $projectFile.FullName -like "*\SafeOps.Notifications.Tests\*"
         if ($allowsWindowsApi) {
-            if ($targetFramework -ne "net9.0-windows10.0.19041.0") {
+            if ($targetFramework -ne "net10.0-windows10.0.19041.0") {
                 throw "Unexpected Windows target framework '$targetFramework' in $($projectFile.FullName)."
             }
         }
-        elseif ($targetFramework -ne "net9.0") {
+        elseif ($targetFramework -ne "net10.0") {
             throw "Unexpected target framework '$targetFramework' in $($projectFile.FullName)."
         }
     }

@@ -2264,7 +2264,7 @@ static async Task RunDesktopActivationPipeServer(
             await server.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
             using var reader = new StreamReader(server);
             var arguments = new List<string>();
-            while (!reader.EndOfStream)
+            while (true)
             {
                 string? line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line is null)
@@ -2459,7 +2459,7 @@ static string FindDesktopExecutable()
             "SafeOps.Desktop",
             "bin",
             configuration,
-            "net9.0-windows10.0.19041.0",
+            "net10.0-windows10.0.19041.0",
             "SafeOps.Desktop.exe");
         if (File.Exists(development))
         {

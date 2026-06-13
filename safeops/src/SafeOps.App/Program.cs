@@ -4,8 +4,10 @@ using SafeOps.Notifications;
 using SafeOps.Operations;
 using SafeOps.Storage;
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Security.Principal;
 
 if (args.Length == 0)
 {
@@ -74,6 +76,12 @@ if (args is ["--repair"])
 if (args is ["--can-upgrade"])
 {
     Environment.ExitCode = RunUpgradeGuard(GetLocalAppDataRoot(), Console.Out, Console.Error);
+    return;
+}
+
+if (args is ["--self-test-single-instance"])
+{
+    Environment.ExitCode = RunSingleInstanceSelfTest(Console.Out, Console.Error);
     return;
 }
 
@@ -2156,6 +2164,14 @@ static int RunStatusMode(string root, TextWriter writer)
 
 static int RunDesktopUi(string[] desktopArgs, TextWriter error)
 {
+    string mutexName = GetSingleInstanceMutexName();
+    string pipeName = GetSingleInstancePipeName();
+    using var mutex = new Mutex(initiallyOwned: true, mutexName, out bool ownsMutex);
+    if (!ownsMutex)
+    {
+        return SendDesktopActivationToRunningBroker(pipeName, desktopArgs, error);
+    }
+
     string desktopExe = FindDesktopExecutable();
     if (!File.Exists(desktopExe))
     {
@@ -2163,14 +2179,191 @@ static int RunDesktopUi(string[] desktopArgs, TextWriter error)
         return 1;
     }
 
+    using var cancellation = new CancellationTokenSource();
+    Task pipeTask = RunDesktopActivationPipeServer(
+        pipeName,
+        forwardedArgs => StartDesktopUiProcess(desktopExe, forwardedArgs, waitForExit: false, error),
+        cancellation.Token,
+        error);
+
+    try
+    {
+        return StartDesktopUiProcess(desktopExe, desktopArgs, waitForExit: true, error);
+    }
+    finally
+    {
+        cancellation.Cancel();
+        try
+        {
+            pipeTask.Wait(TimeSpan.FromSeconds(2));
+        }
+        catch (AggregateException exception) when (exception.InnerExceptions.All(inner => inner is OperationCanceledException))
+        {
+        }
+    }
+}
+
+static int StartDesktopUiProcess(string desktopExe, string[] desktopArgs, bool waitForExit, TextWriter error)
+{
     string argumentText = string.Join(" ", desktopArgs.Select(QuoteProcessArgument));
     using Process process = Process.Start(new ProcessStartInfo(desktopExe, argumentText)
     {
         WorkingDirectory = AppContext.BaseDirectory,
         UseShellExecute = false
     }) ?? throw new InvalidOperationException("Failed to start SafeOps desktop UI.");
+
+    if (!waitForExit)
+    {
+        return 0;
+    }
+
     process.WaitForExit();
     return process.ExitCode;
+}
+
+static int SendDesktopActivationToRunningBroker(string pipeName, string[] desktopArgs, TextWriter error)
+{
+    try
+    {
+        using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.Out);
+        client.Connect(TimeSpan.FromSeconds(2));
+        using var writer = new StreamWriter(client) { AutoFlush = true };
+        foreach (string argument in desktopArgs)
+        {
+            writer.WriteLine(Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(argument)));
+        }
+
+        return 0;
+    }
+    catch (Exception exception) when (exception is IOException or TimeoutException)
+    {
+        error.WriteLine($"SafeOps is already running, but the broker pipe could not be reached: {exception.Message}");
+        return 1;
+    }
+}
+
+static async Task RunDesktopActivationPipeServer(
+    string pipeName,
+    Func<string[], int> handleActivation,
+    CancellationToken cancellationToken,
+    TextWriter error)
+{
+    while (!cancellationToken.IsCancellationRequested)
+    {
+        try
+        {
+            using var server = new NamedPipeServerStream(
+                pipeName,
+                PipeDirection.In,
+                maxNumberOfServerInstances: 1,
+                PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous);
+            await server.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
+            using var reader = new StreamReader(server);
+            var arguments = new List<string>();
+            while (!reader.EndOfStream)
+            {
+                string? line = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                if (line is null)
+                {
+                    break;
+                }
+
+                arguments.Add(System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(line)));
+            }
+
+            handleActivation(arguments.ToArray());
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        catch (Exception exception)
+        {
+            error.WriteLine($"SafeOps broker pipe activation failed: {exception.Message}");
+        }
+    }
+}
+
+static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
+{
+    string suffix = Guid.NewGuid().ToString("N");
+    string mutexName = GetSingleInstanceMutexName(suffix);
+    string pipeName = GetSingleInstancePipeName(suffix);
+    string[] expected = ["--from-explorer", "--manifest", @"C:\Temp\safeops manifest.txt"];
+    var received = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    using var mutex = new Mutex(initiallyOwned: true, mutexName, out bool ownsMutex);
+    if (!ownsMutex)
+    {
+        error.WriteLine("SafeOps single-instance self-test could not acquire its isolated mutex.");
+        return 1;
+    }
+
+    using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+    Task server = RunDesktopActivationPipeServer(
+        pipeName,
+        arguments =>
+        {
+            received.TrySetResult(arguments);
+            return 0;
+        },
+        cancellation.Token,
+        error);
+
+    int sendResult = SendDesktopActivationToRunningBroker(pipeName, expected, error);
+    if (sendResult != 0)
+    {
+        cancellation.Cancel();
+        return sendResult;
+    }
+
+    if (!received.Task.Wait(TimeSpan.FromSeconds(5)))
+    {
+        cancellation.Cancel();
+        error.WriteLine("SafeOps single-instance self-test timed out waiting for broker activation.");
+        return 1;
+    }
+
+    cancellation.Cancel();
+    try
+    {
+        server.Wait(TimeSpan.FromSeconds(2));
+    }
+    catch (AggregateException exception) when (exception.InnerExceptions.All(inner => inner is OperationCanceledException))
+    {
+    }
+
+    if (!received.Task.Result.SequenceEqual(expected, StringComparer.Ordinal))
+    {
+        error.WriteLine("SafeOps single-instance self-test received unexpected activation arguments.");
+        return 1;
+    }
+
+    output.WriteLine("SafeOps single-instance broker self-test passed.");
+    return 0;
+}
+
+static string GetSingleInstanceMutexName(string? suffix = null)
+{
+    return $"SafeOps.User.{GetCurrentUserSid()}{suffix}";
+}
+
+static string GetSingleInstancePipeName(string? suffix = null)
+{
+    return $"SafeOps.{GetCurrentUserSid()}{suffix}";
+}
+
+static string GetCurrentUserSid()
+{
+    try
+    {
+        return WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
+    }
+    catch (PlatformNotSupportedException)
+    {
+        return Environment.UserName;
+    }
 }
 
 static int RunUpgradeGuard(string root, TextWriter output, TextWriter error)

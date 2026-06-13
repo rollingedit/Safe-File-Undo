@@ -24,6 +24,7 @@ This repository currently contains the SafeOps developer build:
 - Developer CLI commands for SafeOps-owned delete, move, copy, replace, rename, and folder-merge operations.
 - Native Explorer command handler, sparse package manifest generation, and developer shell registration tooling.
 - Release-named per-user installer fallback plus developer install/uninstall scripts with Explorer, protocol, startup, and shortcut registration.
+- Per-user broker mutex and named-pipe forwarding for coordinated `SafeOps.exe --ui` activations.
 - Notification request contracts, Windows toast delivery, and Undo/View activation routing.
 - WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, repair, and tray/status surfaces.
 - Windows application restart/recovery registration and operation recovery handling for interrupted journaled work.

@@ -10,7 +10,7 @@ The transaction engine is the source of truth for exact undo. Native Explorer un
 - `SafeOps.Storage`: SQLite bootstrap, schema migration, transaction repository, and transaction step repository.
 - `SafeOps.FileSystem`: path classification plus safe delete, move, rename, copy, and replace services.
 - `SafeOps.Notifications`: notification request and action contracts for operation completion, undo, and transaction detail navigation.
-- `SafeOps.App`: broker, CLI/status entrypoint, Explorer activation handler, notification route handler, and desktop UI launcher.
+- `SafeOps.App`: broker, CLI/status entrypoint, Explorer activation handler, notification route handler, desktop UI launcher, and per-user single-instance mutex/named-pipe forwarding for coordinated `--ui` activations.
 - `SafeOps.Desktop`: WPF desktop UI fallback for status, operation chooser/preview, history, transaction detail, settings, storage, repair, and tray/status UI.
 - `SafeOps.ShellExt`: native C++ `IExplorerCommand` bridge that writes selected filesystem paths to a manifest and launches SafeOps with `--from-explorer --manifest`.
 

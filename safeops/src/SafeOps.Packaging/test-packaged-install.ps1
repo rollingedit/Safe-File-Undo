@@ -251,6 +251,7 @@ try {
 
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--can-upgrade")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui")
+    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-desktop-layout")
 
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""

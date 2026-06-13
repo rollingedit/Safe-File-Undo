@@ -95,6 +95,11 @@ try {
         throw "Installed SafeOps launch smoke failed with exit code $LASTEXITCODE."
     }
 
+    & $safeOpsExe --ui --self-test-desktop-layout
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installed SafeOps desktop layout smoke failed with exit code $LASTEXITCODE."
+    }
+
     & $uninstallScript `
         -InstallRoot $installRoot `
         -RegistryRoot $registryRoot `

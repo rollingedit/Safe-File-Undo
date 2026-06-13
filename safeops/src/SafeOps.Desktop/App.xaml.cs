@@ -30,6 +30,34 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args is ["--self-test-desktop-layout"])
+        {
+            try
+            {
+                string root = Path.Combine(Path.GetTempPath(), "SafeOps.DesktopLayoutSmoke", Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(root);
+                using SafeOpsWorkspace workspace = SafeOpsWorkspace.Open(root);
+                var window = new MainWindow(workspace, [])
+                {
+                    ShowActivated = false,
+                    WindowStartupLocation = WindowStartupLocation.Manual,
+                    Left = -32000,
+                    Top = -32000
+                };
+                window.Show();
+                bool passed = window.ValidateLayoutForSelfTest();
+                window.Close();
+                Directory.Delete(root, recursive: true);
+                Shutdown(passed ? 0 : 1);
+            }
+            catch
+            {
+                Shutdown(1);
+            }
+
+            return;
+        }
+
         if (e.Args is ["--self-test-tray-ui"])
         {
             try

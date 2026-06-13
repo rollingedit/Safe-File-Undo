@@ -205,6 +205,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
     Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-desktop }
+    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-desktop-layout }
     Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
     Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-notification-ui }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }

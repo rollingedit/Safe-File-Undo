@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
@@ -118,6 +119,72 @@ public partial class MainWindow : Window
             HistoryList.SelectedItem is TransactionRow row &&
             row.Id == transactionId &&
             TransactionDetailText.Text.Contains($"Transaction: {transactionId:D}", StringComparison.Ordinal);
+    }
+
+    internal bool ValidateLayoutForSelfTest()
+    {
+        UpdateLayout();
+
+        string[] expectedTabs = ["Status", "Operate", "History", "Storage", "Settings", "Repair"];
+        if (MainTabs.Items.Count != expectedTabs.Length)
+        {
+            return false;
+        }
+
+        for (int index = 0; index < expectedTabs.Length; index++)
+        {
+            if (MainTabs.Items[index] is not TabItem tab ||
+                !string.Equals(tab.Header?.ToString(), expectedTabs[index], StringComparison.Ordinal))
+            {
+                return false;
+            }
+        }
+
+        if (ActualWidth < MinWidth ||
+            ActualHeight < MinHeight ||
+            string.IsNullOrWhiteSpace(StatusSummaryText.Text) ||
+            string.IsNullOrWhiteSpace(StatusLogText.Text) ||
+            string.IsNullOrWhiteSpace(DatabasePathText.Text) ||
+            string.IsNullOrWhiteSpace(PayloadPathText.Text) ||
+            string.IsNullOrWhiteSpace(StorageText.Text) ||
+            HealthList.Items.Count == 0 ||
+            OperationCombo.Items.Count != 6)
+        {
+            return false;
+        }
+
+        FrameworkElement[] namedControls =
+        [
+            HealthList,
+            StatusLogText,
+            OperationCombo,
+            SourcePathText,
+            DestinationPathText,
+            PreviewText,
+            HistoryList,
+            TransactionDetailText,
+            StorageText,
+            ThemeCombo,
+            RepairText
+        ];
+
+        if (namedControls.Any(control => string.IsNullOrWhiteSpace(AutomationProperties.GetName(control))))
+        {
+            return false;
+        }
+
+        foreach (TabItem tab in MainTabs.Items.OfType<TabItem>())
+        {
+            tab.IsSelected = true;
+            tab.UpdateLayout();
+            if (tab.ActualWidth <= 0 || tab.ActualHeight <= 0)
+            {
+                return false;
+            }
+        }
+
+        MainTabs.SelectedIndex = 0;
+        return true;
     }
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => RefreshAll();

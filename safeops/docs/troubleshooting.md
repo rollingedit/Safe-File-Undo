@@ -27,6 +27,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-operation-recovery
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
+dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop-layout
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --health
 ```
 
@@ -46,6 +47,8 @@ The application recovery smoke command verifies Windows recovery callback regist
 The integration repair smoke command verifies shell, protocol, and startup registration repair against isolated current-user registry keys.
 
 The operation recovery smoke command simulates interrupted SafeOps operation execution and undo states, then verifies status mode recovers them.
+
+The desktop layout smoke command opens the real WPF window off-screen, forces layout, verifies every expected tab, checks core status/storage content, and requires automation names on the primary controls.
 
 The native shell extension can be built with Visual Studio Build Tools:
 

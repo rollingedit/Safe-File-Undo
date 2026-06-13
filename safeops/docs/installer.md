@@ -56,6 +56,8 @@ Validate the local release ZIP contents and checksum:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-release-bundle.ps1
 ```
 
+The release bundle validator extracts the ZIP, installs from the extracted package into temporary roots, runs the installed launch and desktop layout smokes, uninstalls, and verifies cleanup.
+
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
 Run the optional live Explorer click validation on an interactive desktop:
@@ -70,7 +72,7 @@ Run local release validation for the no-paid-signing distribution path:
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-local-release.ps1
 ```
 
-The local release validator rebuilds the package, validates checksums, checks signing readiness, runs the local self-signed signing proof, validates live classic Shell verb activation, and launches Windows Sandbox install/run/uninstall validation with `-AllowUnsigned`.
+The local release validator rebuilds the package, validates the release ZIP including installed desktop layout smoke, validates checksums, checks signing readiness, runs the local self-signed signing proof, validates live classic Shell verb activation, and launches Windows Sandbox install/run/uninstall validation with `-AllowUnsigned`.
 
 Run trusted-signing release validation only when a certificate is supplied:
 

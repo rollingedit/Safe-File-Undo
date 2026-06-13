@@ -28,7 +28,7 @@ This repository currently contains the SafeOps developer build:
 - WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, repair, and tray/status surfaces.
 - Windows application restart/recovery registration and operation recovery handling for interrupted journaled work.
 - Documented Windows 11 x64, .NET, SQLite, C++20, and UI platform constraints.
-- Tests covering core state, storage, notifications, recovery, UI smoke paths, package install/uninstall, and real temp-directory filesystem operations.
+- Tests covering core state, storage, notifications, recovery, UI smoke and layout paths, package install/uninstall, and real temp-directory filesystem operations.
 - Full verification gate at `safeops/tools/build/verify.ps1`.
 - Local release validation gate at `safeops/tools/build/validate-local-release.ps1` for the no-paid-signing distribution path.
 
@@ -51,6 +51,7 @@ dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-preview
 dotnet run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop
+dotnet run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop-layout
 ```
 
 Developer operation commands:

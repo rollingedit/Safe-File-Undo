@@ -183,3 +183,13 @@ The Sandbox run uses the packaged installer fallback with `-AllowUnsigned` for l
 Close any existing Windows Sandbox session before launching the harness. The script refuses to launch into an already-running Sandbox by default so the result log cannot be confused with another run.
 
 Trusted-signing release validation runs the Sandbox harness without `-AllowUnsigned` and with `-RegisterSparsePackage`, so the clean-machine run exercises the signed installer path and the Windows 11 sparse package registration path.
+
+## VirtualBox Windows 11 Preflight
+
+Check the isolated VirtualBox validation VM without starting or modifying it:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-virtualbox-vm-readiness.ps1
+```
+
+The preflight verifies the `Safe File Undo` VM exists, is powered off, is configured as Windows 11, does not conflict with other running VMs, and that the local release ZIP plus checksum exist. Pass `-IsoPath <path-to-windows-iso>` when Windows install media is available.

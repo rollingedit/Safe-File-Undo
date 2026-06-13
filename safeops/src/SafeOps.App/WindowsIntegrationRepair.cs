@@ -26,7 +26,12 @@ internal static class WindowsIntegrationRepair
             return new RepairResult("Integration", true, "No adjacent shell extension DLL was found for integration repair.");
         }
 
-        Repair(processPath, shellDll);
+        string classesRootSubKey = Environment.GetEnvironmentVariable("SAFEOPS_REPAIR_CLASSES_ROOT")
+            ?? @"Software\Classes";
+        string startupRootSubKey = Environment.GetEnvironmentVariable("SAFEOPS_REPAIR_STARTUP_ROOT")
+            ?? @"Software\Microsoft\Windows\CurrentVersion\Run";
+
+        Repair(processPath, shellDll, classesRootSubKey, startupRootSubKey);
         return new RepairResult("Integration", true, "Shell, protocol, and startup registration were repaired.");
     }
 

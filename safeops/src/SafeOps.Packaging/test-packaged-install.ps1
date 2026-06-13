@@ -64,6 +64,52 @@ function Invoke-InstalledSafeOps {
     }
 }
 
+function Invoke-InstalledSafeOpsWithEnvironment {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Exe,
+
+        [Parameter(Mandatory)]
+        [string[]]$Arguments,
+
+        [Parameter(Mandatory)]
+        [hashtable]$Environment
+    )
+
+    $previousValues = @{}
+    foreach ($key in $Environment.Keys) {
+        $previousValues[$key] = [Environment]::GetEnvironmentVariable($key, "Process")
+        [Environment]::SetEnvironmentVariable($key, $Environment[$key], "Process")
+    }
+
+    try {
+        $output = & $Exe @Arguments 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Installed SafeOps command failed with exit code ${LASTEXITCODE}: $Exe $($Arguments -join ' ')`n$($output -join [Environment]::NewLine)"
+        }
+
+        return ($output -join [Environment]::NewLine)
+    }
+    finally {
+        foreach ($key in $Environment.Keys) {
+            [Environment]::SetEnvironmentVariable($key, $previousValues[$key], "Process")
+        }
+    }
+}
+
+function Convert-HkcuPathToSubKey {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if ($Path -notlike "HKCU:\*") {
+        throw "Expected HKCU registry path: $Path"
+    }
+
+    return $Path.Substring("HKCU:\".Length)
+}
+
 function Invoke-ExpectedFailure {
     param(
         [Parameter(Mandatory)]
@@ -259,6 +305,29 @@ try {
     if (-not (Test-Path $toastShortcut)) {
         throw "Installer did not create SafeOps Start Menu shortcut: $toastShortcut"
     }
+
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "safeops") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $releaseStartupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue
+
+    $repairOutput = Invoke-InstalledSafeOpsWithEnvironment `
+        -Exe $releaseInstalledExe `
+        -Arguments @("--repair") `
+        -Environment @{
+            "SAFEOPS_REPAIR_CLASSES_ROOT" = Convert-HkcuPathToSubKey -Path $releaseRegistryRoot
+            "SAFEOPS_REPAIR_STARTUP_ROOT" = Convert-HkcuPathToSubKey -Path $releaseStartupRegistryRoot
+        }
+    if ($repairOutput -notlike "*Repaired: Integration: Shell, protocol, and startup registration were repaired.*") {
+        throw "Installed repair output did not confirm integration repair. Output: $repairOutput"
+    }
+
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Name "ExplorerCommandHandler" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "SafeOps.ShellExt.dll")
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
+    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
 
     & $releaseInstallScript `
         -PackageRoot $packageRootPath `

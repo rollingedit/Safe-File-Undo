@@ -4,6 +4,7 @@ param(
     [string]$CertificateThumbprint = "",
     [string]$CertificatePath = "",
     [string]$CertificatePassword = $env:SAFEOPS_SIGNING_CERT_PASSWORD,
+    [switch]$SkipTimestamp,
     [switch]$CheckOnly
 )
 
@@ -129,16 +130,26 @@ if ([string]::IsNullOrWhiteSpace($signtool)) {
 
 foreach ($target in $signTargets) {
     if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
-        & $signtool sign /sha1 $CertificateThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $target.FullName
+        $certificateArguments = @("sign", "/sha1", $CertificateThumbprint, "/fd", "SHA256")
+        if (-not $SkipTimestamp) {
+            $certificateArguments += @("/tr", "http://timestamp.digicert.com", "/td", "SHA256")
+        }
+
+        $certificateArguments += $target.FullName
+        & $signtool @certificateArguments
     }
     else {
         if (-not (Test-Path $CertificatePath)) {
             throw "CertificatePath was not found: $CertificatePath"
         }
 
-        $certificateArguments = @("sign", "/f", $CertificatePath, "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256")
+        $certificateArguments = @("sign", "/f", $CertificatePath, "/fd", "SHA256")
         if (-not [string]::IsNullOrWhiteSpace($CertificatePassword)) {
             $certificateArguments += @("/p", $CertificatePassword)
+        }
+
+        if (-not $SkipTimestamp) {
+            $certificateArguments += @("/tr", "http://timestamp.digicert.com", "/td", "SHA256")
         }
 
         $certificateArguments += $target.FullName
@@ -183,6 +194,10 @@ else {
     if (-not [string]::IsNullOrWhiteSpace($CertificatePassword)) {
         $sparseArguments += @("-CertificatePassword", $CertificatePassword)
     }
+}
+
+if ($SkipTimestamp) {
+    $sparseArguments += "-SkipTimestamp"
 }
 
 & powershell @sparseArguments

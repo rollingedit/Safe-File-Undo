@@ -121,6 +121,14 @@ Validate package and symbols checksums:
 powershell -ExecutionPolicy Bypass -File safeops/tools/signing/test-package-checksums.ps1 -PackageRoot artifacts/SafeOps-win-x64
 ```
 
+Run a local-only signing proof with a temporary self-signed certificate:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/tools/signing/test-local-signing.ps1
+```
+
+This creates ignored scratch artifacts under `artifacts/LocalSignedProbe`, signs them without timestamping, validates signatures and checksums, and removes the temporary certificate from the current user stores. It proves the signing mechanics only; production release still requires a trusted code-signing certificate.
+
 Sign with a certificate thumbprint:
 
 ```powershell

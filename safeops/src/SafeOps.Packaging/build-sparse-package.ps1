@@ -5,7 +5,8 @@ param(
     [string]$Version = "0.0.1.0",
     [string]$CertificateThumbprint = "",
     [string]$CertificatePath = "",
-    [string]$CertificatePassword = $env:SAFEOPS_SIGNING_CERT_PASSWORD
+    [string]$CertificatePassword = $env:SAFEOPS_SIGNING_CERT_PASSWORD,
+    [switch]$SkipTimestamp
 )
 
 $ErrorActionPreference = "Stop"
@@ -144,16 +145,26 @@ if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -and -not [string]
 if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -or -not [string]::IsNullOrWhiteSpace($CertificatePath)) {
     $signtool = Get-WindowsSdkTool "signtool.exe"
     if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
-        & $signtool sign /sha1 $CertificateThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $sparsePackagePath
+        $certificateArguments = @("sign", "/sha1", $CertificateThumbprint, "/fd", "SHA256")
+        if (-not $SkipTimestamp) {
+            $certificateArguments += @("/tr", "http://timestamp.digicert.com", "/td", "SHA256")
+        }
+
+        $certificateArguments += $sparsePackagePath
+        & $signtool @certificateArguments
     }
     else {
         if (-not (Test-Path $CertificatePath)) {
             throw "CertificatePath was not found: $CertificatePath"
         }
 
-        $certificateArguments = @("sign", "/f", $CertificatePath, "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256")
+        $certificateArguments = @("sign", "/f", $CertificatePath, "/fd", "SHA256")
         if (-not [string]::IsNullOrWhiteSpace($CertificatePassword)) {
             $certificateArguments += @("/p", $CertificatePassword)
+        }
+
+        if (-not $SkipTimestamp) {
+            $certificateArguments += @("/tr", "http://timestamp.digicert.com", "/td", "SHA256")
         }
 
         $certificateArguments += $sparsePackagePath

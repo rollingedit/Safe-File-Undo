@@ -152,4 +152,6 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-wind
 
 The Sandbox run uses the packaged installer fallback with `-AllowUnsigned` for local validation and writes its result to `artifacts/Sandbox/sandbox-result.txt`.
 
+Close any existing Windows Sandbox session before launching the harness. The script refuses to launch into an already-running Sandbox by default so the result log cannot be confused with another run.
+
 Final release validation runs the Sandbox harness without `-AllowUnsigned` and with `-RegisterSparsePackage`, so the clean-machine run exercises the signed installer path and the Windows 11 sparse package registration path.

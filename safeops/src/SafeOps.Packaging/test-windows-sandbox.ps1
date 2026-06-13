@@ -3,7 +3,8 @@ param(
     [string]$PackageRoot = "artifacts\SafeOps-win-x64",
     [switch]$AllowUnsigned,
     [switch]$RegisterSparsePackage,
-    [switch]$Launch
+    [switch]$Launch,
+    [switch]$AllowExistingSandbox
 )
 
 $ErrorActionPreference = "Stop"
@@ -143,6 +144,12 @@ if ($Launch) {
     $sandboxExe = Join-Path $env:WINDIR "System32\WindowsSandbox.exe"
     if (-not (Test-Path $sandboxExe)) {
         throw "WindowsSandbox.exe was not found. Enable Windows Sandbox before launching this harness."
+    }
+
+    $existingSandbox = @(Get-Process WindowsSandbox,WindowsSandboxClient -ErrorAction SilentlyContinue)
+    if ($existingSandbox.Count -gt 0 -and -not $AllowExistingSandbox) {
+        $processList = ($existingSandbox | ForEach-Object { "$($_.ProcessName)($($_.Id))" }) -join ", "
+        throw "Windows Sandbox is already running: $processList. Close the existing Sandbox session or rerun with -AllowExistingSandbox if you intentionally want to reuse the active Sandbox environment."
     }
 
     Start-Process -FilePath $sandboxExe -ArgumentList "`"$wsbPath`""

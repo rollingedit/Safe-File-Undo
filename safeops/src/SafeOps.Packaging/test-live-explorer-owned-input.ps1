@@ -721,6 +721,11 @@ $overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
 $overwriteDestination = Join-Path $destinationRoot "overwrite-source.txt"
 $contextSource = Join-Path $sourceRoot "context-copy-source.txt"
 $contextDestination = Join-Path $contextDestinationRoot "context-copy-source.txt"
+$contextCutSource = Join-Path $sourceRoot "context-cut-source.txt"
+$contextCutDestination = Join-Path $contextDestinationRoot "context-cut-source.txt"
+$contextDeleteSource = Join-Path $sourceRoot "context-delete-source.txt"
+$contextRenameSource = Join-Path $sourceRoot "context-rename-source.txt"
+$contextRenameDestination = Join-Path $sourceRoot "context-renamed-by-safeops.txt"
 $moveSource = Join-Path $sourceRoot "move-source.txt"
 $moveDestination = Join-Path $destinationRoot "move-source.txt"
 $deleteSource = Join-Path $sourceRoot "delete-source.txt"
@@ -748,6 +753,9 @@ try {
     Set-Content -LiteralPath $overwriteSource -Value "SafeOps live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
     Set-Content -LiteralPath $contextSource -Value "SafeOps live owned context menu copy validation"
+    Set-Content -LiteralPath $contextCutSource -Value "SafeOps live owned context menu cut validation"
+    Set-Content -LiteralPath $contextDeleteSource -Value "SafeOps live owned context menu delete validation"
+    Set-Content -LiteralPath $contextRenameSource -Value "SafeOps live owned context menu rename validation"
     Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
     Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
     Set-Content -LiteralPath $renameSource -Value "SafeOps live owned input rename validation"
@@ -827,6 +835,67 @@ try {
 
     if (-not (Test-Path -LiteralPath $contextDestination)) {
         throw "SafeOps-owned Explorer context-menu copy/paste did not create $contextDestination"
+    }
+
+    Write-LiveLog "Proving Explorer context-menu Cut then Paste ownership."
+    $contextCutSourceWindow = Focus-ExplorerSelection -Path $contextCutSource
+    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextCutSourceWindow -CommandName "Cut" -ItemName (Split-Path -Leaf $contextCutSource)
+    Start-Sleep -Milliseconds 750
+
+    $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
+    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDestinationWindow -CommandName "Paste" -ItemName ""
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer context-menu Paste after Cut did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $contextCutDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $contextCutDestination) -or (Test-Path -LiteralPath $contextCutSource)) {
+        throw "SafeOps-owned Explorer context-menu cut/paste did not move exactly from $contextCutSource to $contextCutDestination"
+    }
+
+    Write-LiveLog "Proving Explorer context-menu Delete ownership."
+    $contextDeleteWindow = Focus-ExplorerSelection -Path $contextDeleteSource
+    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDeleteWindow -CommandName "Delete" -ItemName (Split-Path -Leaf $contextDeleteSource)
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer context-menu Delete did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $contextDeleteSource)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (Test-Path -LiteralPath $contextDeleteSource) {
+        throw "SafeOps-owned Explorer context-menu Delete did not remove $contextDeleteSource"
+    }
+
+    Write-LiveLog "Proving Explorer context-menu Rename ownership."
+    $contextRenameWindow = Focus-ExplorerSelection -Path $contextRenameSource
+    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextRenameWindow -CommandName "Rename" -ItemName (Split-Path -Leaf $contextRenameSource)
+    $renameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
+    if ($renameDialog -eq $null) {
+        throw "Explorer context-menu Rename did not show the SafeOps rename dialog."
+    }
+
+    Invoke-RenameDialog -Dialog $renameDialog -NewName (Split-Path -Leaf $contextRenameDestination)
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $contextRenameDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $contextRenameDestination) -or (Test-Path -LiteralPath $contextRenameSource)) {
+        throw "SafeOps-owned Explorer context-menu Rename did not rename exactly from $contextRenameSource to $contextRenameDestination"
     }
 
     Write-LiveLog "Proving Explorer Ctrl+X then Ctrl+V move ownership."
@@ -920,8 +989,8 @@ try {
     }
 
     $undoAvailableCount = ([regex]::Matches($history, "Undo:\s*Available")).Count
-    if ($undoAvailableCount -lt 6) {
-        throw "SafeOps history did not show undo available for all six operations. History: $history"
+    if ($undoAvailableCount -lt 9) {
+        throw "SafeOps history did not show undo available for all nine operations. History: $history"
     }
 
     $passed = $true

@@ -9,9 +9,24 @@ public sealed class FolderMergePlanner
             throw new DirectoryNotFoundException($"Source directory does not exist: {sourceDirectory}");
         }
 
+        PathSupportResult sourceSupport = PathClassifier.ClassifyForExactUndo(sourceDirectory);
+        if (!sourceSupport.SupportsExactUndo)
+        {
+            throw new NotSupportedException(sourceSupport.Reason);
+        }
+
         if (string.IsNullOrWhiteSpace(destinationDirectory) || !Path.IsPathFullyQualified(destinationDirectory))
         {
             throw new NotSupportedException("SafeOps requires a fully qualified destination directory for exact folder merge.");
+        }
+
+        if (Directory.Exists(destinationDirectory))
+        {
+            PathSupportResult destinationSupport = PathClassifier.ClassifyForExactUndo(destinationDirectory);
+            if (!destinationSupport.SupportsExactUndo)
+            {
+                throw new NotSupportedException(destinationSupport.Reason);
+            }
         }
 
         string sourceRoot = Path.GetFullPath(sourceDirectory);

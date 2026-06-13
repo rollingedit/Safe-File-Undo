@@ -79,6 +79,62 @@ public sealed class FolderMergePlannerTests
         }
     }
 
+    [Fact]
+    public void Plan_RejectsJunctionSourceRoot()
+    {
+        string root = CreateRoot();
+        string target = Path.Combine(root, "target");
+        string source = Path.Combine(root, "source-junction");
+        string destination = Path.Combine(root, "destination");
+        Directory.CreateDirectory(target);
+        Directory.CreateDirectory(destination);
+
+        try
+        {
+            CreateJunction(source, target);
+
+            NotSupportedException error = Assert.Throws<NotSupportedException>(
+                () => new FolderMergePlanner().Plan(source, destination));
+            Assert.Contains("Reparse points", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            RemoveJunction(source);
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void Plan_RejectsJunctionDestinationRoot()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string target = Path.Combine(root, "target");
+        string destination = Path.Combine(root, "destination-junction");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(target);
+
+        try
+        {
+            CreateJunction(destination, target);
+
+            NotSupportedException error = Assert.Throws<NotSupportedException>(
+                () => new FolderMergePlanner().Plan(source, destination));
+            Assert.Contains("Reparse points", error.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            RemoveJunction(destination);
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
     private static string CreateRoot()
     {
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Tests", Guid.NewGuid().ToString("N"));

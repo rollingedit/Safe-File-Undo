@@ -196,6 +196,20 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-virt
 
 The preflight verifies the `Safe File Undo` VM exists, is powered off, is configured as Windows 11, does not conflict with other running VMs, and that the local release ZIP plus checksum exist. Pass `-IsoPath <path-to-windows-iso>` when Windows install media is available.
 
+Download Windows 11 x64 ISO install media from Microsoft's official Windows 11 download page:
+
+```text
+https://www.microsoft.com/en-us/software-download/windows11
+```
+
+Attach a downloaded ISO to the isolated validation VM without touching other VMs:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/set-virtualbox-vm-install-media.ps1 -IsoPath <path-to-windows-iso>
+```
+
+The install-media script requires `Safe File Undo` to be powered off, verifies it is configured as Windows 11, attaches only the supplied ISO to the target VM's DVD drive, and reports any other running VMs without modifying them.
+
 After Windows 11 and VirtualBox Guest Additions are installed in the isolated `Safe File Undo` VM, run the guarded guest release validation with a password file:
 
 ```powershell

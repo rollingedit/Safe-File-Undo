@@ -40,6 +40,7 @@ public sealed class OperationRecoveryService
         {
             TransactionRecord? recoveredTransaction = transaction.OperationType switch
             {
+                OperationType.Copy => RecoverCopyTransaction(transaction),
                 OperationType.Delete => RecoverDeleteTransaction(transaction),
                 OperationType.Move or OperationType.Rename => RecoverMoveLikeTransaction(transaction),
                 _ => null
@@ -153,6 +154,60 @@ public sealed class OperationRecoveryService
         };
     }
 
+    private TransactionRecord? RecoverCopyTransaction(TransactionRecord transaction)
+    {
+        IReadOnlyList<TransactionStepRecord> storedSteps = _steps.List(transaction.Id);
+        TransactionStepRecord? startedStep = storedSteps.LastOrDefault(step => step.Status == "Started");
+        if (startedStep is null)
+        {
+            return null;
+        }
+
+        return startedStep.StepType switch
+        {
+            "Copy" => RecoverCompletedCopyExecution(transaction, startedStep, storedSteps),
+            "UndoCopy" => RecoverCompletedCopyUndo(transaction, startedStep),
+            _ => null
+        };
+    }
+
+    private TransactionRecord? RecoverCompletedCopyExecution(
+        TransactionRecord transaction,
+        TransactionStepRecord step,
+        IReadOnlyList<TransactionStepRecord> storedSteps)
+    {
+        if (storedSteps.Any(stored => stored.StepType == "PreserveDestination") ||
+            string.IsNullOrWhiteSpace(step.FromPath) ||
+            string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            return null;
+        }
+
+        if ((!File.Exists(step.FromPath) && !Directory.Exists(step.FromPath)) ||
+            (!File.Exists(step.ToPath) && !Directory.Exists(step.ToPath)))
+        {
+            return null;
+        }
+
+        _steps.UpdateStatus(step.Id, "Completed");
+        AddCopyItem(transaction.Id, step.FromPath, step.ToPath, destinationExistedBefore: false, payloadPath: null);
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Completed);
+    }
+
+    private TransactionRecord? RecoverCompletedCopyUndo(TransactionRecord transaction, TransactionStepRecord step)
+    {
+        if (!string.IsNullOrWhiteSpace(step.PayloadPath) ||
+            string.IsNullOrWhiteSpace(step.FromPath) ||
+            File.Exists(step.FromPath) ||
+            Directory.Exists(step.FromPath))
+        {
+            return null;
+        }
+
+        _steps.UpdateStatus(step.Id, "Completed");
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Undone);
+    }
+
     private TransactionRecord? RecoverCompletedMoveLikeExecution(TransactionRecord transaction, TransactionStepRecord step)
     {
         if (string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.ToPath))
@@ -220,6 +275,45 @@ public sealed class OperationRecoveryService
             null,
             true,
             false,
+            null,
+            snapshot?.Length,
+            null,
+            null,
+            snapshot is null ? null : new DateTimeOffset(snapshot.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+    }
+
+    private void AddCopyItem(
+        Guid transactionId,
+        string sourcePath,
+        string destinationPath,
+        bool destinationExistedBefore,
+        string? payloadPath)
+    {
+        if (_items.List(transactionId).Count > 0)
+        {
+            return;
+        }
+
+        bool isDirectory = Directory.Exists(destinationPath);
+        FileSnapshot? snapshot = isDirectory ? null : FileSnapshot.Capture(destinationPath);
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            isDirectory ? "Directory" : "File",
+            sourcePath,
+            destinationPath,
+            sourcePath,
+            destinationPath,
+            payloadPath,
+            true,
+            destinationExistedBefore,
             null,
             snapshot?.Length,
             null,

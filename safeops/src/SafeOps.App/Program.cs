@@ -631,6 +631,42 @@ if (args is ["--self-test-operation-recovery"])
         throw new InvalidOperationException("Operation recovery smoke could not undo recovered delete state.");
     }
 
+    string recoveryCopySource = Path.Combine(root, "copy-source.txt");
+    string recoveryCopyDestination = Path.Combine(root, "copy-destination.txt");
+    File.WriteAllText(recoveryCopySource, "copy recovery");
+    var copyService = new SafeCopyService(new PayloadStoreManager(GetPayloadRoot(root)));
+    SafeCopyPlan copyPlan = copyService.Preflight(recoveryCopySource, recoveryCopyDestination);
+    transactions.Upsert(new TransactionRecord(
+        copyPlan.TransactionId,
+        DateTimeOffset.UtcNow,
+        DateTimeOffset.UtcNow,
+        OperationType.Copy,
+        TransactionStatus.Executing,
+        UndoStatus.UnavailableUnsupported,
+        """{"text":"Copy execution recovery"}"""));
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), copyPlan.TransactionId, 1, "Copy", "Started", recoveryCopySource, recoveryCopyDestination, null));
+    File.Copy(recoveryCopySource, recoveryCopyDestination);
+
+    using var copyOutput = new StringWriter();
+    int copyExit = RunStatusMode(root, copyOutput);
+    TransactionRecord copyRecovered = transactions.Get(copyPlan.TransactionId)
+        ?? throw new InvalidOperationException("Operation recovery smoke lost copy transaction.");
+    if (copyExit != 0 ||
+        copyRecovered.Status != TransactionStatus.Completed ||
+        copyRecovered.UndoStatus != UndoStatus.Available ||
+        copyOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Operation recovery smoke did not recover copy execution state.");
+    }
+
+    TransactionRecord copyUndone = RunUndo(root, copyPlan.TransactionId);
+    if (copyUndone.Status != TransactionStatus.Undone ||
+        !File.Exists(recoveryCopySource) ||
+        File.Exists(recoveryCopyDestination))
+    {
+        throw new InvalidOperationException("Operation recovery smoke could not undo recovered copy state.");
+    }
+
     Console.WriteLine("SafeOps operation recovery smoke passed.");
     Console.WriteLine(root);
     return;

@@ -122,6 +122,71 @@ public sealed class SafeCopyOperationRunnerTests
     }
 
     [Fact]
+    public void Recovery_WhenCopyFinishedBeforeStepCommit_CompletesTransactionAndUndoMetadata()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "recover copy");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, _) = CreateRunner(root);
+        var copyService = new SafeCopyService(new PayloadStoreManager(Path.Combine(root, "payload-root")));
+        SafeCopyPlan plan = copyService.Preflight(source, destination);
+        File.Copy(source, destination);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        transactions.Upsert(new TransactionRecord(
+            plan.TransactionId,
+            now,
+            now,
+            OperationType.Copy,
+            TransactionStatus.Executing,
+            UndoStatus.UnavailableUnsupported,
+            """{"text":"Copy recovery"}"""));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), plan.TransactionId, 1, "Copy", "Started", source, destination, null));
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Completed, recovered.Status);
+        Assert.Equal(UndoStatus.Available, recovered.UndoStatus);
+        Assert.Equal("Completed", Assert.Single(steps.List(plan.TransactionId)).Status);
+        TransactionItemRecord item = Assert.Single(items.List(plan.TransactionId));
+        Assert.False(item.DestinationExistedBefore);
+        Assert.Equal(destination, item.CurrentPath);
+
+        var runner = new SafeCopyOperationRunner(copyService, transactions, steps, payloads, items);
+        TransactionRecord undone = runner.Undo(plan);
+
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.True(File.Exists(source));
+        Assert.False(File.Exists(destination));
+    }
+
+    [Fact]
+    public void Recovery_WhenCopyUndoFinishedBeforeStepCommit_CompletesUndoTransaction()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(source, "recover copy undo");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, SafeCopyOperationRunner runner) = CreateRunner(root);
+        SafeCopyOperationResult result = runner.Run(source, destination);
+        TransactionRecord undoPlanning = TransactionStateMachine.Transition(result.Transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoPlanning);
+        TransactionRecord undoing = TransactionStateMachine.Transition(undoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoing);
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), result.Transaction.Id, 2, "UndoCopy", "Started", destination, null, null));
+        File.Delete(destination);
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Undone, recovered.Status);
+        Assert.Equal(UndoStatus.Undone, recovered.UndoStatus);
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal("Completed", storedSteps[1].Status);
+        Assert.True(File.Exists(source));
+        Assert.False(File.Exists(destination));
+    }
+
+    [Fact]
     public void Run_OverwriteWhenPayloadQuotaWouldBeExceeded_MarksNonReversibleAndDoesNotCopy()
     {
         string root = CreateRoot();

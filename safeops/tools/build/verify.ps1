@@ -23,6 +23,7 @@ $localReleaseValidation = Join-Path $repoRoot "safeops\tools\build\validate-loca
 $releasePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-release.ps1"
 $releaseBundleTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-release-bundle.ps1"
 $virtualBoxReadinessTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-readiness.ps1"
+$virtualBoxReleaseTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-release.ps1"
 
 function Get-VsInstallationPath {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -216,6 +217,7 @@ try {
     [scriptblock]::Create((Get-Content -Raw -Path $releasePackageScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $releaseBundleTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReadinessTest)) | Out-Null
+    [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReleaseTest)) | Out-Null
     $sandboxRunner = Join-Path $repoRoot "artifacts\Sandbox\run-safeops-sandbox.ps1"
     $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
     if ($sandboxRunnerContent.IndexOf('$installParameters = @{', [StringComparison]::Ordinal) -lt 0) {

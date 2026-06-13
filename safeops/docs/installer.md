@@ -195,3 +195,11 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-virt
 ```
 
 The preflight verifies the `Safe File Undo` VM exists, is powered off, is configured as Windows 11, does not conflict with other running VMs, and that the local release ZIP plus checksum exist. Pass `-IsoPath <path-to-windows-iso>` when Windows install media is available.
+
+After Windows 11 and VirtualBox Guest Additions are installed in the isolated `Safe File Undo` VM, run the guarded guest release validation with a password file:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-virtualbox-vm-release.ps1 -GuestUser <windows-user> -GuestPasswordFile <path-to-password-file> -Start -ShutdownAfter
+```
+
+The guest release validator starts only the named target VM when `-Start` is passed, copies the local release ZIP and checksum into the guest, installs from the extracted package with `-AllowUnsigned`, runs the installed launch and desktop layout smokes, uninstalls, copies back `artifacts/VirtualBox/safeops-vbox-result.txt`, and leaves other running VMs untouched.

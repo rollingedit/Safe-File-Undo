@@ -40,6 +40,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private IntPtr _mouseHook;
     private ExplorerContext? _contextMenuContext;
     private DragCandidate? _dragCandidate;
+    private SlowClickCandidate? _slowClickCandidate;
     private string? _lastSingleSelectionPath;
     private int _busy;
     private bool _disposed;
@@ -254,6 +255,11 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 return 1;
             }
 
+            if (TryClaimSlowClickRename(mouseDown.Point))
+            {
+                return 1;
+            }
+
             _dragCandidate = null;
             System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
             {
@@ -263,6 +269,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                     string[] selected = context?.SelectedPaths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray() ?? [];
                     _lastSingleSelectionPath = selected.Length == 1 ? selected[0] : _lastSingleSelectionPath;
                     _dragCandidate = selected.Length == 0 ? null : new DragCandidate(mouseDown.Point, context!, false);
+                    _slowClickCandidate = selected.Length == 1 ? new SlowClickCandidate(mouseDown.Point, Environment.TickCount64, context!) : null;
                     Trace($"drag cache selected={selected.Length} start={mouseDown.Point.X},{mouseDown.Point.Y}");
                 }
                 catch (Exception ex) when (IsRecoverableBridgeException(ex))
@@ -355,6 +362,58 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         });
 
         return 1;
+    }
+
+    private bool TryClaimSlowClickRename(POINT point)
+    {
+        if (_slowClickCandidate is not { } candidate)
+        {
+            return false;
+        }
+
+        long elapsed = Environment.TickCount64 - candidate.TickCount;
+        if (elapsed < 500 || elapsed > 3000 || Distance(candidate.Point, point) > 96)
+        {
+            return false;
+        }
+
+        string? path = candidate.Context.SelectedPaths.SingleOrDefault(item => File.Exists(item) || Directory.Exists(item));
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        ExplorerContextMenuCommand commandAtPoint = TryReadExplorerCommandAtPoint(point);
+        if (commandAtPoint != ExplorerContextMenuCommand.None)
+        {
+            return false;
+        }
+
+        _slowClickCandidate = null;
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        {
+            Trace("slow-click rename skipped reason=busy");
+            return true;
+        }
+
+        System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+        {
+            try
+            {
+                Trace($"slow-click rename path={path}");
+                TryHandleRename(candidate.Context);
+            }
+            catch (Exception ex) when (IsRecoverableBridgeException(ex))
+            {
+                ShowBridgeFailure(ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _busy, 0);
+            }
+        });
+
+        return true;
     }
 
     private bool TryHandleOwnedInput(ExplorerOwnedInput input, ExplorerContext? context = null)
@@ -1140,6 +1199,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     }
 
     private sealed record DragCandidate(POINT Start, ExplorerContext Context, bool Moved);
+    private sealed record SlowClickCandidate(POINT Point, long TickCount, ExplorerContext Context);
 
     private static bool IsSameExplorerWindow(IntPtr shellWindow, IntPtr focusedExplorer)
     {

@@ -542,6 +542,19 @@ function Click-ElementCenter {
     }
 }
 
+function Click-ElementFilenameLabel {
+    param([System.Windows.Automation.AutomationElement]$Element)
+
+    $rect = $Element.Current.BoundingRectangle
+    if ($rect.IsEmpty) {
+        throw "Cannot click an element with an empty rectangle."
+    }
+
+    $x = [int]($rect.Left + [Math]::Min(70, [Math]::Max(20, $rect.Width / 4)))
+    $y = [int]($rect.Top + ($rect.Height / 2))
+    [SafeOpsOwnedInputNative]::LeftClick($x, $y)
+}
+
 function Drag-ElementCenterToElementCenter {
     param(
         [System.Windows.Automation.AutomationElement]$Source,
@@ -820,6 +833,8 @@ $moveDestination = Join-Path $destinationRoot "move-source.txt"
 $deleteSource = Join-Path $sourceRoot "delete-source.txt"
 $renameSource = Join-Path $sourceRoot "rename-source.txt"
 $renameDestination = Join-Path $sourceRoot "renamed-by-safeops.txt"
+$inlineRenameSource = Join-Path $sourceRoot "inline-rename-source.txt"
+$inlineRenameDestination = Join-Path $sourceRoot "inline-renamed-by-safeops.txt"
 $instanceSuffix = ".LiveOwnedInput." + [guid]::NewGuid().ToString("N")
 $logPath = Join-Path $testRoot "live-owned-input.log"
 $externalLogRoot = $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT
@@ -849,6 +864,7 @@ try {
     Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
     Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
     Set-Content -LiteralPath $renameSource -Value "SafeOps live owned input rename validation"
+    Set-Content -LiteralPath $inlineRenameSource -Value "SafeOps live owned inline rename validation"
 
     Write-LiveLog "Starting SafeOps owned-input tray."
     $tray = Start-SafeOpsTray -Exe $safeOpsDesktopExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
@@ -1091,6 +1107,37 @@ try {
         throw "SafeOps-owned Explorer rename did not rename exactly from $renameSource to $renameDestination"
     }
 
+    Write-LiveLog "Proving Explorer slow-click inline rename ownership."
+    $inlineRenameWindow = Focus-ExplorerSelection -Path $inlineRenameSource
+    $inlineRenameElement = Find-DescendantByName -Root ([System.Windows.Automation.AutomationElement]::FromHandle($inlineRenameWindow)) -Name (Split-Path -Leaf $inlineRenameSource)
+    if ($inlineRenameElement -eq $null) {
+        $inlineRenameElement = Find-DescendantByName -Root ([System.Windows.Automation.AutomationElement]::FromHandle($inlineRenameWindow)) -Name ([System.IO.Path]::GetFileNameWithoutExtension($inlineRenameSource))
+    }
+
+    if ($inlineRenameElement -eq $null) {
+        throw "Could not find Explorer inline rename source element for $inlineRenameSource"
+    }
+
+    Click-ElementFilenameLabel -Element $inlineRenameElement
+    Start-Sleep -Milliseconds 1400
+    Click-ElementFilenameLabel -Element $inlineRenameElement
+
+    $inlineRenameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
+    if ($inlineRenameDialog -eq $null) {
+        throw "Explorer slow-click did not show the SafeOps rename dialog."
+    }
+
+    Invoke-RenameDialog -Dialog $inlineRenameDialog -NewName (Split-Path -Leaf $inlineRenameDestination)
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $inlineRenameDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
+        throw "SafeOps-owned Explorer inline rename did not rename exactly from $inlineRenameSource to $inlineRenameDestination"
+    }
+
     Write-LiveLog "Proving Explorer Ctrl+Z prompt after normal owned Explorer operations."
     Focus-ExplorerFolder -Folder $sourceRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlZ()
@@ -1100,8 +1147,8 @@ try {
     }
 
     $ctrlZText = Get-DialogText -Dialog $ctrlZDialog
-    if ($ctrlZText -notmatch "Rename" -or $ctrlZText -notmatch [regex]::Escape((Split-Path -Leaf $renameDestination))) {
-        throw "SafeOps Ctrl+Z dialog did not identify the latest owned rename. Dialog text: $ctrlZText"
+    if ($ctrlZText -notmatch "Rename" -or $ctrlZText -notmatch [regex]::Escape((Split-Path -Leaf $inlineRenameDestination))) {
+        throw "SafeOps Ctrl+Z dialog did not identify the latest owned inline rename. Dialog text: $ctrlZText"
     }
 
     Invoke-CtrlZReject -Dialog $ctrlZDialog

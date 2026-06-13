@@ -17,34 +17,60 @@ public sealed class FolderMergePlanner
         string sourceRoot = Path.GetFullPath(sourceDirectory);
         string destinationRoot = Path.GetFullPath(destinationDirectory);
         var items = new List<FolderMergeItem>();
+        var directoriesToVisit = new Queue<string>();
+        directoriesToVisit.Enqueue(sourceRoot);
 
-        foreach (string directory in Directory.EnumerateDirectories(sourceRoot, "*", SearchOption.AllDirectories))
+        while (directoriesToVisit.Count > 0)
         {
-            string destination = MapPath(sourceRoot, destinationRoot, directory);
-            if (!Directory.Exists(destination))
+            string current = directoriesToVisit.Dequeue();
+            foreach (string directory in Directory.EnumerateDirectories(current))
             {
-                items.Add(new FolderMergeItem(FolderMergeAction.CreateDirectory, directory, destination, null));
-            }
-        }
+                string destination = MapPath(sourceRoot, destinationRoot, directory);
+                if (IsReparsePoint(directory))
+                {
+                    items.Add(new FolderMergeItem(
+                        FolderMergeAction.Unsupported,
+                        directory,
+                        destination,
+                        "Reparse points, symbolic links, and junctions require explicit link handling before SafeOps can guarantee exact undo."));
+                    continue;
+                }
 
-        foreach (string file in Directory.EnumerateFiles(sourceRoot, "*", SearchOption.AllDirectories))
-        {
-            string destination = MapPath(sourceRoot, destinationRoot, file);
-            if (Directory.Exists(destination))
-            {
-                items.Add(new FolderMergeItem(FolderMergeAction.Unsupported, file, destination, "Destination path is a directory."));
+                if (!Directory.Exists(destination))
+                {
+                    items.Add(new FolderMergeItem(FolderMergeAction.CreateDirectory, directory, destination, null));
+                }
+
+                directoriesToVisit.Enqueue(directory);
             }
-            else if (!File.Exists(destination))
+
+            foreach (string file in Directory.EnumerateFiles(current))
             {
-                items.Add(new FolderMergeItem(FolderMergeAction.CopyFile, file, destination, null));
-            }
-            else if (FilesMatch(file, destination))
-            {
-                items.Add(new FolderMergeItem(FolderMergeAction.SkipUnchangedFile, file, destination, null));
-            }
-            else
-            {
-                items.Add(new FolderMergeItem(FolderMergeAction.OverwriteFile, file, destination, null));
+                string destination = MapPath(sourceRoot, destinationRoot, file);
+                if (IsReparsePoint(file))
+                {
+                    items.Add(new FolderMergeItem(
+                        FolderMergeAction.Unsupported,
+                        file,
+                        destination,
+                        "Reparse points, symbolic links, and junctions require explicit link handling before SafeOps can guarantee exact undo."));
+                }
+                else if (Directory.Exists(destination))
+                {
+                    items.Add(new FolderMergeItem(FolderMergeAction.Unsupported, file, destination, "Destination path is a directory."));
+                }
+                else if (!File.Exists(destination))
+                {
+                    items.Add(new FolderMergeItem(FolderMergeAction.CopyFile, file, destination, null));
+                }
+                else if (FilesMatch(file, destination))
+                {
+                    items.Add(new FolderMergeItem(FolderMergeAction.SkipUnchangedFile, file, destination, null));
+                }
+                else
+                {
+                    items.Add(new FolderMergeItem(FolderMergeAction.OverwriteFile, file, destination, null));
+                }
             }
         }
 
@@ -62,5 +88,10 @@ public sealed class FolderMergePlanner
         var leftInfo = new FileInfo(left);
         var rightInfo = new FileInfo(right);
         return leftInfo.Length == rightInfo.Length && File.ReadAllBytes(left).SequenceEqual(File.ReadAllBytes(right));
+    }
+
+    private static bool IsReparsePoint(string path)
+    {
+        return (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0;
     }
 }

@@ -57,6 +57,14 @@ public static class PathClassifier
                 "Offline cloud placeholders must be available locally before SafeOps can create exact undo data.");
         }
 
+        if ((attributes & FileAttributes.ReparsePoint) != 0)
+        {
+            return new PathSupportResult(
+                PathSupportStatus.UnsupportedReparsePoint,
+                path,
+                "Reparse points, symbolic links, and junctions require explicit link handling before SafeOps can guarantee exact undo.");
+        }
+
         string? root = Path.GetPathRoot(Path.GetFullPath(path));
         if (string.IsNullOrWhiteSpace(root))
         {

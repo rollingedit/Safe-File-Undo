@@ -8,5 +8,6 @@ public enum PathSupportStatus
     UnsupportedZipVirtualFolder,
     UnsupportedCloudPlaceholder,
     UnsupportedMissingPath,
+    UnsupportedReparsePoint,
     UnsupportedNonWritablePayloadStore
 }

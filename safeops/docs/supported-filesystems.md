@@ -20,6 +20,7 @@ Relative, missing, virtual, ZIP-folder, network-share, and offline cloud-placeho
 - Network shares unless explicitly run without exact undo.
 - MTP/PTP devices.
 - ZIP folders and virtual shell folders.
+- Reparse points, symbolic links, and junctions until explicit link-identity handling is implemented.
 - Unavailable cloud placeholders unless hydration is implemented.
 - Locations where SafeOps cannot create controlled restore storage.
 

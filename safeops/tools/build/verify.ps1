@@ -26,6 +26,7 @@ $virtualBoxReadinessTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\te
 $virtualBoxReleaseTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-release.ps1"
 $virtualBoxInstallMediaScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-install-media.ps1"
 $virtualBoxWindows11ReadinessScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-windows11-readiness.ps1"
+$virtualBoxWindows11InstallScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\start-virtualbox-vm-windows11-install.ps1"
 
 function Get-VsInstallationPath {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -222,6 +223,7 @@ try {
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReleaseTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxInstallMediaScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxWindows11ReadinessScript)) | Out-Null
+    [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxWindows11InstallScript)) | Out-Null
     $sandboxRunner = Join-Path $repoRoot "artifacts\Sandbox\run-safeops-sandbox.ps1"
     $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
     if ($sandboxRunnerContent.IndexOf('$installParameters = @{', [StringComparison]::Ordinal) -lt 0) {

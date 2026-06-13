@@ -218,7 +218,15 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/set-virtu
 
 The install-media script requires `Safe File Undo` to be powered off, verifies it is configured as Windows 11, attaches only the supplied ISO to the target VM's DVD drive, and reports any other running VMs without modifying them.
 
-After Windows 11 and VirtualBox Guest Additions are installed in the isolated `Safe File Undo` VM, run the guarded guest release validation with a password file:
+To let VirtualBox prepare an unattended Windows 11 install and install Guest Additions, create a local password file outside the repository and run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/start-virtualbox-vm-windows11-install.ps1 -IsoPath <path-to-windows-iso> -GuestUser safeops -GuestPasswordFile <path-to-password-file> -Start
+```
+
+The unattended install script requires `Safe File Undo` to be powered off, verifies it is the Windows 11 target VM, reapplies the guarded Windows 11 readiness settings, uses VirtualBox `unattended install` with Guest Additions enabled, starts only `Safe File Undo` when `-Start` is passed, and reports other running VMs without modifying them. Omit `-Start` or pass `-DryRun` to inspect the generated VirtualBox install plan without starting the VM.
+
+After Windows 11 and VirtualBox Guest Additions are installed in the isolated `Safe File Undo` VM, run the guarded guest release validation with the same password file:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-virtualbox-vm-release.ps1 -GuestUser <windows-user> -GuestPasswordFile <path-to-password-file> -Start -ShutdownAfter

@@ -85,7 +85,7 @@ $wsb = @"
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell.exe -ExecutionPolicy Bypass -File "%USERPROFILE%\Desktop\artifacts\Sandbox\run-safeops-sandbox.ps1"</Command>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "&amp; (Join-Path `$env:USERPROFILE 'Desktop\artifacts\Sandbox\run-safeops-sandbox.ps1')"</Command>
   </LogonCommand>
 </Configuration>
 "@

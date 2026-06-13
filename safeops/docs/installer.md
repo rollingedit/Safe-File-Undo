@@ -36,13 +36,13 @@ These scripts are not the final shipping installer. They write per-user HKCU reg
 
 ## Developer Package
 
-Create a local development package and SHA256 checksums:
+Create a local self-contained package and SHA256 checksums:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-dev.ps1
 ```
 
-The package is written under `artifacts/`, which is ignored by Git. This is not signed and is not the final production installer.
+The package is written under `artifacts/`, which is ignored by Git. It includes the .NET runtime for clean Windows installs. This is not signed and is not the final production installer.
 
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 

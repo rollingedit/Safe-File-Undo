@@ -198,8 +198,8 @@ New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
 
 Push-Location $repoRoot
 try {
-    Invoke-Native { dotnet publish $appProject -c $Configuration -r $Runtime --self-contained false -o $publishRoot }
-    Invoke-Native { dotnet publish $desktopProject -c $Configuration -r $Runtime --self-contained false -o $publishRoot }
+    Invoke-Native { dotnet publish $appProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
+    Invoke-Native { dotnet publish $desktopProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
     $publishedAppHost = Join-Path $publishRoot "SafeOps.App.exe"
     $publishedDesktopHost = Join-Path $publishRoot "SafeOps.Desktop.exe"
     if (-not (Test-Path $publishedAppHost)) {

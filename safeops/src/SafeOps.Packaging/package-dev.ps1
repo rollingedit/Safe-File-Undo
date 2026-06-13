@@ -11,6 +11,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
 $desktopProject = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOps.Desktop.csproj"
 $shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellExt.vcxproj"
+$sparsePackageScript = Join-Path $PSScriptRoot "build-sparse-package.ps1"
 $outputRootPath = Join-Path $repoRoot $OutputRoot
 $publishRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
@@ -220,7 +221,7 @@ try {
 
     Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "SafeOps.ShellExt.dll") -Force
     $packageToolsRoot = Join-Path $publishRoot "tools"
-    $packageTools = @("dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install.ps1", "uninstall.ps1", "install-dev.ps1", "uninstall-dev.ps1", "test-live-explorer-registration.ps1")
+    $packageTools = @("build-sparse-package.ps1", "dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install.ps1", "uninstall.ps1", "install-dev.ps1", "uninstall-dev.ps1", "test-live-explorer-registration.ps1", "test-live-explorer-click.ps1")
     foreach ($tool in $packageTools) {
         Copy-PackageDocument -Source (Join-Path $PSScriptRoot $tool) -Destination (Join-Path $packageToolsRoot $tool)
     }
@@ -247,6 +248,8 @@ try {
     ) + ($packageTools | ForEach-Object { "tools/$_" }) + ($packageDocs | ForEach-Object { "docs/$_" })
     Write-PackageManifest -Destination $packageManifestPath -Runtime $Runtime -Configuration $Configuration -RequiredFiles $requiredFiles
     New-SymbolsArchive -PackageRoot $publishRoot -Destination $symbolsArchivePath
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $sparsePackageScript -OutputRoot $OutputRoot }
+    Copy-Item -LiteralPath (Join-Path $outputRootPath "SafeOps.Sparse.msix") -Destination (Join-Path $publishRoot "SafeOps.Sparse.msix") -Force
 
     $files = @(
         Get-ChildItem -Path $publishRoot -File -Recurse

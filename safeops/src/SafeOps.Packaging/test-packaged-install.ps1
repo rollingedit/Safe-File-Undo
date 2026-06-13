@@ -89,6 +89,10 @@ if ($manifest.entryPoint -ne "SafeOps.exe" -or $manifest.desktopEntryPoint -ne "
     throw "Package manifest does not describe the expected SafeOps entry points."
 }
 
+if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.Sparse.msix"))) {
+    throw "Package did not include SafeOps sparse package."
+}
+
 foreach ($requiredFile in $manifest.requiredFiles) {
     $requiredPath = Join-Path $packageRootPath ($requiredFile -replace '/', [System.IO.Path]::DirectorySeparatorChar)
     if (-not (Test-Path $requiredPath)) {

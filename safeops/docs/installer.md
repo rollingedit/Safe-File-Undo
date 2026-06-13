@@ -10,7 +10,7 @@ Required installer behavior:
 - Preserve the transaction database during upgrade.
 - Avoid replacing binaries during active transactions.
 
-The installer fallback checks package contents, enforces valid Authenticode signatures by default, blocks upgrades while SafeOps has active transactions, registers Explorer/protocol/startup integration, creates the Start Menu shortcut, and preserves the transaction database during upgrade and uninstall.
+The installer fallback checks package contents, enforces valid Authenticode signatures by default, blocks upgrades while SafeOps has active transactions, registers Explorer/protocol/startup integration, can register the sparse package identity for Windows 11 File Explorer context menus, creates the Start Menu shortcut, and preserves the transaction database during upgrade and uninstall.
 
 ## Developer Registration
 
@@ -46,13 +46,19 @@ The package is written under `artifacts/`, which is ignored by Git. It includes 
 
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
+Run the optional live Explorer click validation on an interactive desktop:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/test-live-explorer-click.ps1 -PackageRoot artifacts/SafeOps-win-x64
+```
+
 Install the packaged per-user fallback after signing binaries:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/install.ps1 -PackageRoot artifacts/SafeOps-win-x64
 ```
 
-Local unsigned validation must pass `-AllowUnsigned`:
+Local unsigned validation must pass `-AllowUnsigned`. Sparse package registration requires a signed `SafeOps.Sparse.msix` trusted by Windows and is enabled with `-RegisterSparsePackage`:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/install.ps1 -PackageRoot artifacts/SafeOps-win-x64 -AllowUnsigned

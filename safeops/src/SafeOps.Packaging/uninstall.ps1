@@ -11,6 +11,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+Get-AppxPackage SafeOps | Remove-AppxPackage -ErrorAction SilentlyContinue
+
 $toolsRoot = Join-Path $InstallRoot "tools"
 if (Test-Path (Join-Path $toolsRoot "dev-unregister-shell.ps1")) {
     & (Join-Path $toolsRoot "dev-unregister-shell.ps1") -RegistryRoot $RegistryRoot

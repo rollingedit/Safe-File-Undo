@@ -6,6 +6,7 @@ param(
     [string]$StartupRegistryRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
     [string]$StartMenuProgramsRoot = (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs"),
     [switch]$NoStartup,
+    [switch]$RegisterSparsePackage,
     [switch]$AllowUnsigned
 )
 
@@ -153,6 +154,15 @@ if (-not $NoStartup) {
 }
 
 New-SafeOpsShortcut -SafeOpsExe $installedExe -ProgramsRoot $StartMenuProgramsRoot
+
+if ($RegisterSparsePackage) {
+    $sparsePackage = Join-Path $InstallRoot "SafeOps.Sparse.msix"
+    if (-not (Test-Path $sparsePackage)) {
+        throw "SafeOps sparse package was not found: $sparsePackage"
+    }
+
+    Add-AppxPackage -Path $sparsePackage -ExternalLocation $InstallRoot
+}
 
 $receipt = [ordered]@{
     name = "SafeOps"

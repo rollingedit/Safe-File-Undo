@@ -88,3 +88,19 @@ powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps
 ```
 
 Production release must use real code signing. The check-only mode does not make artifacts shippable.
+
+## Windows Sandbox Verification
+
+Generate a Windows Sandbox harness for a clean install/run/uninstall pass:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-windows-sandbox.ps1 -PackageRoot artifacts/SafeOps-win-x64
+```
+
+Launch the generated Sandbox run when release validation is ready:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-windows-sandbox.ps1 -PackageRoot artifacts/SafeOps-win-x64 -Launch
+```
+
+The Sandbox run writes its result to `artifacts/Sandbox/sandbox-result.txt`.

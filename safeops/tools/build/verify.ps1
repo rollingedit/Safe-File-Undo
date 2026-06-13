@@ -14,6 +14,7 @@ $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
 $desktopProject = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOps.Desktop.csproj"
 $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.ps1"
 $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
+$checksumScript = Join-Path $repoRoot "safeops\tools\signing\test-package-checksums.ps1"
 $shellRegistrationTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-shell-registration.ps1"
 $packagedShellToolsTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-shell-tools.ps1"
 $packagedInstallTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-install.ps1"
@@ -227,6 +228,7 @@ try {
         throw "Signing script must build the sparse package under the selected package root parent, not hardcoded artifacts."
     }
 
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $checksumScript -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot "artifacts\SafeOps-win-x64" -CheckOnly }
 
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")

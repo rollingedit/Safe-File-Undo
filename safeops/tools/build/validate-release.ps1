@@ -14,6 +14,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.ps1"
 $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
 $signatureTest = Join-Path $repoRoot "safeops\tools\signing\test-signed-artifacts.ps1"
+$checksumTest = Join-Path $repoRoot "safeops\tools\signing\test-package-checksums.ps1"
 $liveExplorerClick = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-click.ps1"
 $sandboxTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-windows-sandbox.ps1"
 
@@ -108,6 +109,7 @@ try {
     }
 
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signatureTest -PackageRoot $PackageRoot }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $checksumTest -PackageRoot $PackageRoot }
 
     if (-not $SkipLiveExplorerClick) {
         Invoke-Native { powershell -ExecutionPolicy Bypass -File $liveExplorerClick -PackageRoot $PackageRoot -RegisterSparsePackage }

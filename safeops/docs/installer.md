@@ -115,6 +115,12 @@ Check that package artifacts are present and signable:
 powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CheckOnly
 ```
 
+Validate package and symbols checksums:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/tools/signing/test-package-checksums.ps1 -PackageRoot artifacts/SafeOps-win-x64
+```
+
 Sign with a certificate thumbprint:
 
 ```powershell
@@ -128,7 +134,7 @@ $env:SAFEOPS_SIGNING_CERT_PASSWORD = "<password>"
 powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CertificatePath <path-to-pfx>
 ```
 
-After signing, the script marks `PACKAGE_MANIFEST.json` as signed and regenerates `artifacts/SHA256SUMS.txt` against the signed files. Production release must use real code signing. The check-only mode does not make artifacts shippable.
+After signing, the script marks `PACKAGE_MANIFEST.json` as signed and regenerates `artifacts/SHA256SUMS.txt` against the signed files. Production release must use real code signing. The check-only mode does not make artifacts shippable. Final release validation runs checksum validation after signing.
 
 ## Windows Sandbox Verification
 

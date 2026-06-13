@@ -271,6 +271,12 @@ public sealed class OperationRecoveryService
             return null;
         }
 
+        if (transaction.Status is TransactionStatus.Undoing or TransactionStatus.Recovering &&
+            _steps.List(transaction.Id).Any(step => step.StepType.StartsWith("UndoFolderMerge:", StringComparison.Ordinal)))
+        {
+            return RecoverFolderMergeUndoTransaction(transaction);
+        }
+
         TransactionItemRecord? root = _items.List(transaction.Id).SingleOrDefault(item => item.ItemKind == "FolderMergeRoot");
         if (root?.OriginalPath is null || root.CurrentPath is null)
         {
@@ -332,6 +338,82 @@ public sealed class OperationRecoveryService
         }
 
         return CompleteRecoveredTransaction(transaction, TransactionStatus.Completed);
+    }
+
+    private TransactionRecord? RecoverFolderMergeUndoTransaction(TransactionRecord transaction)
+    {
+        IReadOnlyList<TransactionStepRecord> storedSteps = _steps.List(transaction.Id);
+        TransactionStepRecord? aggregateStep = storedSteps.LastOrDefault(step => step.StepType == "UndoFolderMerge");
+        if (aggregateStep is null || aggregateStep.Status == "Failed")
+        {
+            return null;
+        }
+
+        IReadOnlyList<TransactionStepRecord> undoSteps = storedSteps
+            .Where(step => step.StepType.StartsWith("UndoFolderMerge:", StringComparison.Ordinal))
+            .OrderBy(step => step.StepOrder)
+            .ToArray();
+        if (undoSteps.Count == 0 || undoSteps.Any(step => step.Status == "Failed"))
+        {
+            return null;
+        }
+
+        IReadOnlyList<TransactionItemRecord> storedItems = _items.List(transaction.Id);
+        foreach (TransactionStepRecord step in undoSteps)
+        {
+            if (!TryParseFolderMergeUndoStep(step, out FolderMergeAction action) ||
+                string.IsNullOrWhiteSpace(step.FromPath))
+            {
+                return null;
+            }
+
+            TransactionItemRecord? item = storedItems.SingleOrDefault(stored =>
+                stored.ItemKind == $"FolderMerge:{action}" &&
+                string.Equals(stored.CurrentPath, step.FromPath, StringComparison.OrdinalIgnoreCase));
+
+            if (step.Status == "Pending")
+            {
+                _steps.UpdateStatus(step.Id, "Started");
+                if (!TryExecuteFolderMergeUndoStep(action, step, item))
+                {
+                    return null;
+                }
+
+                _steps.UpdateStatus(step.Id, "Completed");
+                continue;
+            }
+
+            if (step.Status == "Started")
+            {
+                if (!IsFolderMergeUndoStepComplete(action, step))
+                {
+                    if (!TryExecuteFolderMergeUndoStep(action, step, item))
+                    {
+                        return null;
+                    }
+                }
+
+                _steps.UpdateStatus(step.Id, "Completed");
+                continue;
+            }
+
+            if (step.Status != "Completed")
+            {
+                return null;
+            }
+        }
+
+        if (aggregateStep.Status != "Completed")
+        {
+            _steps.UpdateStatus(aggregateStep.Id, "Completed");
+        }
+
+        foreach (PayloadRecord payload in _payloads!.ListByTransaction(transaction.Id))
+        {
+            _payloads.UpdateStatus(payload.Id, "Restored");
+        }
+
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Undone);
     }
 
     private TransactionRecord? RecoverCompletedReplaceExecution(
@@ -561,6 +643,16 @@ public sealed class OperationRecoveryService
             action != FolderMergeAction.SkipUnchangedFile;
     }
 
+    private static bool TryParseFolderMergeUndoStep(TransactionStepRecord step, out FolderMergeAction action)
+    {
+        action = FolderMergeAction.Unsupported;
+        const string prefix = "UndoFolderMerge:";
+        return step.StepType.StartsWith(prefix, StringComparison.Ordinal) &&
+            Enum.TryParse(step.StepType[prefix.Length..], out action) &&
+            action != FolderMergeAction.Unsupported &&
+            action != FolderMergeAction.SkipUnchangedFile;
+    }
+
     private static bool IsFolderMergeStepComplete(FolderMergeAction action, TransactionStepRecord step)
     {
         return action switch
@@ -625,6 +717,113 @@ public sealed class OperationRecoveryService
             default:
                 return false;
         }
+    }
+
+    private static bool IsFolderMergeUndoStepComplete(FolderMergeAction action, TransactionStepRecord step)
+    {
+        return action switch
+        {
+            FolderMergeAction.CreateDirectory => !Directory.Exists(step.FromPath),
+            FolderMergeAction.CopyFile => !File.Exists(step.FromPath),
+            FolderMergeAction.OverwriteFile => !string.IsNullOrWhiteSpace(step.PayloadPath) &&
+                !File.Exists(step.PayloadPath) &&
+                File.Exists(step.FromPath),
+            _ => false
+        };
+    }
+
+    private static bool TryExecuteFolderMergeUndoStep(
+        FolderMergeAction action,
+        TransactionStepRecord step,
+        TransactionItemRecord? item)
+    {
+        if (string.IsNullOrWhiteSpace(step.FromPath))
+        {
+            return false;
+        }
+
+        switch (action)
+        {
+            case FolderMergeAction.CreateDirectory:
+                if (!Directory.Exists(step.FromPath))
+                {
+                    return true;
+                }
+
+                if (Directory.EnumerateFileSystemEntries(step.FromPath).Any())
+                {
+                    return false;
+                }
+
+                Directory.Delete(step.FromPath);
+                return true;
+            case FolderMergeAction.CopyFile:
+                if (!File.Exists(step.FromPath))
+                {
+                    return true;
+                }
+
+                if (!FolderMergeItemMatchesSnapshot(item, step.FromPath))
+                {
+                    return false;
+                }
+
+                File.Delete(step.FromPath);
+                return true;
+            case FolderMergeAction.OverwriteFile:
+                if (string.IsNullOrWhiteSpace(step.PayloadPath))
+                {
+                    return false;
+                }
+
+                if (!File.Exists(step.PayloadPath))
+                {
+                    return File.Exists(step.FromPath);
+                }
+
+                if (File.Exists(step.FromPath))
+                {
+                    if (!FolderMergeItemMatchesSnapshot(item, step.FromPath))
+                    {
+                        return false;
+                    }
+
+                    File.Delete(step.FromPath);
+                }
+
+                Directory.CreateDirectory(Path.GetDirectoryName(step.FromPath)!);
+                File.Move(step.PayloadPath, step.FromPath);
+                return File.Exists(step.FromPath) && !File.Exists(step.PayloadPath);
+            default:
+                return false;
+        }
+    }
+
+    private static bool FolderMergeItemMatchesSnapshot(TransactionItemRecord? item, string path)
+    {
+        if (item?.SizeAfter is null && item?.ModifiedUtcAfter is null)
+        {
+            return true;
+        }
+
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        var info = new FileInfo(path);
+        if (item.SizeAfter is not null && info.Length != item.SizeAfter.Value)
+        {
+            return false;
+        }
+
+        if (item.ModifiedUtcAfter is not null &&
+            info.LastWriteTimeUtc != item.ModifiedUtcAfter.Value.UtcDateTime)
+        {
+            return false;
+        }
+
+        return true;
     }
 
     private void UpsertActivePayload(Guid transactionId, string payloadPath)

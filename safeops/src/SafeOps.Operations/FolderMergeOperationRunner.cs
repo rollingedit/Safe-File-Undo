@@ -179,21 +179,27 @@ public sealed class FolderMergeOperationRunner
             plan.DestinationDirectory,
             plan.SourceDirectory,
             null));
+        IReadOnlyList<(FolderMergeOperationItem Item, Guid StepId)> undoSteps = AddUndoItemSteps(plan);
 
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undoing, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);
         _steps.UpdateStatus(stepId, "Started");
 
+        Guid failedStepId = stepId;
         try
         {
-            foreach (FolderMergeOperationItem item in plan.Items.Reverse())
+            foreach ((FolderMergeOperationItem item, Guid undoStepId) in undoSteps)
             {
+                failedStepId = undoStepId;
+                _steps.UpdateStatus(undoStepId, "Started");
                 UndoItem(item);
+                _steps.UpdateStatus(undoStepId, "Completed");
+                failedStepId = stepId;
             }
         }
         catch
         {
-            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, stepId, _timeProvider);
+            OperationFailureRecorder.MarkFailed(_transactions, _steps, transaction, failedStepId, _timeProvider);
             throw;
         }
 
@@ -206,6 +212,30 @@ public sealed class FolderMergeOperationRunner
         transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, _timeProvider.GetUtcNow());
         _transactions.Upsert(transaction);
         return transaction;
+    }
+
+    private IReadOnlyList<(FolderMergeOperationItem Item, Guid StepId)> AddUndoItemSteps(FolderMergeOperationPlan plan)
+    {
+        var undoSteps = new List<(FolderMergeOperationItem Item, Guid StepId)>();
+        int order = _steps.List(plan.TransactionId).Count + 1;
+        foreach (FolderMergeOperationItem operationItem in plan.Items
+                     .Where(item => item.Item.Action != FolderMergeAction.SkipUnchangedFile)
+                     .Reverse())
+        {
+            Guid stepId = Guid.NewGuid();
+            _steps.Add(new TransactionStepRecord(
+                stepId,
+                plan.TransactionId,
+                order++,
+                $"UndoFolderMerge:{operationItem.Item.Action}",
+                "Pending",
+                operationItem.Item.DestinationPath,
+                operationItem.Item.SourcePath,
+                operationItem.PreservedDestinationPayloadPath));
+            undoSteps.Add((operationItem, stepId));
+        }
+
+        return undoSteps;
     }
 
     private FolderMergeOperationPlan CreateOperationPlan(Guid transactionId, string sourceDirectory, string destinationDirectory, FolderMergePlan mergePlan)

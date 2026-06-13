@@ -59,7 +59,9 @@ public sealed class FolderMergeOperationRunnerTests
         Assert.Equal(TransactionStatus.Undone, undone.Status);
         Assert.Equal(UndoStatus.Undone, undone.UndoStatus);
         Assert.Equal("Restored", Assert.Single(payloads.ListByTransaction(result.Transaction.Id)).Status);
-        Assert.Equal("UndoFolderMerge", steps.List(result.Transaction.Id).Last().StepType);
+        Assert.Contains(steps.List(result.Transaction.Id), step => step.StepType == "UndoFolderMerge" && step.Status == "Completed");
+        Assert.Contains(steps.List(result.Transaction.Id), step => step.StepType == "UndoFolderMerge:CopyFile" && step.Status == "Completed");
+        Assert.Contains(steps.List(result.Transaction.Id), step => step.StepType == "UndoFolderMerge:OverwriteFile" && step.Status == "Completed");
         Assert.Equal(TransactionStatus.Undone, transactions.Get(result.Transaction.Id)?.Status);
     }
 
@@ -102,7 +104,7 @@ public sealed class FolderMergeOperationRunnerTests
         TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
         Assert.Equal(TransactionStatus.Failed, stored.Status);
         Assert.Equal(UndoStatus.Available, stored.UndoStatus);
-        Assert.Equal("Failed", steps.List(result.Transaction.Id).Last().Status);
+        Assert.Contains(steps.List(result.Transaction.Id), step => step.StepType == "UndoFolderMerge:CopyFile" && step.Status == "Failed");
     }
 
     [Fact]
@@ -124,7 +126,7 @@ public sealed class FolderMergeOperationRunnerTests
         TransactionRecord stored = transactions.Get(result.Transaction.Id)!;
         Assert.Equal(TransactionStatus.Failed, stored.Status);
         Assert.Equal(UndoStatus.Available, stored.UndoStatus);
-        Assert.Equal("Failed", steps.List(result.Transaction.Id).Last().Status);
+        Assert.Contains(steps.List(result.Transaction.Id), step => step.StepType == "UndoFolderMerge:OverwriteFile" && step.Status == "Failed");
     }
 
     [Fact]
@@ -236,6 +238,83 @@ public sealed class FolderMergeOperationRunnerTests
 
         Assert.Equal(TransactionStatus.Undone, undone.Status);
         Assert.Equal("old overwrite", File.ReadAllText(destinationOverwrite));
+    }
+
+    [Fact]
+    public void Recovery_WhenFolderMergeUndoHasPendingItemSteps_ResumesAndCompletesUndo()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string destination = Path.Combine(root, "destination");
+        CreateMergeFixture(source, destination);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, FolderMergeOperationRunner runner) = CreateRunner(root);
+        FolderMergeOperationResult result = runner.Run(source, destination);
+        TransactionRecord undoPlanning = TransactionStateMachine.Transition(result.Transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoPlanning);
+        TransactionRecord undoing = TransactionStateMachine.Transition(undoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoing);
+        int order = steps.List(result.Transaction.Id).Count + 1;
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), result.Transaction.Id, order++, "UndoFolderMerge", "Started", destination, source, null));
+        foreach (TransactionItemRecord item in items.List(result.Transaction.Id)
+                     .Where(item => item.ItemKind.StartsWith("FolderMerge:", StringComparison.Ordinal))
+                     .Reverse())
+        {
+            steps.Add(new TransactionStepRecord(
+                Guid.NewGuid(),
+                result.Transaction.Id,
+                order++,
+                $"Undo{item.ItemKind}",
+                "Pending",
+                item.CurrentPath,
+                item.OriginalPath,
+                item.PayloadPath));
+        }
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Undone, recovered.Status);
+        Assert.Equal(UndoStatus.Undone, recovered.UndoStatus);
+        Assert.False(File.Exists(Path.Combine(destination, "nested", "new.txt")));
+        Assert.False(Directory.Exists(Path.Combine(destination, "nested")));
+        Assert.Equal("old overwrite", File.ReadAllText(Path.Combine(destination, "overwrite.txt")));
+        Assert.Equal("Restored", Assert.Single(payloads.ListByTransaction(result.Transaction.Id)).Status);
+        Assert.All(steps.List(result.Transaction.Id).Where(step => step.StepType.StartsWith("UndoFolderMerge", StringComparison.Ordinal)), step => Assert.Equal("Completed", step.Status));
+    }
+
+    [Fact]
+    public void Recovery_WhenFolderMergeOverwriteUndoFinishedBeforeStepCommit_CompletesUndo()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string destination = Path.Combine(root, "destination");
+        CreateMergeFixture(source, destination);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, FolderMergeOperationRunner runner) = CreateRunner(root);
+        FolderMergeOperationResult result = runner.Run(source, destination);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        string copied = Path.Combine(destination, "nested", "new.txt");
+        string createdDirectory = Path.Combine(destination, "nested");
+        string overwritten = Path.Combine(destination, "overwrite.txt");
+        TransactionRecord undoPlanning = TransactionStateMachine.Transition(result.Transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoPlanning);
+        TransactionRecord undoing = TransactionStateMachine.Transition(undoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoing);
+        int order = steps.List(result.Transaction.Id).Count + 1;
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), result.Transaction.Id, order++, "UndoFolderMerge", "Started", destination, source, null));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), result.Transaction.Id, order++, "UndoFolderMerge:OverwriteFile", "Started", overwritten, Path.Combine(source, "overwrite.txt"), payload.Path));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), result.Transaction.Id, order++, "UndoFolderMerge:CopyFile", "Pending", copied, Path.Combine(source, "nested", "new.txt"), null));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), result.Transaction.Id, order, "UndoFolderMerge:CreateDirectory", "Pending", createdDirectory, Path.Combine(source, "nested"), null));
+        File.Delete(overwritten);
+        File.Move(payload.Path, overwritten);
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Undone, recovered.Status);
+        Assert.Equal(UndoStatus.Undone, recovered.UndoStatus);
+        Assert.Equal("old overwrite", File.ReadAllText(overwritten));
+        Assert.False(File.Exists(copied));
+        Assert.False(Directory.Exists(createdDirectory));
+        Assert.Equal("Restored", Assert.Single(payloads.ListByTransaction(result.Transaction.Id)).Status);
+        Assert.All(steps.List(result.Transaction.Id).Where(step => step.StepType.StartsWith("UndoFolderMerge", StringComparison.Ordinal)), step => Assert.Equal("Completed", step.Status));
     }
 
     private static void CreateMergeFixture(string source, string destination)

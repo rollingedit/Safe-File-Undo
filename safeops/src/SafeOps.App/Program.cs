@@ -769,6 +769,49 @@ if (args is ["--self-test-operation-recovery"])
         throw new InvalidOperationException("Operation recovery smoke could not undo recovered folder-merge state.");
     }
 
+    string mergeUndoRecoverySource = Path.Combine(root, "merge-undo-source");
+    string mergeUndoRecoveryDestination = Path.Combine(root, "merge-undo-destination");
+    Directory.CreateDirectory(mergeUndoRecoverySource);
+    Directory.CreateDirectory(mergeUndoRecoveryDestination);
+    File.WriteAllText(Path.Combine(mergeUndoRecoverySource, "created.txt"), "merge undo recovery created");
+    File.WriteAllText(Path.Combine(mergeUndoRecoverySource, "overwrite.txt"), "merge undo recovery new");
+    File.WriteAllText(Path.Combine(mergeUndoRecoveryDestination, "overwrite.txt"), "merge undo recovery original");
+    TransactionRecord mergeUndoRecovery = RunSafeFolderMerge(root, mergeUndoRecoverySource, mergeUndoRecoveryDestination);
+    TransactionRecord mergeUndoPlanning = TransactionStateMachine.Transition(mergeUndoRecovery, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+    transactions.Upsert(mergeUndoPlanning);
+    TransactionRecord mergeUndoing = TransactionStateMachine.Transition(mergeUndoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+    transactions.Upsert(mergeUndoing);
+    int mergeUndoStepOrder = steps.List(mergeUndoRecovery.Id).Count + 1;
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), mergeUndoRecovery.Id, mergeUndoStepOrder++, "UndoFolderMerge", "Started", mergeUndoRecoveryDestination, mergeUndoRecoverySource, null));
+    foreach (TransactionItemRecord item in items.List(mergeUndoRecovery.Id)
+                 .Where(item => item.ItemKind.StartsWith("FolderMerge:", StringComparison.Ordinal))
+                 .Reverse())
+    {
+        steps.Add(new TransactionStepRecord(
+            Guid.NewGuid(),
+            mergeUndoRecovery.Id,
+            mergeUndoStepOrder++,
+            $"Undo{item.ItemKind}",
+            "Pending",
+            item.CurrentPath,
+            item.OriginalPath,
+            item.PayloadPath));
+    }
+
+    using var mergeUndoOutput = new StringWriter();
+    int mergeUndoExit = RunStatusMode(root, mergeUndoOutput);
+    TransactionRecord mergeUndoRecovered = transactions.Get(mergeUndoRecovery.Id)
+        ?? throw new InvalidOperationException("Operation recovery smoke lost folder-merge undo transaction.");
+    if (mergeUndoExit != 0 ||
+        mergeUndoRecovered.Status != TransactionStatus.Undone ||
+        mergeUndoRecovered.UndoStatus != UndoStatus.Undone ||
+        File.Exists(Path.Combine(mergeUndoRecoveryDestination, "created.txt")) ||
+        File.ReadAllText(Path.Combine(mergeUndoRecoveryDestination, "overwrite.txt")) != "merge undo recovery original" ||
+        mergeUndoOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Operation recovery smoke did not recover folder-merge undo state.");
+    }
+
     Console.WriteLine("SafeOps operation recovery smoke passed.");
     Console.WriteLine(root);
     return;
@@ -1483,7 +1526,15 @@ if (args is ["--self-test-journaled-folder-merge"])
         throw new InvalidOperationException($"Journaled folder merge smoke ended in {transaction.Status}/{transaction.UndoStatus}.");
     }
 
-    if (transaction.OperationType != OperationType.FolderMerge || steps.List(transaction.Id).Count != 4)
+    IReadOnlyList<TransactionStepRecord> folderMergeSteps = steps.List(transaction.Id);
+    if (transaction.OperationType != OperationType.FolderMerge ||
+        !folderMergeSteps.Any(step => step.StepType == "FolderMerge:CreateDirectory" && step.Status == "Completed") ||
+        !folderMergeSteps.Any(step => step.StepType == "FolderMerge:CopyFile" && step.Status == "Completed") ||
+        !folderMergeSteps.Any(step => step.StepType == "FolderMerge:OverwriteFile" && step.Status == "Completed") ||
+        !folderMergeSteps.Any(step => step.StepType == "UndoFolderMerge" && step.Status == "Completed") ||
+        !folderMergeSteps.Any(step => step.StepType == "UndoFolderMerge:CreateDirectory" && step.Status == "Completed") ||
+        !folderMergeSteps.Any(step => step.StepType == "UndoFolderMerge:CopyFile" && step.Status == "Completed") ||
+        !folderMergeSteps.Any(step => step.StepType == "UndoFolderMerge:OverwriteFile" && step.Status == "Completed"))
     {
         throw new InvalidOperationException("Journaled folder merge smoke did not persist merge transaction and steps.");
     }

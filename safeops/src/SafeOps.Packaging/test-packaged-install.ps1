@@ -199,6 +199,7 @@ try {
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-desktop")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-notification-ui")
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-notification-undo-ui")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
     $desktopActivationManifest = Join-Path $testRoot "desktop-explorer-selection.txt"
     Set-Content -Path $desktopActivationManifest -Value @("C:\Temp\desktop-ui.txt")
@@ -299,6 +300,7 @@ try {
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--can-upgrade")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-single-instance")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui")
+    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-undo-ui")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-desktop-layout")
 
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe

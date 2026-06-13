@@ -9,6 +9,8 @@ namespace SafeOps.Desktop;
 
 public sealed class SafeOpsWorkspace : IDisposable
 {
+    private const string AppDataRootEnvironmentVariable = "SAFEOPS_APPDATA_ROOT";
+
     private readonly SafeOpsDatabase _database;
     private readonly SqliteTransactionRepository _transactions;
     private readonly SqliteTransactionStepRepository _steps;
@@ -38,6 +40,12 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     public static SafeOpsWorkspace OpenDefault()
     {
+        string? overrideRoot = Environment.GetEnvironmentVariable(AppDataRootEnvironmentVariable);
+        if (!string.IsNullOrWhiteSpace(overrideRoot))
+        {
+            return new SafeOpsWorkspace(Path.GetFullPath(overrideRoot));
+        }
+
         string root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             "SafeOps");
@@ -171,7 +179,30 @@ public sealed class SafeOpsWorkspace : IDisposable
         }
 
         string appExe = Path.Combine(AppContext.BaseDirectory, "SafeOps.App.exe");
-        return File.Exists(appExe) ? appExe : null;
+        if (File.Exists(appExe))
+        {
+            return appExe;
+        }
+
+        DirectoryInfo? outputDirectory = new(AppContext.BaseDirectory);
+        string configuration = outputDirectory.Parent?.Name ?? "Debug";
+        DirectoryInfo? sourceDirectory = outputDirectory.Parent?.Parent?.Parent?.Parent;
+        if (sourceDirectory is not null)
+        {
+            string development = Path.Combine(
+                sourceDirectory.FullName,
+                "SafeOps.App",
+                "bin",
+                configuration,
+                "net9.0-windows10.0.19041.0",
+                "SafeOps.App.exe");
+            if (File.Exists(development))
+            {
+                return development;
+            }
+        }
+
+        return null;
     }
 
     private static string QuoteArgument(string value)

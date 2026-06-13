@@ -10,6 +10,7 @@ using System.Runtime.Versioning;
 using System.Security.Principal;
 
 const string InstanceSuffixEnvironmentVariable = "SAFEOPS_INSTANCE_SUFFIX";
+const string AppDataRootEnvironmentVariable = "SAFEOPS_APPDATA_ROOT";
 
 if (args.Length == 0)
 {
@@ -2713,6 +2714,12 @@ static void AssertCliTransaction(TransactionRecord transaction, OperationType ex
 
 static string GetLocalAppDataRoot()
 {
+    string? overrideRoot = Environment.GetEnvironmentVariable(AppDataRootEnvironmentVariable);
+    if (!string.IsNullOrWhiteSpace(overrideRoot))
+    {
+        return Path.GetFullPath(overrideRoot);
+    }
+
     return Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "SafeOps");

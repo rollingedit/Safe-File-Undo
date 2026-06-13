@@ -23,6 +23,7 @@ public partial class MainWindow : Window
 {
     private readonly SafeOpsWorkspace _workspace;
     private readonly string[] _startupArgs;
+    private readonly TaskCompletionSource<Guid> _notificationUndoCompletionForSelfTest = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IReadOnlyList<TransactionRow> _historyRows = [];
     private Guid? _pendingNotificationUndo;
 
@@ -98,6 +99,7 @@ public partial class MainWindow : Window
         RefreshAll();
         SelectTransaction(transactionId);
         TransactionDetailText.Text = FormatBrokerResult(result) + Environment.NewLine + TransactionDetailText.Text;
+        _notificationUndoCompletionForSelfTest.TrySetResult(transactionId);
     }
 
     public static IReadOnlyList<string> ReadExplorerManifest(string manifestPath, bool consume)
@@ -119,6 +121,17 @@ public partial class MainWindow : Window
             HistoryList.SelectedItem is TransactionRow row &&
             row.Id == transactionId &&
             TransactionDetailText.Text.Contains($"Transaction: {transactionId:D}", StringComparison.Ordinal);
+    }
+
+    internal Task<Guid> NotificationUndoCompletionForSelfTest => _notificationUndoCompletionForSelfTest.Task;
+
+    internal bool IsTransactionUndoneForSelfTest(Guid transactionId)
+    {
+        return MainTabs.SelectedIndex == 2 &&
+            HistoryList.SelectedItem is TransactionRow row &&
+            row.Id == transactionId &&
+            string.Equals(row.Undo, UndoStatus.Undone.ToString(), StringComparison.Ordinal) &&
+            TransactionDetailText.Text.Contains("Undo: Undone", StringComparison.Ordinal);
     }
 
     internal bool ValidateLayoutForSelfTest()

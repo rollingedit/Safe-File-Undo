@@ -105,6 +105,11 @@ try {
         throw "Installed SafeOps desktop layout smoke failed with exit code $LASTEXITCODE."
     }
 
+    & $safeOpsExe --ui --self-test-notification-undo-ui
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installed SafeOps notification undo UI smoke failed with exit code $LASTEXITCODE."
+    }
+
     & $uninstallScript `
         -InstallRoot $installRoot `
         -RegistryRoot $registryRoot `

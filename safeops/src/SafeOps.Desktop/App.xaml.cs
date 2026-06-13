@@ -7,6 +7,8 @@ namespace SafeOps.Desktop;
 
 public partial class App : System.Windows.Application
 {
+    private const string AppDataRootEnvironmentVariable = "SAFEOPS_APPDATA_ROOT";
+
     private TrayStatusController? _tray;
     private MainWindow? _mainWindow;
 
@@ -125,6 +127,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args is ["--self-test-notification-undo-ui"])
+        {
+            _ = RunNotificationUndoUiSelfTestAsync();
+            return;
+        }
+
         if (e.Args is ["--tray-ui"])
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -147,5 +155,75 @@ public partial class App : System.Windows.Application
         }
 
         return _mainWindow;
+    }
+
+    private async Task RunNotificationUndoUiSelfTestAsync()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SafeOps.DesktopNotificationUndoSmoke", Guid.NewGuid().ToString("N"));
+        string dataRoot = Path.Combine(root, "Data");
+        string source = Path.Combine(dataRoot, "source.txt");
+        string destination = Path.Combine(dataRoot, "destination.txt");
+        string? previousRoot = Environment.GetEnvironmentVariable(AppDataRootEnvironmentVariable);
+
+        try
+        {
+            Directory.CreateDirectory(dataRoot);
+            Environment.SetEnvironmentVariable(AppDataRootEnvironmentVariable, root, EnvironmentVariableTarget.Process);
+            File.WriteAllText(source, "desktop notification undo bytes");
+
+            using SafeOpsWorkspace setupWorkspace = SafeOpsWorkspace.Open(root);
+            BrokerResult createResult = setupWorkspace.RunBroker(["--safe-copy", source, destination]);
+            if (createResult.ExitCode != 0 || !File.Exists(destination))
+            {
+                Shutdown(1);
+                return;
+            }
+
+            Guid transactionId = ParseTransactionId(createResult.Output);
+            var window = new MainWindow(
+                SafeOpsWorkspace.Open(root),
+                ["--handle-notification", $"safeops://undo/{transactionId:D}"])
+            {
+                ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -32000,
+                Top = -32000
+            };
+
+            window.Show();
+            Guid completedTransactionId = await window.NotificationUndoCompletionForSelfTest.WaitAsync(TimeSpan.FromSeconds(15));
+            bool passed = completedTransactionId == transactionId &&
+                !File.Exists(destination) &&
+                window.IsTransactionUndoneForSelfTest(transactionId);
+            window.Close();
+            Shutdown(passed ? 0 : 1);
+        }
+        catch
+        {
+            Shutdown(1);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AppDataRootEnvironmentVariable, previousRoot, EnvironmentVariableTarget.Process);
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private static Guid ParseTransactionId(string output)
+    {
+        foreach (string line in output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries))
+        {
+            const string prefix = "Transaction: ";
+            if (line.StartsWith(prefix, StringComparison.Ordinal) &&
+                Guid.TryParse(line[prefix.Length..].Trim(), out Guid transactionId))
+            {
+                return transactionId;
+            }
+        }
+
+        throw new InvalidOperationException("SafeOps broker output did not include a transaction id.");
     }
 }

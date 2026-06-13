@@ -91,7 +91,7 @@ function Write-ReleaseNotes {
         "Status:",
         "- Developer package for local verification.",
         "- Shell extension, app, installer scripts, public docs, license, and SHA256 checksums are included.",
-        "- The release-named installer scripts enforce signed binaries unless -AllowUnsigned is passed for local validation.",
+        "- The release-named installer scripts validate SHA256 checksums and enforce signed binaries unless -AllowUnsigned is passed for local validation.",
         "",
         "Verification:",
         "- Run safeops/tools/build/verify.ps1 from the repository root before shipping.",

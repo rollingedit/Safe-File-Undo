@@ -10,7 +10,7 @@ Required installer behavior:
 - Preserve the transaction database during upgrade.
 - Avoid replacing binaries during active transactions.
 
-The installer fallback checks package contents, enforces valid Authenticode signatures by default, blocks upgrades while SafeOps has active transactions, registers Explorer/protocol/startup integration, can register the sparse package identity for Windows 11 File Explorer context menus, creates the Start Menu shortcut, and preserves the transaction database during upgrade and uninstall.
+The installer fallback checks package contents against `SHA256SUMS.txt`, enforces valid Authenticode signatures by default, blocks upgrades while SafeOps has active transactions, registers Explorer/protocol/startup integration, can register the sparse package identity for Windows 11 File Explorer context menus, creates the Start Menu shortcut, and preserves the transaction database during upgrade and uninstall.
 
 ## Developer Registration
 

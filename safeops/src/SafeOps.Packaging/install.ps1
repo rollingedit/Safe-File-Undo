@@ -48,6 +48,118 @@ function Assert-PackageManifest {
     }
 }
 
+function Resolve-PackageChecksumPath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$PathText,
+
+        [Parameter(Mandatory)]
+        [string]$PackageRootPath,
+
+        [Parameter(Mandatory)]
+        [string]$PackageParent
+    )
+
+    $normalized = $PathText.Trim()
+    if ($normalized.StartsWith(".\")) {
+        $normalized = $normalized.Substring(2)
+    }
+
+    if ([System.IO.Path]::IsPathRooted($normalized)) {
+        return [System.IO.Path]::GetFullPath($normalized)
+    }
+
+    $packageLeaf = Split-Path -Leaf $PackageRootPath
+    $parts = $normalized -split '[\\/]'
+    for ($index = 0; $index -lt $parts.Count; $index++) {
+        if ($parts[$index] -ieq $packageLeaf) {
+            if ($index -eq ($parts.Count - 1)) {
+                return [System.IO.Path]::GetFullPath($PackageRootPath)
+            }
+
+            $remaining = @($parts[($index + 1)..($parts.Count - 1)] | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+            if ($remaining.Count -eq 0) {
+                return [System.IO.Path]::GetFullPath($PackageRootPath)
+            }
+
+            return [System.IO.Path]::GetFullPath((Join-Path $PackageRootPath ($remaining -join [System.IO.Path]::DirectorySeparatorChar)))
+        }
+    }
+
+    return [System.IO.Path]::GetFullPath((Join-Path $PackageParent $normalized))
+}
+
+function Test-PackageChecksums {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root
+    )
+
+    $packageParent = Split-Path -Parent $Root
+    $checksumsPath = Join-Path $packageParent "SHA256SUMS.txt"
+    if (-not (Test-Path $checksumsPath)) {
+        throw "SHA256 checksums were not found: $checksumsPath"
+    }
+
+    $packageFiles = Get-ChildItem -Path $Root -File -Recurse | Sort-Object FullName -Unique
+    $expectedByPath = @{}
+    foreach ($file in $packageFiles) {
+        $expectedByPath[[System.IO.Path]::GetFullPath($file.FullName).ToLowerInvariant()] = $file.FullName
+    }
+
+    $seenPackageFiles = @{}
+    $seenEntries = @{}
+    $lines = @(Get-Content -Path $checksumsPath | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+    if ($lines.Count -eq 0) {
+        throw "SHA256 checksums file is empty: $checksumsPath"
+    }
+
+    foreach ($line in $lines) {
+        if ($line -notmatch '^([0-9a-fA-F]{64})\s\s(.+)$') {
+            throw "Invalid checksum line: $line"
+        }
+
+        $expectedHash = $matches[1].ToLowerInvariant()
+        $pathText = $matches[2]
+        $targetPath = Resolve-PackageChecksumPath -PathText $pathText -PackageRootPath $Root -PackageParent $packageParent
+        $key = $targetPath.ToLowerInvariant()
+
+        if ($seenEntries.ContainsKey($key)) {
+            throw "Duplicate checksum entry: $pathText"
+        }
+
+        if (-not $expectedByPath.ContainsKey($key)) {
+            if (Test-Path -LiteralPath $targetPath) {
+                $actualExternalHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $targetPath).Hash.ToLowerInvariant()
+                if ($actualExternalHash -ne $expectedHash) {
+                    throw "Checksum mismatch for $pathText. Expected $expectedHash, got $actualExternalHash."
+                }
+            }
+
+            $seenEntries[$key] = $true
+            continue
+        }
+
+        if (-not (Test-Path -LiteralPath $targetPath)) {
+            throw "Checksum target was not found: $pathText"
+        }
+
+        $actualHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $targetPath).Hash.ToLowerInvariant()
+        if ($actualHash -ne $expectedHash) {
+            throw "Checksum mismatch for $pathText. Expected $expectedHash, got $actualHash."
+        }
+
+        $seenPackageFiles[$key] = $true
+        $seenEntries[$key] = $true
+    }
+
+    foreach ($expectedPath in $expectedByPath.Keys) {
+        if (-not $seenPackageFiles.ContainsKey($expectedPath)) {
+            throw "SHA256 checksums missing package artifact: $($expectedByPath[$expectedPath])"
+        }
+    }
+}
+
 function Invoke-UpgradeGuard {
     param(
         [Parameter(Mandatory)]
@@ -95,6 +207,7 @@ foreach ($required in @($safeOpsExe, $desktopExe, $shellDll)) {
 }
 
 Assert-PackageManifest -Root $packageRootPath
+Test-PackageChecksums -Root $packageRootPath
 if (-not $AllowUnsigned) {
     Test-PackageSignatures -Root $packageRootPath
 }

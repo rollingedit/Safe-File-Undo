@@ -64,6 +64,29 @@ function Invoke-InstalledSafeOps {
     }
 }
 
+function Invoke-ExpectedFailure {
+    param(
+        [Parameter(Mandatory)]
+        [scriptblock]$Command,
+
+        [Parameter(Mandatory)]
+        [string]$ExpectedMessage
+    )
+
+    try {
+        & $Command
+    }
+    catch {
+        if ($_.Exception.Message -notlike "*$ExpectedMessage*") {
+            throw "Expected failure containing '$ExpectedMessage', got '$($_.Exception.Message)'."
+        }
+
+        return
+    }
+
+    throw "Expected command to fail with message containing '$ExpectedMessage'."
+}
+
 if (-not (Test-Path $installScript)) {
     throw "Packaged install script was not found: $installScript"
 }
@@ -195,6 +218,22 @@ try {
 
     if ((Test-Path $startupRegistryRoot) -and (Get-ItemProperty -Path $startupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue)) {
         throw "Developer uninstall left startup registration behind: $startupRegistryRoot"
+    }
+
+    $tamperedParent = Join-Path $testRoot "TamperedRelease"
+    New-Item -ItemType Directory -Path $tamperedParent -Force | Out-Null
+    Copy-Item -Path $packageRootPath -Destination $tamperedParent -Recurse -Force
+    $tamperedRoot = Join-Path $tamperedParent (Split-Path -Leaf $packageRootPath)
+    Copy-Item -LiteralPath (Join-Path (Split-Path -Parent $packageRootPath) "SHA256SUMS.txt") -Destination (Join-Path $tamperedParent "SHA256SUMS.txt") -Force
+    Add-Content -Path (Join-Path $tamperedRoot "RELEASE_NOTES.txt") -Value "tampered package content"
+    Invoke-ExpectedFailure -ExpectedMessage "Checksum mismatch" -Command {
+        & $releaseInstallScript `
+            -PackageRoot $tamperedRoot `
+            -InstallRoot (Join-Path $testRoot "TamperedInstall") `
+            -RegistryRoot $releaseRegistryRoot `
+            -StartupRegistryRoot $releaseStartupRegistryRoot `
+            -StartMenuProgramsRoot $startMenuProgramsRoot `
+            -AllowUnsigned
     }
 
     & $releaseInstallScript `

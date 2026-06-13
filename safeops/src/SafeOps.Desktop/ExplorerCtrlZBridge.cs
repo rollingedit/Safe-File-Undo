@@ -155,7 +155,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         _registered = false;
     }
 
-    private static bool IsFileExplorerFileSystemWindowFocused()
+    internal static bool IsFileExplorerFileSystemWindowFocused()
     {
         IntPtr foregroundWindow = GetForegroundWindow();
         if (foregroundWindow == IntPtr.Zero)
@@ -225,6 +225,18 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
         }
+    }
+
+    internal static IntPtr GetFocusedExplorerRootWindow()
+    {
+        IntPtr foregroundWindow = GetForegroundWindow();
+        if (foregroundWindow == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        IntPtr rootWindow = GetAncestor(foregroundWindow, GetAncestorRoot);
+        return rootWindow == IntPtr.Zero ? foregroundWindow : rootWindow;
     }
 
     private static string GetWindowClassName(IntPtr window)

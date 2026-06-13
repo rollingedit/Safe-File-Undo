@@ -24,6 +24,7 @@ $releasePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\packa
 $releaseBundleTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-release-bundle.ps1"
 $virtualBoxReadinessTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-readiness.ps1"
 $liveExplorerCtrlZ = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-ctrl-z.ps1"
+$liveExplorerOwnedInput = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-owned-input.ps1"
 $nativeExplorerOwnershipTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-native-explorer-operation-ownership.ps1"
 $virtualBoxReleaseTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-release.ps1"
 $virtualBoxInstallMediaScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-install-media.ps1"
@@ -97,6 +98,7 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerCtrlZBridge.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOpsWorkspace.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\TrayStatusController.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Notifications\SafeOpsNotificationFactory.cs")
@@ -221,6 +223,7 @@ try {
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-desktop }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-desktop-layout }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
+    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-owned-input-bridge }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-ui }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-undo-ui }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-explorer-ctrl-z-ui }
@@ -234,6 +237,7 @@ try {
     [scriptblock]::Create((Get-Content -Raw -Path $releaseBundleTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReadinessTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $liveExplorerCtrlZ)) | Out-Null
+    [scriptblock]::Create((Get-Content -Raw -Path $liveExplorerOwnedInput)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $nativeExplorerOwnershipTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReleaseTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxInstallMediaScript)) | Out-Null

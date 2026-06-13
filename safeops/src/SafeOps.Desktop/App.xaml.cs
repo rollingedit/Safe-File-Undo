@@ -70,13 +70,47 @@ public partial class App : System.Windows.Application
                 using var tray = new TrayStatusController(
                     workspace,
                     () => new MainWindow(SafeOpsWorkspace.Open(root), []),
-                    enableCtrlZBridge: false);
+                    enableCtrlZBridge: false,
+                    enableOwnedInputBridge: false);
                 tray.RunHealthCheck();
                 Shutdown(0);
             }
             catch
             {
                 Shutdown(1);
+            }
+            finally
+            {
+                if (Directory.Exists(root))
+                {
+                    try
+                    {
+                        Directory.Delete(root, recursive: true);
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+
+            return;
+        }
+
+        if (e.Args is ["--self-test-owned-input-bridge"])
+        {
+            string root = Path.Combine(Path.GetTempPath(), "SafeOps.OwnedInputBridgeSmoke", Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(root);
+                using SafeOpsWorkspace workspace = SafeOpsWorkspace.Open(root);
+                using var bridge = new ExplorerOwnedInputBridge(
+                    workspace,
+                    () => new MainWindow(SafeOpsWorkspace.Open(root), []));
+                Environment.Exit(0);
+            }
+            catch
+            {
+                Environment.Exit(1);
             }
             finally
             {
@@ -162,6 +196,17 @@ public partial class App : System.Windows.Application
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _tray = new TrayStatusController(SafeOpsWorkspace.OpenDefault(), OpenMainWindow);
             _tray.RunHealthCheck();
+            return;
+        }
+
+        if (e.Args is ["--owned-input-tray-ui"])
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _tray = new TrayStatusController(
+                SafeOpsWorkspace.OpenDefault(),
+                OpenMainWindow,
+                enableCtrlZBridge: false,
+                enableOwnedInputBridge: true);
             return;
         }
 

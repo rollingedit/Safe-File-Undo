@@ -133,13 +133,15 @@ After signing, the script marks `PACKAGE_MANIFEST.json` as signed and regenerate
 Generate a Windows Sandbox harness for a clean install/run/uninstall pass:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-windows-sandbox.ps1 -PackageRoot artifacts/SafeOps-win-x64
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-windows-sandbox.ps1 -PackageRoot artifacts/SafeOps-win-x64 -AllowUnsigned
 ```
 
 Launch the generated Sandbox run when release validation is ready:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-windows-sandbox.ps1 -PackageRoot artifacts/SafeOps-win-x64 -Launch
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-windows-sandbox.ps1 -PackageRoot artifacts/SafeOps-win-x64 -AllowUnsigned -Launch
 ```
 
 The Sandbox run uses the packaged installer fallback with `-AllowUnsigned` for local validation and writes its result to `artifacts/Sandbox/sandbox-result.txt`.
+
+Final release validation runs the Sandbox harness without `-AllowUnsigned` and with `-RegisterSparsePackage`, so the clean-machine run exercises the signed installer path and the Windows 11 sparse package registration path.

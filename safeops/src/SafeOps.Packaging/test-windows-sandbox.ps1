@@ -1,6 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [switch]$AllowUnsigned,
+    [switch]$RegisterSparsePackage,
     [switch]$Launch
 )
 
@@ -17,6 +19,20 @@ $resultPath = Join-Path $sandboxRoot "sandbox-result.txt"
 if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.exe"))) {
     throw "SafeOps package was not found at $packageRootPath. Run package-dev.ps1 first."
 }
+
+$installArgumentExpressions = @(
+    '"-PackageRoot"', '$packageRoot',
+    '"-InstallRoot"', '$installRoot'
+)
+if ($AllowUnsigned) {
+    $installArgumentExpressions += '"-AllowUnsigned"'
+}
+
+if ($RegisterSparsePackage) {
+    $installArgumentExpressions += '"-RegisterSparsePackage"'
+}
+
+$installArgumentText = $installArgumentExpressions -join ", "
 
 New-Item -ItemType Directory -Path $sandboxRoot -Force | Out-Null
 if (Test-Path $resultPath) {
@@ -47,7 +63,8 @@ function Invoke-SafeOps {
 
 try {
     "SafeOps Windows Sandbox verification started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
-    & (Join-Path $packageRoot "tools\install.ps1") -PackageRoot $packageRoot -InstallRoot $installRoot -AllowUnsigned
+    $installArguments = @(__INSTALL_ARGUMENTS__)
+    & (Join-Path $packageRoot "tools\install.ps1") @installArguments
     "Installed" | Add-Content -Path $resultPath
 
     Invoke-SafeOps -Arguments @("--self-test-launch")
@@ -73,6 +90,7 @@ catch {
     throw
 }
 '@
+$runner = $runner.Replace("__INSTALL_ARGUMENTS__", $installArgumentText)
 Set-Content -Path $runnerPath -Value $runner
 
 $escapedArtifacts = [System.Security.SecurityElement]::Escape($artifactsRoot.Path)

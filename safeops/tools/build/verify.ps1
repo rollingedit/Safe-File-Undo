@@ -17,6 +17,7 @@ $signingScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
 $shellRegistrationTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-shell-registration.ps1"
 $packagedShellToolsTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-shell-tools.ps1"
 $packagedInstallTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-packaged-install.ps1"
+$windowsSandboxTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-windows-sandbox.ps1"
 
 function Get-VsInstallationPath {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -204,6 +205,23 @@ try {
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\SafeOps-win-x64" -AllowUnsigned }
+    $sandboxRunner = Join-Path $repoRoot "artifacts\Sandbox\run-safeops-sandbox.ps1"
+    $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
+    if ($sandboxRunnerContent.IndexOf("-AllowUnsigned", [StringComparison]::Ordinal) -lt 0) {
+        throw "Windows Sandbox local validation runner did not include -AllowUnsigned."
+    }
+
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\SafeOps-win-x64" -RegisterSparsePackage }
+    $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
+    if ($sandboxRunnerContent.IndexOf("-AllowUnsigned", [StringComparison]::Ordinal) -ge 0) {
+        throw "Windows Sandbox release validation runner must not include -AllowUnsigned."
+    }
+
+    if ($sandboxRunnerContent.IndexOf("-RegisterSparsePackage", [StringComparison]::Ordinal) -lt 0) {
+        throw "Windows Sandbox release validation runner did not include -RegisterSparsePackage."
+    }
+
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot "artifacts\SafeOps-win-x64" -CheckOnly }
 
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")

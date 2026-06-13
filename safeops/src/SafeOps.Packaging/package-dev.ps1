@@ -11,6 +11,7 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
 $desktopProject = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOps.Desktop.csproj"
 $shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellExt.vcxproj"
+$iconPath = Join-Path $repoRoot "safeops\assets\SafeOps.ico"
 $sparsePackageScript = Join-Path $PSScriptRoot "build-sparse-package.ps1"
 $dotNetSdkResolver = Join-Path $repoRoot "safeops\tools\build\resolve-dotnet-sdk.ps1"
 $outputRootPath = Join-Path $repoRoot $OutputRoot
@@ -103,7 +104,8 @@ function Write-ReleaseNotes {
         "- Sign binaries before using tools/install.ps1 without -AllowUnsigned.",
         "",
         "Important:",
-        "- SafeOps never inspects or predicts Explorer Ctrl+Z.",
+        "- SafeOps never inspects or predicts Explorer's private native Ctrl+Z stack.",
+        "- Explorer Ctrl+Z surfaces the SafeOps-owned undo stack when File Explorer is focused and a SafeOps undo is available.",
         "- Exact undo applies only to SafeOps-owned operations."
     )
 
@@ -216,6 +218,7 @@ try {
     }
 
     Copy-Item -LiteralPath $publishedAppHost -Destination (Join-Path $publishRoot "SafeOps.exe") -Force
+    Copy-PackageDocument -Source $iconPath -Destination (Join-Path $publishRoot "SafeOps.ico")
     Invoke-Native { & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=x64 /m }
 
     $shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
@@ -225,7 +228,7 @@ try {
 
     Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "SafeOps.ShellExt.dll") -Force
     $packageToolsRoot = Join-Path $publishRoot "tools"
-    $packageTools = @("build-sparse-package.ps1", "dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install.ps1", "uninstall.ps1", "install-dev.ps1", "uninstall-dev.ps1", "test-live-explorer-registration.ps1", "test-live-explorer-click.ps1")
+    $packageTools = @("build-sparse-package.ps1", "dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install.ps1", "uninstall.ps1", "install-dev.ps1", "uninstall-dev.ps1", "test-live-explorer-registration.ps1", "test-live-explorer-click.ps1", "test-live-explorer-ctrl-z.ps1")
     foreach ($tool in $packageTools) {
         Copy-PackageDocument -Source (Join-Path $PSScriptRoot $tool) -Destination (Join-Path $packageToolsRoot $tool)
     }
@@ -246,6 +249,7 @@ try {
         "SafeOps.Desktop.exe",
         "SafeOps.ShellExt.dll",
         "SafeOps.Notifications.dll",
+        "SafeOps.ico",
         "README.md",
         "LICENSE.txt",
         "RELEASE_NOTES.txt"

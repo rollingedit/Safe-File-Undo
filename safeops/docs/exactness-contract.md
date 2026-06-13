@@ -8,7 +8,7 @@ Every operation must be represented as one of:
 - Exact undo unavailable, with exact reason.
 - Operation deliberately performed without exact undo.
 
-SafeOps does not preview or modify Explorer Ctrl+Z.
+When File Explorer is focused and SafeOps has an owned undo available, Ctrl+Z surfaces that SafeOps undo with exact transaction details before it runs. SafeOps does not inspect Explorer's private native undo stack.
 
 ## Implemented Exact Operations
 

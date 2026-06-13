@@ -69,6 +69,20 @@ public sealed class SafeOpsWorkspace : IDisposable
         return _transactions.ListRecent(limit).Select(TransactionRow.FromRecord).ToArray();
     }
 
+    public OwnedUndoPreview? FindMostRecentAvailableUndoPreview()
+    {
+        foreach (TransactionRecord transaction in _transactions.ListRecent(100))
+        {
+            OwnedUndoPreview? preview = TryCreateOwnedUndoPreview(transaction);
+            if (preview is not null)
+            {
+                return preview;
+            }
+        }
+
+        return null;
+    }
+
     public string GetTransactionDetail(Guid id)
     {
         TransactionRecord? transaction = _transactions.Get(id);
@@ -119,6 +133,167 @@ public sealed class SafeOpsWorkspace : IDisposable
             {
                 builder.AppendLine(CultureInfo.InvariantCulture, $"- {payload.Status}: {payload.Path} ({payload.Bytes} bytes)");
             }
+        }
+
+        return builder.ToString();
+    }
+
+    private OwnedUndoPreview? TryCreateOwnedUndoPreview(TransactionRecord transaction)
+    {
+        if (transaction.Status != TransactionStatus.Completed ||
+            transaction.UndoStatus != UndoStatus.Available)
+        {
+            return null;
+        }
+
+        IReadOnlyList<TransactionStepRecord> completedSteps = _steps
+            .List(transaction.Id)
+            .Where(step => string.Equals(step.Status, "Completed", StringComparison.Ordinal))
+            .OrderBy(step => step.StepOrder)
+            .ToArray();
+        if (completedSteps.Count == 0)
+        {
+            return null;
+        }
+
+        string? message = transaction.OperationType switch
+        {
+            OperationType.Delete => BuildDeleteUndo(completedSteps),
+            OperationType.Move => BuildSinglePathUndo(
+                completedSteps,
+                "Move",
+                "Undo Safe Move",
+                "move back",
+                fromStep => fromStep.ToPath,
+                toStep => toStep.FromPath),
+            OperationType.Rename => BuildSinglePathUndo(
+                completedSteps,
+                "Rename",
+                "Undo Safe Rename",
+                "rename back",
+                fromStep => fromStep.ToPath,
+                toStep => toStep.FromPath),
+            OperationType.Copy => BuildCopyUndo(completedSteps),
+            OperationType.Replace => BuildReplaceUndo(completedSteps),
+            OperationType.FolderMerge => BuildFolderMergeUndo(completedSteps),
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return null;
+        }
+
+        string details = string.Join(Environment.NewLine, completedSteps.Select(FormatStep));
+        if (string.IsNullOrWhiteSpace(details))
+        {
+            return null;
+        }
+
+        return new OwnedUndoPreview(
+            transaction.Id,
+            transaction.OperationType.ToString(),
+            TransactionRow.SummaryText(transaction.Summary),
+            message,
+            details);
+    }
+
+    private static string? BuildSinglePathUndo(
+        IReadOnlyList<TransactionStepRecord> steps,
+        string stepType,
+        string title,
+        string verb,
+        Func<TransactionStepRecord, string?> sourcePath,
+        Func<TransactionStepRecord, string?> targetPath)
+    {
+        TransactionStepRecord? step = steps.FirstOrDefault(candidate => string.Equals(candidate.StepType, stepType, StringComparison.Ordinal));
+        if (step is null)
+        {
+            return null;
+        }
+
+        string? source = sourcePath(step);
+        string? target = targetPath(step);
+        if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(target))
+        {
+            return null;
+        }
+
+        return $"{title}: {verb} \"{Path.GetFileName(source)}\" from \"{source}\" to \"{target}\".";
+    }
+
+    private static string? BuildDeleteUndo(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord? step = steps.FirstOrDefault(candidate => string.Equals(candidate.StepType, "MoveToPayload", StringComparison.Ordinal));
+        if (step is null || string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.PayloadPath))
+        {
+            return null;
+        }
+
+        return $"Undo Safe Delete: restore \"{Path.GetFileName(step.FromPath)}\" from SafeOps storage to \"{step.FromPath}\".";
+    }
+
+    private static string? BuildCopyUndo(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord? copyStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal));
+        if (copyStep is null || string.IsNullOrWhiteSpace(copyStep.ToPath))
+        {
+            return null;
+        }
+
+        TransactionStepRecord? preserveStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "PreserveDestination", StringComparison.Ordinal));
+        return preserveStep is not null && !string.IsNullOrWhiteSpace(preserveStep.FromPath)
+            ? $"Undo Safe Copy: remove copied \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\" and restore the previous destination from SafeOps storage to \"{preserveStep.FromPath}\"."
+            : $"Undo Safe Copy: remove copied \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\".";
+    }
+
+    private static string? BuildReplaceUndo(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord? replaceStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Replace", StringComparison.Ordinal));
+        TransactionStepRecord? preserveStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "PreserveDestination", StringComparison.Ordinal));
+        if (replaceStep is null ||
+            preserveStep is null ||
+            string.IsNullOrWhiteSpace(replaceStep.ToPath) ||
+            string.IsNullOrWhiteSpace(preserveStep.FromPath))
+        {
+            return null;
+        }
+
+        return $"Undo Safe Replace: restore the previous \"{Path.GetFileName(preserveStep.FromPath)}\" from SafeOps storage to \"{replaceStep.ToPath}\".";
+    }
+
+    private static string? BuildFolderMergeUndo(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord[] mergeSteps = steps
+            .Where(step => step.StepType.StartsWith("FolderMerge:", StringComparison.Ordinal))
+            .Where(step => !string.IsNullOrWhiteSpace(step.FromPath) || !string.IsNullOrWhiteSpace(step.ToPath))
+            .ToArray();
+        if (mergeSteps.Length == 0)
+        {
+            return null;
+        }
+
+        string sample = FormatStep(mergeSteps[0]);
+        return $"Undo Safe Folder Merge: reverse {mergeSteps.Length} recorded folder item change(s). First change: {sample}";
+    }
+
+    private static string FormatStep(TransactionStepRecord step)
+    {
+        var builder = new StringBuilder();
+        builder.Append(CultureInfo.InvariantCulture, $"{step.StepOrder}. {step.StepType}");
+        if (!string.IsNullOrWhiteSpace(step.FromPath))
+        {
+            builder.Append(CultureInfo.InvariantCulture, $" from \"{step.FromPath}\"");
+        }
+
+        if (!string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            builder.Append(CultureInfo.InvariantCulture, $" to \"{step.ToPath}\"");
+        }
+
+        if (!string.IsNullOrWhiteSpace(step.PayloadPath))
+        {
+            builder.Append(" using SafeOps storage");
         }
 
         return builder.ToString();

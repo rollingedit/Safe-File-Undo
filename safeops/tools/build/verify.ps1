@@ -23,6 +23,7 @@ $localReleaseValidation = Join-Path $repoRoot "safeops\tools\build\validate-loca
 $releasePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-release.ps1"
 $releaseBundleTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-release-bundle.ps1"
 $virtualBoxReadinessTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-readiness.ps1"
+$liveExplorerCtrlZ = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-ctrl-z.ps1"
 $virtualBoxReleaseTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-virtualbox-vm-release.ps1"
 $virtualBoxInstallMediaScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-install-media.ps1"
 $virtualBoxWindows11ReadinessScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-windows11-readiness.ps1"
@@ -93,6 +94,7 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\MainWindow.xaml.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerCtrlZBridge.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOpsWorkspace.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\TrayStatusController.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Notifications\SafeOpsNotificationFactory.cs")
@@ -116,6 +118,7 @@ function Assert-PlatformStack {
         $targetFramework = $project.Project.PropertyGroup.TargetFramework | Select-Object -First 1
         $allowsWindowsApi = $projectFile.FullName -like "*\SafeOps.App\*" -or
             $projectFile.FullName -like "*\SafeOps.Desktop\*" -or
+            $projectFile.FullName -like "*\SafeOps.Setup\*" -or
             $projectFile.FullName -like "*\SafeOps.Notifications\*" -or
             $projectFile.FullName -like "*\SafeOps.Notifications.Tests\*"
         if ($allowsWindowsApi) {
@@ -217,6 +220,7 @@ try {
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-ui }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-undo-ui }
+    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-explorer-ctrl-z-ui }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }
@@ -225,6 +229,7 @@ try {
     [scriptblock]::Create((Get-Content -Raw -Path $releasePackageScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $releaseBundleTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReadinessTest)) | Out-Null
+    [scriptblock]::Create((Get-Content -Raw -Path $liveExplorerCtrlZ)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxReleaseTest)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxInstallMediaScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxWindows11ReadinessScript)) | Out-Null

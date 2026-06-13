@@ -6,6 +6,8 @@ param(
 $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
+Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 function Resolve-InputPath {
     param(
@@ -22,15 +24,27 @@ function Resolve-InputPath {
 
 $bundleFullPath = Resolve-InputPath $BundlePath
 $bundleChecksumPath = "$bundleFullPath.sha256"
+$setupPath = Join-Path (Split-Path -Parent $bundleFullPath) "SafeOpsSetup.exe"
+$setupChecksumPath = "$setupPath.sha256"
 $testRoot = Join-Path $env:TEMP ("SafeOpsReleaseBundleTest-" + [guid]::NewGuid().ToString("N"))
 $extractRoot = Join-Path $testRoot "Extracted"
 $installRoot = Join-Path $testRoot "InstallRoot"
+$setupInstallRoot = Join-Path $testRoot "SetupInstallRoot"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsReleaseBundleTest-$([guid]::NewGuid().ToString("N"))"
+$setupRegistryRoot = "HKCU:\Software\Classes\SafeOpsSetupTest-$([guid]::NewGuid().ToString("N"))"
 $startupRegistryRoot = "HKCU:\Software\SafeOpsReleaseBundleStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
+$setupStartupRegistryRoot = "HKCU:\Software\SafeOpsSetupStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 $startMenuProgramsRoot = Join-Path $testRoot "StartMenu"
+$setupStartMenuProgramsRoot = Join-Path $testRoot "SetupStartMenu"
 
 if (-not (Test-Path -LiteralPath $bundleChecksumPath)) {
     throw "Bundle checksum was not found: $bundleChecksumPath"
+}
+if (-not (Test-Path -LiteralPath $setupPath)) {
+    throw "SafeOps one-file setup executable was not found: $setupPath"
+}
+if (-not (Test-Path -LiteralPath $setupChecksumPath)) {
+    throw "SafeOps setup checksum was not found: $setupChecksumPath"
 }
 
 $expectedLine = Get-Content -Path $bundleChecksumPath -TotalCount 1
@@ -40,7 +54,19 @@ if (-not [string]::Equals($expectedHash, $actualHash, [StringComparison]::Ordina
     throw "Bundle checksum mismatch for $bundleFullPath"
 }
 
-Add-Type -AssemblyName System.IO.Compression.FileSystem
+$expectedSetupLine = Get-Content -Path $setupChecksumPath -TotalCount 1
+$expectedSetupHash = ($expectedSetupLine -split '\s+')[0]
+$actualSetupHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $setupPath).Hash.ToLowerInvariant()
+if (-not [string]::Equals($expectedSetupHash, $actualSetupHash, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Setup checksum mismatch for $setupPath"
+}
+
+$setupIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($setupPath)
+if ($null -eq $setupIcon) {
+    throw "SafeOps setup executable does not expose an associated icon: $setupPath"
+}
+$setupIcon.Dispose()
+
 $archive = [System.IO.Compression.ZipFile]::OpenRead($bundleFullPath)
 try {
     $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('/', '\') })
@@ -53,6 +79,7 @@ $requiredEntries = @(
     "SafeOps-win-x64\SafeOps.exe",
     "SafeOps-win-x64\SafeOps.Desktop.exe",
     "SafeOps-win-x64\SafeOps.ShellExt.dll",
+    "SafeOps-win-x64\SafeOps.ico",
     "SafeOps-win-x64\PACKAGE_MANIFEST.json",
     "SafeOps-win-x64\RELEASE_NOTES.txt",
     "SafeOps-win-x64\tools\install.ps1",
@@ -77,6 +104,10 @@ try {
     $installScript = Join-Path $extractedPackageRoot "tools\install.ps1"
     $uninstallScript = Join-Path $extractedPackageRoot "tools\uninstall.ps1"
     $safeOpsExe = Join-Path $installRoot "SafeOps.exe"
+    $safeOpsIcon = Join-Path $extractedPackageRoot "SafeOps.ico"
+    if (-not (Test-Path -LiteralPath $safeOpsIcon)) {
+        throw "Extracted release package is missing SafeOps.ico"
+    }
 
     & $installScript `
         -PackageRoot $extractedPackageRoot `
@@ -110,6 +141,11 @@ try {
         throw "Installed SafeOps notification undo UI smoke failed with exit code $LASTEXITCODE."
     }
 
+    & $safeOpsExe --ui --self-test-explorer-ctrl-z-ui
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installed SafeOps Explorer Ctrl+Z UI smoke failed with exit code $LASTEXITCODE."
+    }
+
     & $uninstallScript `
         -InstallRoot $installRoot `
         -RegistryRoot $registryRoot `
@@ -118,6 +154,26 @@ try {
 
     if (Test-Path -LiteralPath $installRoot) {
         throw "Extracted release bundle uninstaller left install root behind: $installRoot"
+    }
+
+    & $setupPath `
+        --quiet `
+        --install-root $setupInstallRoot `
+        --registry-root $setupRegistryRoot `
+        --startup-registry-root $setupStartupRegistryRoot `
+        --start-menu-programs-root $setupStartMenuProgramsRoot
+    if ($LASTEXITCODE -ne 0) {
+        throw "SafeOpsSetup.exe failed with exit code $LASTEXITCODE."
+    }
+
+    $setupInstalledExe = Join-Path $setupInstallRoot "SafeOps.exe"
+    if (-not (Test-Path -LiteralPath $setupInstalledExe)) {
+        throw "SafeOpsSetup.exe did not install SafeOps.exe to $setupInstallRoot"
+    }
+
+    & $setupInstalledExe --ui --self-test-explorer-ctrl-z-ui
+    if ($LASTEXITCODE -ne 0) {
+        throw "SafeOpsSetup.exe installed app failed Explorer Ctrl+Z UI smoke with exit code $LASTEXITCODE."
     }
 }
 finally {
@@ -129,9 +185,18 @@ finally {
         Remove-Item -Path $registryRoot -Recurse -Force
     }
 
+    if (Test-Path $setupRegistryRoot) {
+        Remove-Item -Path $setupRegistryRoot -Recurse -Force
+    }
+
     $startupRoot = Split-Path -Parent $startupRegistryRoot
     if (Test-Path $startupRoot) {
         Remove-Item -Path $startupRoot -Recurse -Force
+    }
+
+    $setupStartupRoot = Split-Path -Parent $setupStartupRegistryRoot
+    if (Test-Path $setupStartupRoot) {
+        Remove-Item -Path $setupStartupRoot -Recurse -Force
     }
 }
 

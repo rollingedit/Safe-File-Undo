@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.IO;
 using System.Windows;
 using Forms = System.Windows.Forms;
 
@@ -6,9 +7,11 @@ namespace SafeOps.Desktop;
 
 public sealed class TrayStatusController : IDisposable
 {
+    private const string CtrlZTracePathEnvironmentVariable = "SAFEOPS_CTRLZ_TRACE";
     private readonly SafeOpsWorkspace _workspace;
     private readonly Func<MainWindow> _openWindow;
     private readonly Forms.NotifyIcon _notifyIcon;
+    private readonly ExplorerCtrlZBridge _ctrlZBridge;
     private bool _disposed;
 
     public TrayStatusController(SafeOpsWorkspace workspace, Func<MainWindow> openWindow)
@@ -22,12 +25,13 @@ public sealed class TrayStatusController : IDisposable
 
         _notifyIcon = new Forms.NotifyIcon
         {
-            Icon = SystemIcons.Application,
+            Icon = LoadSafeOpsIcon(),
             Text = "SafeOps",
             ContextMenuStrip = menu,
             Visible = true
         };
         _notifyIcon.DoubleClick += (_, _) => OpenSafeOps();
+        _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
     }
 
     public void RunHealthCheck()
@@ -52,6 +56,7 @@ public sealed class TrayStatusController : IDisposable
         }
 
         _notifyIcon.Visible = false;
+        _ctrlZBridge.Dispose();
         _notifyIcon.Dispose();
         _workspace.Dispose();
         _disposed = true;
@@ -68,6 +73,21 @@ public sealed class TrayStatusController : IDisposable
         });
     }
 
+    private void ShowOwnedUndo(OwnedUndoPreview preview)
+    {
+        TraceCtrlZ("tray-show-owned-undo");
+        System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        {
+            TraceCtrlZ("tray-dispatch-start");
+            MainWindow window = _openWindow();
+            window.Show();
+            window.WindowState = WindowState.Normal;
+            window.Activate();
+            _ = window.RunExplorerCtrlZUndoAsync(preview, requireConfirmation: true);
+            TraceCtrlZ("tray-dispatch-end");
+        });
+    }
+
     private void Exit()
     {
         System.Windows.Application.Current.Dispatcher.Invoke(() =>
@@ -75,5 +95,28 @@ public sealed class TrayStatusController : IDisposable
             Dispose();
             System.Windows.Application.Current.Shutdown(0);
         });
+    }
+
+    private static Icon LoadSafeOpsIcon()
+    {
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "SafeOps.ico");
+        return File.Exists(iconPath) ? new Icon(iconPath) : SystemIcons.Application;
+    }
+
+    private static void TraceCtrlZ(string message)
+    {
+        string? tracePath = Environment.GetEnvironmentVariable(CtrlZTracePathEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(tracePath))
+        {
+            return;
+        }
+
+        try
+        {
+            File.AppendAllText(tracePath, $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+        }
     }
 }

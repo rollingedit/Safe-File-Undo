@@ -2,7 +2,7 @@
 
 SafeOps is a Windows utility for exact, previewable, reversible file operations.
 
-SafeOps does not inspect or replace File Explorer Ctrl+Z. It only guarantees exact undo for operations that SafeOps owns before they run.
+SafeOps owns the undo stack for operations run through SafeOps. When File Explorer is focused and SafeOps has an owned undo available, Ctrl+Z surfaces that SafeOps undo with exact transaction details before it runs. SafeOps does not inspect Explorer's private native undo stack.
 
 ## Contract
 
@@ -27,6 +27,7 @@ This repository currently contains the SafeOps developer build:
 - Per-user broker mutex and named-pipe forwarding for coordinated `SafeOps.exe --ui` activations.
 - Notification request contracts, Windows toast delivery, and Undo/View activation routing.
 - WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, repair, and tray/status surfaces.
+- Explorer-focused Ctrl+Z bridge for the SafeOps-owned undo stack, with native Ctrl+Z pass-through when SafeOps has no owned undo to show or File Explorer is not the focused filesystem context.
 - Windows application restart/recovery registration and operation recovery handling for interrupted journaled work.
 - Release installer upgrade/uninstall validation for preserving transaction data by default and removing it only when explicitly requested.
 - Documented Windows 11 x64, .NET, SQLite, C++20, and UI platform constraints.
@@ -56,6 +57,7 @@ powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --pr
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --self-test-file-ops
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-desktop-layout
+powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.Desktop/SafeOps.Desktop.csproj --no-build -- --self-test-explorer-ctrl-z-ui
 powershell -ExecutionPolicy Bypass -File safeops/tools/build/dotnet.ps1 run --project safeops/src/SafeOps.App/SafeOps.App.csproj --no-build -- --ui --self-test-notification-undo-ui
 ```
 

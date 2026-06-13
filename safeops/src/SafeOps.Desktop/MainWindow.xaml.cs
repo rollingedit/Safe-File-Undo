@@ -21,6 +21,7 @@ namespace SafeOps.Desktop;
 
 public partial class MainWindow : Window
 {
+    private const string CtrlZTracePathEnvironmentVariable = "SAFEOPS_CTRLZ_TRACE";
     private readonly SafeOpsWorkspace _workspace;
     private readonly string[] _startupArgs;
     private readonly TaskCompletionSource<Guid> _notificationUndoCompletionForSelfTest = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -132,6 +133,56 @@ public partial class MainWindow : Window
             row.Id == transactionId &&
             string.Equals(row.Undo, UndoStatus.Undone.ToString(), StringComparison.Ordinal) &&
             TransactionDetailText.Text.Contains("Undo: Undone", StringComparison.Ordinal);
+    }
+
+    internal async Task RunExplorerCtrlZUndoAsync(OwnedUndoPreview preview, bool requireConfirmation)
+    {
+        TraceCtrlZ("main-window-run-start");
+        MainTabs.SelectedIndex = 2;
+        RefreshAll();
+        SelectTransaction(preview.TransactionId);
+        TransactionDetailText.Text =
+            "Explorer Ctrl+Z is showing the SafeOps-owned undo stack." +
+            Environment.NewLine +
+            preview.Message +
+            Environment.NewLine +
+            Environment.NewLine +
+            "Recorded file operation steps:" +
+            Environment.NewLine +
+            preview.Details +
+            Environment.NewLine +
+            Environment.NewLine +
+            TransactionDetailText.Text;
+
+        if (requireConfirmation)
+        {
+            TraceCtrlZ("ctrl-z-dialog-show");
+            bool confirmed = CtrlZUndoDialog.Confirm(this, preview);
+            TraceCtrlZ($"ctrl-z-dialog-result={confirmed}");
+            if (!confirmed)
+            {
+                return;
+            }
+        }
+
+        await RunNotificationUndoAsync(preview.TransactionId);
+    }
+
+    private static void TraceCtrlZ(string message)
+    {
+        string? tracePath = Environment.GetEnvironmentVariable(CtrlZTracePathEnvironmentVariable);
+        if (string.IsNullOrWhiteSpace(tracePath))
+        {
+            return;
+        }
+
+        try
+        {
+            File.AppendAllText(tracePath, $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+        }
     }
 
     internal bool ValidateLayoutForSelfTest()
@@ -526,3 +577,10 @@ public sealed record TransactionRow(
         return summary;
     }
 }
+
+public sealed record OwnedUndoPreview(
+    Guid TransactionId,
+    string Operation,
+    string Summary,
+    string Message,
+    string Details);

@@ -1,6 +1,6 @@
 # Installer
 
-SafeOps ships from this repository as a self-contained Windows package with a per-user installer fallback under `tools/install.ps1`. The installer enforces Authenticode signatures by default and accepts `-AllowUnsigned` for the no-paid-signing distribution path.
+SafeOps ships from this repository as `SafeOpsSetup.exe` for a one-file local install. The setup executable embeds the self-contained Windows package and runs the per-user installer fallback under `tools/install.ps1`. The installer enforces Authenticode signatures by default for the script path and accepts `-AllowUnsigned` for the no-paid-signing distribution path.
 
 Required installer behavior:
 
@@ -50,13 +50,15 @@ Create a local release ZIP for the no-paid-signing path:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-release.ps1
 ```
 
+The release script also writes `artifacts/SafeOpsSetup.exe`. That is the one-file installer users should run for the local no-paid-signing path.
+
 Validate the local release ZIP contents and checksum:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-release-bundle.ps1
 ```
 
-The release bundle validator extracts the ZIP, installs from the extracted package into temporary roots, runs the installed launch, single-instance, desktop layout, and notification Undo UI smokes, uninstalls, and verifies cleanup.
+The release bundle validator extracts the ZIP, installs from the extracted package into temporary roots, runs the installed launch, single-instance, desktop layout, notification Undo UI, and Explorer Ctrl+Z owned-stack smokes, uninstalls, and verifies cleanup.
 
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
@@ -88,6 +90,12 @@ Install the packaged per-user fallback after signing binaries:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/install.ps1 -PackageRoot artifacts/SafeOps-win-x64
+```
+
+Install from the one-file setup executable for local unsigned distribution:
+
+```powershell
+artifacts\SafeOpsSetup.exe
 ```
 
 Local unsigned validation must pass `-AllowUnsigned`. Sparse package registration requires a signed `SafeOps.Sparse.msix` trusted by Windows and is enabled with `-RegisterSparsePackage`:

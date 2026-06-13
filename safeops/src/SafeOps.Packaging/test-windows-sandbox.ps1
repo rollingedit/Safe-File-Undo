@@ -96,6 +96,7 @@ try {
     Invoke-SafeOps -Arguments @("--self-test-single-instance")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-desktop")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-tray-ui")
+    Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
     Invoke-SafeOps -Arguments @("--self-test-notification-actions")
 
     Set-Content -Path $manifest -Value @("C:\Temp\safeops-sandbox.txt")

@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $packageScript = Join-Path $PSScriptRoot "package-dev.ps1"
+$setupProject = Join-Path $repoRoot "safeops\src\SafeOps.Setup\SafeOps.Setup.csproj"
+$dotNetSdkResolver = Join-Path $repoRoot "safeops\tools\build\resolve-dotnet-sdk.ps1"
 $outputRootPath = Join-Path $repoRoot $OutputRoot
 $packageRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
@@ -17,6 +19,11 @@ $bundleStagingRoot = Join-Path $outputRootPath "release-staging"
 $bundleRoot = Join-Path $bundleStagingRoot "SafeOps-$Runtime-local-release"
 $bundlePath = Join-Path $outputRootPath "SafeOps-$Runtime-local-release.zip"
 $bundleChecksumPath = "$bundlePath.sha256"
+$setupPublishRoot = Join-Path $outputRootPath "SafeOpsSetup-publish"
+$setupPath = Join-Path $outputRootPath "SafeOpsSetup.exe"
+
+. $dotNetSdkResolver
+$dotnet = Initialize-SafeOpsDotNetSdk -RepoRoot $repoRoot
 
 function Invoke-Native {
     param(
@@ -64,6 +71,14 @@ try {
         Remove-Item -LiteralPath $bundleChecksumPath -Force
     }
 
+    if (Test-Path -LiteralPath $setupPublishRoot) {
+        Remove-Item -LiteralPath $setupPublishRoot -Recurse -Force
+    }
+
+    if (Test-Path -LiteralPath $setupPath) {
+        Remove-Item -LiteralPath $setupPath -Force
+    }
+
     New-Item -ItemType Directory -Path $bundleRoot -Force | Out-Null
     Copy-RequiredItem -Source $packageRoot -Destination (Join-Path $bundleRoot "SafeOps-$Runtime")
     Copy-RequiredItem -Source $checksumsPath -Destination (Join-Path $bundleRoot "SHA256SUMS.txt")
@@ -88,7 +103,8 @@ try {
         "- This local release is self-contained for $Runtime.",
         "- It uses the no-paid-signing path and must be installed with -AllowUnsigned.",
         "- Default uninstall removes app integration and binaries but preserves transaction and payload data.",
-        "- SafeOps does not inspect or replace File Explorer Ctrl+Z.",
+        "- SafeOps never inspects or predicts Explorer's private native Ctrl+Z stack.",
+        "- Explorer Ctrl+Z surfaces the SafeOps-owned undo stack when File Explorer is focused and a SafeOps undo is available.",
         "- Exact undo applies only to operations performed through SafeOps."
     )
     Set-Content -Path (Join-Path $bundleRoot "LOCAL_RELEASE_README.txt") -Value $readme
@@ -97,8 +113,20 @@ try {
     $bundleHash = Get-FileHash -Algorithm SHA256 -LiteralPath $bundlePath
     Set-Content -Path $bundleChecksumPath -Value "$($bundleHash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $bundlePath)"
 
+    Invoke-Native { & $dotnet publish $setupProject -c $Configuration -r $Runtime --self-contained true -o $setupPublishRoot /p:SetupPayloadZip="$bundlePath" }
+    $publishedSetup = Join-Path $setupPublishRoot "SafeOps.Setup.exe"
+    if (-not (Test-Path -LiteralPath $publishedSetup)) {
+        throw "Published setup executable was not found: $publishedSetup"
+    }
+
+    Copy-Item -LiteralPath $publishedSetup -Destination $setupPath -Force
+    $setupHash = Get-FileHash -Algorithm SHA256 -LiteralPath $setupPath
+    Set-Content -Path "$setupPath.sha256" -Value "$($setupHash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $setupPath)"
+
     Write-Host "SafeOps local release bundle created: $bundlePath"
     Write-Host "Bundle checksum: $bundleChecksumPath"
+    Write-Host "SafeOps setup executable created: $setupPath"
+    Write-Host "Setup checksum: $setupPath.sha256"
 }
 finally {
     Pop-Location

@@ -133,6 +133,12 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args is ["--self-test-explorer-ctrl-z-ui"])
+        {
+            _ = RunExplorerCtrlZUiSelfTestAsync();
+            return;
+        }
+
         if (e.Args is ["--tray-ui"])
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -195,6 +201,84 @@ public partial class App : System.Windows.Application
             bool passed = completedTransactionId == transactionId &&
                 !File.Exists(destination) &&
                 window.IsTransactionUndoneForSelfTest(transactionId);
+            window.Close();
+            Shutdown(passed ? 0 : 1);
+        }
+        catch
+        {
+            Shutdown(1);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(AppDataRootEnvironmentVariable, previousRoot, EnvironmentVariableTarget.Process);
+            if (Directory.Exists(root))
+            {
+                Directory.Delete(root, recursive: true);
+            }
+        }
+    }
+
+    private async Task RunExplorerCtrlZUiSelfTestAsync()
+    {
+        string root = Path.Combine(Path.GetTempPath(), "SafeOps.ExplorerCtrlZSmoke", Guid.NewGuid().ToString("N"));
+        string dataRoot = Path.Combine(root, "Data");
+        string source = Path.Combine(dataRoot, "source.txt");
+        string destination = Path.Combine(dataRoot, "destination.txt");
+        string? previousRoot = Environment.GetEnvironmentVariable(AppDataRootEnvironmentVariable);
+
+        try
+        {
+            if (ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: true, hasOwnedUndo: true) != ExplorerCtrlZAction.ShowSafeOpsUndo ||
+                ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: true, hasOwnedUndo: false) != ExplorerCtrlZAction.ForwardNativeCtrlZ ||
+                ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: false, hasOwnedUndo: true) != ExplorerCtrlZAction.ForwardNativeCtrlZ)
+            {
+                Shutdown(1);
+                return;
+            }
+
+            Directory.CreateDirectory(dataRoot);
+            Environment.SetEnvironmentVariable(AppDataRootEnvironmentVariable, root, EnvironmentVariableTarget.Process);
+            File.WriteAllText(source, "explorer ctrl z owned stack bytes");
+
+            using SafeOpsWorkspace setupWorkspace = SafeOpsWorkspace.Open(root);
+            if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
+            {
+                Shutdown(1);
+                return;
+            }
+
+            BrokerResult createResult = setupWorkspace.RunBroker(["--safe-copy", source, destination]);
+            if (createResult.ExitCode != 0 || !File.Exists(destination))
+            {
+                Shutdown(1);
+                return;
+            }
+
+            using SafeOpsWorkspace lookupWorkspace = SafeOpsWorkspace.Open(root);
+            OwnedUndoPreview preview = lookupWorkspace.FindMostRecentAvailableUndoPreview()
+                ?? throw new InvalidOperationException("SafeOps Ctrl+Z smoke did not find an owned undo transaction.");
+            Guid transactionId = ParseTransactionId(createResult.Output);
+            if (preview.TransactionId != transactionId ||
+                !preview.Message.Contains(destination, StringComparison.Ordinal) ||
+                !preview.Message.Contains("remove copied", StringComparison.OrdinalIgnoreCase) ||
+                !preview.Details.Contains(source, StringComparison.Ordinal) ||
+                !preview.Details.Contains(destination, StringComparison.Ordinal))
+            {
+                Shutdown(1);
+                return;
+            }
+
+            var window = new MainWindow(SafeOpsWorkspace.Open(root), [])
+            {
+                ShowActivated = false,
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -32000,
+                Top = -32000
+            };
+
+            window.Show();
+            await window.RunExplorerCtrlZUndoAsync(preview, requireConfirmation: false);
+            bool passed = !File.Exists(destination) && window.IsTransactionUndoneForSelfTest(transactionId);
             window.Close();
             Shutdown(passed ? 0 : 1);
         }

@@ -1,0 +1,101 @@
+[CmdletBinding()]
+param(
+    [string]$Configuration = "Release",
+    [string]$Runtime = "win-x64",
+    [string]$OutputRoot = "artifacts"
+)
+
+$ErrorActionPreference = "Stop"
+
+$repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
+$packageScript = Join-Path $PSScriptRoot "package-dev.ps1"
+$outputRootPath = Join-Path $repoRoot $OutputRoot
+$packageRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
+$checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
+$symbolsPath = Join-Path $outputRootPath "SafeOps-$Runtime-symbols.zip"
+$bundleStagingRoot = Join-Path $outputRootPath "release-staging"
+$bundleRoot = Join-Path $bundleStagingRoot "SafeOps-$Runtime-local-release"
+$bundlePath = Join-Path $outputRootPath "SafeOps-$Runtime-local-release.zip"
+$bundleChecksumPath = "$bundlePath.sha256"
+
+function Invoke-Native {
+    param(
+        [Parameter(Mandatory)]
+        [scriptblock]$Command
+    )
+
+    & $Command
+    if ($LASTEXITCODE -ne 0) {
+        throw "Command failed with exit code $LASTEXITCODE."
+    }
+}
+
+function Copy-RequiredItem {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Source,
+
+        [Parameter(Mandatory)]
+        [string]$Destination
+    )
+
+    if (-not (Test-Path -LiteralPath $Source)) {
+        throw "Required release item was not found: $Source"
+    }
+
+    $parent = Split-Path -Parent $Destination
+    New-Item -ItemType Directory -Path $parent -Force | Out-Null
+    Copy-Item -LiteralPath $Source -Destination $Destination -Recurse -Force
+}
+
+Push-Location $repoRoot
+try {
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript -Configuration $Configuration -Runtime $Runtime -OutputRoot $OutputRoot }
+
+    if (Test-Path -LiteralPath $bundleStagingRoot) {
+        Remove-Item -LiteralPath $bundleStagingRoot -Recurse -Force
+    }
+
+    if (Test-Path -LiteralPath $bundlePath) {
+        Remove-Item -LiteralPath $bundlePath -Force
+    }
+
+    if (Test-Path -LiteralPath $bundleChecksumPath) {
+        Remove-Item -LiteralPath $bundleChecksumPath -Force
+    }
+
+    New-Item -ItemType Directory -Path $bundleRoot -Force | Out-Null
+    Copy-RequiredItem -Source $packageRoot -Destination (Join-Path $bundleRoot "SafeOps-$Runtime")
+    Copy-RequiredItem -Source $checksumsPath -Destination (Join-Path $bundleRoot "SHA256SUMS.txt")
+    Copy-RequiredItem -Source $symbolsPath -Destination (Join-Path $bundleRoot "SafeOps-$Runtime-symbols.zip")
+
+    $readme = @(
+        "SafeOps Local Release",
+        "",
+        "Install:",
+        "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\install.ps1 -PackageRoot .\SafeOps-$Runtime -AllowUnsigned",
+        "",
+        "Uninstall:",
+        "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\uninstall.ps1",
+        "",
+        "Package checksum validation:",
+        "The installer validates package contents against SHA256SUMS.txt before copying files.",
+        "",
+        "Notes:",
+        "- This local release is self-contained for $Runtime.",
+        "- It uses the no-paid-signing path and must be installed with -AllowUnsigned.",
+        "- SafeOps does not inspect or replace File Explorer Ctrl+Z.",
+        "- Exact undo applies only to operations performed through SafeOps."
+    )
+    Set-Content -Path (Join-Path $bundleRoot "LOCAL_RELEASE_README.txt") -Value $readme
+
+    Compress-Archive -Path (Join-Path $bundleRoot "*") -DestinationPath $bundlePath -Force
+    $bundleHash = Get-FileHash -Algorithm SHA256 -LiteralPath $bundlePath
+    Set-Content -Path $bundleChecksumPath -Value "$($bundleHash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $bundlePath)"
+
+    Write-Host "SafeOps local release bundle created: $bundlePath"
+    Write-Host "Bundle checksum: $bundleChecksumPath"
+}
+finally {
+    Pop-Location
+}

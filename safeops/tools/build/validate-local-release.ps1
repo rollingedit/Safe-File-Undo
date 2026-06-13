@@ -9,6 +9,8 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.ps1"
+$releasePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-release.ps1"
+$releaseBundleTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-release-bundle.ps1"
 $signingReadinessScript = Join-Path $repoRoot "safeops\tools\signing\sign-artifacts.ps1"
 $localSigningScript = Join-Path $repoRoot "safeops\tools\signing\test-local-signing.ps1"
 $checksumTest = Join-Path $repoRoot "safeops\tools\signing\test-package-checksums.ps1"
@@ -114,6 +116,8 @@ $PackageRoot = Get-RelativePath -BasePath $repoRoot -TargetPath $packageRootFull
 Push-Location $repoRoot
 try {
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript -OutputRoot $outputRoot -Runtime $runtime }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $releasePackageScript -OutputRoot $outputRoot -Runtime $runtime }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $releaseBundleTest -BundlePath (Join-Path $outputRoot "SafeOps-$runtime-local-release.zip") }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $checksumTest -PackageRoot $PackageRoot }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingReadinessScript -PackageRoot $PackageRoot -CheckOnly }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $localSigningScript }

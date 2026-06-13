@@ -44,6 +44,18 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-d
 
 The package is written under `artifacts/`, which is ignored by Git. It includes the .NET runtime for clean Windows installs.
 
+Create a local release ZIP for the no-paid-signing path:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-release.ps1
+```
+
+Validate the local release ZIP contents and checksum:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-release-bundle.ps1
+```
+
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
 
 Run the optional live Explorer click validation on an interactive desktop:

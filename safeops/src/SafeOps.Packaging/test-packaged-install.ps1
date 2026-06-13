@@ -8,18 +8,23 @@ $ErrorActionPreference = "Stop"
 
 $packageRootPath = Resolve-Path $PackageRoot
 $toolsRoot = Join-Path $packageRootPath "tools"
+$releaseInstallScript = Join-Path $toolsRoot "install.ps1"
+$releaseUninstallScript = Join-Path $toolsRoot "uninstall.ps1"
 $installScript = Join-Path $toolsRoot "install-dev.ps1"
 $uninstallScript = Join-Path $toolsRoot "uninstall-dev.ps1"
 $packageManifest = Join-Path $packageRootPath "PACKAGE_MANIFEST.json"
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $testRoot = Join-Path $env:TEMP "SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
 $installRoot = Join-Path $testRoot "App"
+$releaseInstallRoot = Join-Path $testRoot "ReleaseApp"
 $dataRoot = Join-Path $testRoot "Data"
 $dataSentinel = Join-Path $dataRoot "safeops.db"
 $startMenuProgramsRoot = Join-Path $testRoot "StartMenu\Programs"
 $toastShortcut = Join-Path $startMenuProgramsRoot "SafeOps.lnk"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
 $startupRegistryRoot = "HKCU:\Software\SafeOpsStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
+$releaseRegistryRoot = "HKCU:\Software\Classes\SafeOpsReleaseInstallTest-$([guid]::NewGuid().ToString("N"))"
+$releaseStartupRegistryRoot = "HKCU:\Software\SafeOpsReleaseStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 
 function Assert-RegistryValue {
     param(
@@ -65,6 +70,14 @@ if (-not (Test-Path $installScript)) {
 
 if (-not (Test-Path $uninstallScript)) {
     throw "Packaged uninstall script was not found: $uninstallScript"
+}
+
+if (-not (Test-Path $releaseInstallScript)) {
+    throw "Packaged installer script was not found: $releaseInstallScript"
+}
+
+if (-not (Test-Path $releaseUninstallScript)) {
+    throw "Packaged uninstaller script was not found: $releaseUninstallScript"
 }
 
 if (-not (Test-Path $packageManifest)) {
@@ -180,6 +193,70 @@ try {
         throw "Developer uninstall left startup registration behind: $startupRegistryRoot"
     }
 
+    & $releaseInstallScript `
+        -PackageRoot $packageRootPath `
+        -InstallRoot $releaseInstallRoot `
+        -RegistryRoot $releaseRegistryRoot `
+        -StartupRegistryRoot $releaseStartupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -AllowUnsigned
+
+    $releaseInstalledExe = Join-Path $releaseInstallRoot "SafeOps.exe"
+    if (-not (Test-Path $releaseInstalledExe)) {
+        throw "Installer did not copy SafeOps.exe to $releaseInstallRoot"
+    }
+
+    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--can-upgrade")
+    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui")
+
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
+    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
+    if (-not (Test-Path $toastShortcut)) {
+        throw "Installer did not create SafeOps Start Menu shortcut: $toastShortcut"
+    }
+
+    & $releaseInstallScript `
+        -PackageRoot $packageRootPath `
+        -InstallRoot $releaseInstallRoot `
+        -RegistryRoot $releaseRegistryRoot `
+        -StartupRegistryRoot $releaseStartupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot `
+        -AllowUnsigned
+
+    if (-not (Test-Path $releaseInstalledExe)) {
+        throw "Installer upgrade did not preserve installed SafeOps.exe at $releaseInstallRoot"
+    }
+
+    & $releaseUninstallScript `
+        -InstallRoot $releaseInstallRoot `
+        -RegistryRoot $releaseRegistryRoot `
+        -StartupRegistryRoot $releaseStartupRegistryRoot `
+        -StartMenuProgramsRoot $startMenuProgramsRoot
+
+    if (Test-Path $releaseInstallRoot) {
+        throw "Uninstaller left install root behind: $releaseInstallRoot"
+    }
+
+    if (Test-Path $toastShortcut) {
+        throw "Uninstaller left Start Menu shortcut behind: $toastShortcut"
+    }
+
+    foreach ($removedPath in @(
+        (Join-Path $releaseRegistryRoot "*\shell\SafeOps"),
+        (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps"),
+        (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
+        (Join-Path $releaseRegistryRoot "safeops")
+    )) {
+        if (Test-Path $removedPath) {
+            throw "Uninstaller left registry key behind: $removedPath"
+        }
+    }
+
+    if ((Test-Path $releaseStartupRegistryRoot) -and (Get-ItemProperty -Path $releaseStartupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue)) {
+        throw "Uninstaller left startup registration behind: $releaseStartupRegistryRoot"
+    }
+
     $noStartupInstallRoot = Join-Path $testRoot "AppNoStartup"
     & $installScript `
         -PackageRoot $packageRootPath `
@@ -220,5 +297,14 @@ finally {
     $startupRoot = Split-Path -Parent $startupRegistryRoot
     if (Test-Path $startupRoot) {
         Remove-Item -Path $startupRoot -Recurse -Force
+    }
+
+    if (Test-Path $releaseRegistryRoot) {
+        Remove-Item -Path $releaseRegistryRoot -Recurse -Force
+    }
+
+    $releaseStartupRoot = Split-Path -Parent $releaseStartupRegistryRoot
+    if (Test-Path $releaseStartupRoot) {
+        Remove-Item -Path $releaseStartupRoot -Recurse -Force
     }
 }

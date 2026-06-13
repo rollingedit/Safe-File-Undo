@@ -1,6 +1,6 @@
 # Installer
 
-The final product must ship as a signed Windows installer or MSIX bundle.
+The final product must ship as a signed Windows installer or MSIX bundle. Until the MSI/MSIX path is added, the package includes a signed-binary-enforcing per-user installer fallback under `tools/install.ps1`.
 
 Required installer behavior:
 
@@ -10,7 +10,7 @@ Required installer behavior:
 - Preserve the transaction database during upgrade.
 - Avoid replacing binaries during active transactions.
 
-The current repository does not yet include the final installer or signing pipeline.
+The installer fallback checks package contents, enforces valid Authenticode signatures by default, blocks upgrades while SafeOps has active transactions, registers Explorer/protocol/startup integration, creates the Start Menu shortcut, and preserves the transaction database during upgrade and uninstall.
 
 ## Developer Registration
 
@@ -45,6 +45,24 @@ powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/package-d
 The package is written under `artifacts/`, which is ignored by Git. This is not signed and is not the final production installer.
 
 The developer package includes shell, protocol, and startup registration scripts under `tools/` for local validation and repair of per-user development registration.
+
+Install the packaged per-user fallback after signing binaries:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/install.ps1 -PackageRoot artifacts/SafeOps-win-x64
+```
+
+Local unsigned validation must pass `-AllowUnsigned`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/install.ps1 -PackageRoot artifacts/SafeOps-win-x64 -AllowUnsigned
+```
+
+Uninstall the packaged per-user fallback:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File artifacts/SafeOps-win-x64/tools/uninstall.ps1
+```
 
 Install the developer package locally:
 

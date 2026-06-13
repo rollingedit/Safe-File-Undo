@@ -1,0 +1,40 @@
+[CmdletBinding()]
+param(
+    [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "Programs\SafeOps"),
+    [string]$RegistryRoot = "HKCU:\Software\Classes",
+    [string]$StartupRegistryRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
+    [string]$StartMenuProgramsRoot = (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs"),
+    [string]$DataRoot = (Join-Path $env:LOCALAPPDATA "SafeOps"),
+    [switch]$KeepFiles,
+    [switch]$RemoveData
+)
+
+$ErrorActionPreference = "Stop"
+
+$toolsRoot = Join-Path $InstallRoot "tools"
+if (Test-Path (Join-Path $toolsRoot "dev-unregister-shell.ps1")) {
+    & (Join-Path $toolsRoot "dev-unregister-shell.ps1") -RegistryRoot $RegistryRoot
+}
+
+if (Test-Path (Join-Path $toolsRoot "unregister-protocol.ps1")) {
+    & (Join-Path $toolsRoot "unregister-protocol.ps1") -RegistryRoot $RegistryRoot
+}
+
+if (Test-Path (Join-Path $toolsRoot "unregister-startup.ps1")) {
+    & (Join-Path $toolsRoot "unregister-startup.ps1") -RegistryRoot $StartupRegistryRoot
+}
+
+$shortcutPath = Join-Path $StartMenuProgramsRoot "SafeOps.lnk"
+if (Test-Path $shortcutPath) {
+    Remove-Item -LiteralPath $shortcutPath -Force
+}
+
+if (-not $KeepFiles -and (Test-Path $InstallRoot)) {
+    Remove-Item -LiteralPath $InstallRoot -Recurse -Force
+}
+
+if ($RemoveData -and (Test-Path $DataRoot)) {
+    Remove-Item -LiteralPath $DataRoot -Recurse -Force
+}
+
+Write-Host "SafeOps uninstalled."

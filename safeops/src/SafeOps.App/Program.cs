@@ -71,6 +71,12 @@ if (args is ["--repair"])
     return;
 }
 
+if (args is ["--can-upgrade"])
+{
+    Environment.ExitCode = RunUpgradeGuard(GetLocalAppDataRoot(), Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--register-application-restart"])
 {
     Environment.ExitCode = RunApplicationRestartRegistration(Console.Out, Console.Error);
@@ -526,7 +532,7 @@ if (args is ["--self-test-integration-repair"])
         AssertRegistryValue(classesRoot + $@"\*\shell\SafeOps", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + $@"\Directory\shell\SafeOps", "SafeOpsExe", exe);
         AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
-        AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --tray-background");
+        AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --ui --tray-ui");
     }
     finally
     {
@@ -540,6 +546,37 @@ if (args is ["--self-test-integration-repair"])
     }
 
     Console.WriteLine("SafeOps integration repair smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-upgrade-guard"])
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.UpgradeGuardSmoke", Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    if (RunUpgradeGuard(root, TextWriter.Null, TextWriter.Null) != 0)
+    {
+        throw new InvalidOperationException("Upgrade guard blocked an empty data root.");
+    }
+
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    DateTimeOffset now = DateTimeOffset.UtcNow;
+    transactions.Upsert(new TransactionRecord(
+        Guid.NewGuid(),
+        now,
+        now,
+        OperationType.Copy,
+        TransactionStatus.Executing,
+        UndoStatus.Available,
+        """{"text":"Upgrade guard active transaction"}"""));
+
+    if (RunUpgradeGuard(root, TextWriter.Null, TextWriter.Null) == 0)
+    {
+        throw new InvalidOperationException("Upgrade guard allowed an active transaction.");
+    }
+
+    Console.WriteLine("SafeOps upgrade guard smoke passed.");
     return;
 }
 
@@ -2134,6 +2171,38 @@ static int RunDesktopUi(string[] desktopArgs, TextWriter error)
     }) ?? throw new InvalidOperationException("Failed to start SafeOps desktop UI.");
     process.WaitForExit();
     return process.ExitCode;
+}
+
+static int RunUpgradeGuard(string root, TextWriter output, TextWriter error)
+{
+    var database = new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName));
+    database.Migrate();
+    var transactions = new SqliteTransactionRepository(database);
+    IReadOnlyList<TransactionRecord> active = transactions.ListByStatuses(new HashSet<TransactionStatus>
+    {
+        TransactionStatus.Planned,
+        TransactionStatus.Preflighted,
+        TransactionStatus.Snapshotting,
+        TransactionStatus.SnapshotComplete,
+        TransactionStatus.Executing,
+        TransactionStatus.UndoPlanning,
+        TransactionStatus.Undoing,
+        TransactionStatus.Recovering
+    });
+
+    if (active.Count == 0)
+    {
+        output.WriteLine("SafeOps upgrade guard passed.");
+        return 0;
+    }
+
+    error.WriteLine($"SafeOps upgrade blocked because {active.Count} transaction(s) are active.");
+    foreach (TransactionRecord transaction in active.Take(10))
+    {
+        error.WriteLine($"{transaction.Id:D} | {transaction.OperationType} | {transaction.Status} | Undo: {transaction.UndoStatus}");
+    }
+
+    return 1;
 }
 
 static string FindDesktopExecutable()

@@ -180,6 +180,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-application-restart }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-application-recovery }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-integration-repair }
+    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-upgrade-guard }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-operation-recovery }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-retention-sweep }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-history }

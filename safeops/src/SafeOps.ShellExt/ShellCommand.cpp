@@ -216,7 +216,7 @@ HRESULT LaunchSafeOps(const std::wstring& manifestPath)
         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     }
 
-    std::wstring parameters = L"--from-explorer --manifest " + QuoteArgument(manifestPath);
+    std::wstring parameters = L"--ui --from-explorer --manifest " + QuoteArgument(manifestPath);
     HINSTANCE result = ShellExecuteW(nullptr, L"open", executablePath.c_str(), parameters.c_str(), nullptr, SW_SHOWNORMAL);
     if (reinterpret_cast<INT_PTR>(result) <= 32)
     {

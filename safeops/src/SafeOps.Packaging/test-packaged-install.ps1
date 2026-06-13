@@ -111,6 +111,12 @@ try {
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-desktop")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
+    $desktopActivationManifest = Join-Path $testRoot "desktop-explorer-selection.txt"
+    Set-Content -Path $desktopActivationManifest -Value @("C:\Temp\desktop-ui.txt")
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ui", "--manifest", $desktopActivationManifest)
+    if (Test-Path $desktopActivationManifest) {
+        throw "Installed desktop UI did not consume Explorer activation manifest: $desktopActivationManifest"
+    }
 
     $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"
     $inproc = Join-Path $clsidRoot "InprocServer32"

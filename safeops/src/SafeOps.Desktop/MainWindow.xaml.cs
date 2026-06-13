@@ -41,9 +41,22 @@ public partial class MainWindow : Window
             File.Exists(_startupArgs[2]))
         {
             string manifest = _startupArgs[2];
-            SourcePathText.Text = string.Join("; ", File.ReadAllLines(manifest).Where(line => !string.IsNullOrWhiteSpace(line)));
+            SourcePathText.Text = string.Join("; ", ReadExplorerManifest(manifest, consume: true));
             MainTabs.SelectedIndex = 1;
         }
+    }
+
+    public static IReadOnlyList<string> ReadExplorerManifest(string manifestPath, bool consume)
+    {
+        string[] paths = File.ReadAllLines(manifestPath)
+            .Where(line => !string.IsNullOrWhiteSpace(line))
+            .ToArray();
+        if (consume)
+        {
+            File.Delete(manifestPath);
+        }
+
+        return paths;
     }
 
     private void RefreshButton_Click(object sender, RoutedEventArgs e) => RefreshAll();

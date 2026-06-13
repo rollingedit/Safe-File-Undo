@@ -1,3 +1,4 @@
+using System.IO;
 using System.Windows;
 
 namespace SafeOps.Desktop;
@@ -15,6 +16,21 @@ public partial class App : Application
                 using SafeOpsWorkspace workspace = SafeOpsWorkspace.OpenDefault();
                 _ = workspace.RunHealth();
                 Shutdown(0);
+            }
+            catch
+            {
+                Shutdown(1);
+            }
+
+            return;
+        }
+
+        if (e.Args is ["--self-test-explorer-ui", "--manifest", var manifestPath])
+        {
+            try
+            {
+                SafeOps.Desktop.MainWindow.ReadExplorerManifest(manifestPath, consume: true);
+                Shutdown(File.Exists(manifestPath) ? 1 : 0);
             }
             catch
             {

@@ -165,6 +165,12 @@ if (args is ["--handle-notification", var notificationRoute])
     return;
 }
 
+if (args is ["--show-test-toast"])
+{
+    Environment.ExitCode = RunWindowsToastSmoke(Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--retention-sweep"])
 {
     int expired = RunRetentionSweep(GetLocalAppDataRoot(), DateTimeOffset.UtcNow);
@@ -430,6 +436,25 @@ if (args is ["--self-test-notification-actions"])
     }
 
     Console.WriteLine("SafeOps notification action smoke passed.");
+    return;
+}
+
+if (args is ["--self-test-toast"])
+{
+    using var output = new StringWriter();
+    using var error = new StringWriter();
+    int exitCode = RunWindowsToastSmoke(output, error);
+    string text = output.ToString();
+
+    if (exitCode != 0 ||
+        !text.Contains("SafeOps Windows toast submitted.", StringComparison.Ordinal) ||
+        !text.Contains(WindowsToastNotificationService.AppUserModelId, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException($"Windows toast smoke failed. {error}");
+    }
+
+    Console.WriteLine("SafeOps Windows toast smoke passed.");
+    Console.Write(text);
     return;
 }
 
@@ -1920,6 +1945,37 @@ static int RunNotificationRoute(string root, string routeText, TextWriter output
         NotificationRouteKind.Transaction => WriteNotificationTransactionDetail(root, route.TransactionId, output, error),
         _ => 1
     };
+}
+
+static int RunWindowsToastSmoke(TextWriter output, TextWriter error)
+{
+    try
+    {
+        Guid transactionId = Guid.NewGuid();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var transaction = new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.Copy,
+            TransactionStatus.Completed,
+            UndoStatus.Available,
+            """{"text":"Windows toast smoke"}""");
+        NotificationRequest request = new SafeOpsNotificationFactory().OperationCompleted(transaction);
+        string executablePath = Environment.ProcessPath ?? throw new InvalidOperationException("Process executable path is unavailable.");
+        NotificationDeliveryResult result = new WindowsToastNotificationService().Show(request, executablePath);
+
+        output.WriteLine("SafeOps Windows toast submitted.");
+        output.WriteLine($"AppUserModelId: {result.AppUserModelId}");
+        output.WriteLine($"Shortcut: {result.ShortcutPath}");
+        output.WriteLine(result.Message);
+        return 0;
+    }
+    catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or UnauthorizedAccessException or ExternalException)
+    {
+        error.WriteLine($"SafeOps Windows toast failed: {ex.Message}");
+        return 1;
+    }
 }
 
 static int WriteNotificationTransactionDetail(string root, Guid transactionId, TextWriter output, TextWriter error)

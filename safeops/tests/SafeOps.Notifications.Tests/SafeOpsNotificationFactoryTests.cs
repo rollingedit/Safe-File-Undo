@@ -50,6 +50,20 @@ public sealed class SafeOpsNotificationFactoryTests
         Assert.Equal($"safeops://transaction/{transaction.Id:D}", action.Arguments);
     }
 
+    [Fact]
+    public void BuildToastXml_WithUndoAndViewActions_UsesProtocolActivation()
+    {
+        var transaction = NewTransaction(UndoStatus.Available);
+        NotificationRequest request = new SafeOpsNotificationFactory().OperationCompleted(transaction);
+
+        string xml = WindowsToastNotificationService.BuildToastXml(request);
+
+        Assert.Contains("activationType=\"protocol\"", xml, StringComparison.Ordinal);
+        Assert.Contains($"launch=\"safeops://transaction/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
+        Assert.Contains($"arguments=\"safeops://undo/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
+        Assert.Contains($"arguments=\"safeops://transaction/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
+    }
+
     private static TransactionRecord NewTransaction(UndoStatus undoStatus)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;

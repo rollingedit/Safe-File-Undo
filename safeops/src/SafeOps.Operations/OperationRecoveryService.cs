@@ -16,18 +16,42 @@ public sealed class OperationRecoveryService
     private readonly ITransactionRepository _transactions;
     private readonly ITransactionStepRepository _steps;
     private readonly ITransactionItemRepository _items;
+    private readonly IPayloadRepository? _payloads;
     private readonly TimeProvider _timeProvider;
 
     public OperationRecoveryService(
         ITransactionRepository transactions,
         ITransactionStepRepository steps,
         ITransactionItemRepository items,
+        IPayloadRepository? payloads = null,
         TimeProvider? timeProvider = null)
     {
         _transactions = transactions;
         _steps = steps;
         _items = items;
+        _payloads = payloads;
         _timeProvider = timeProvider ?? TimeProvider.System;
+    }
+
+    public IReadOnlyList<TransactionRecord> RecoverInterruptedTransactions()
+    {
+        var recovered = new List<TransactionRecord>();
+        foreach (TransactionRecord transaction in _transactions.ListByStatuses(RecoverableStatuses))
+        {
+            TransactionRecord? recoveredTransaction = transaction.OperationType switch
+            {
+                OperationType.Delete => RecoverDeleteTransaction(transaction),
+                OperationType.Move or OperationType.Rename => RecoverMoveLikeTransaction(transaction),
+                _ => null
+            };
+
+            if (recoveredTransaction is not null)
+            {
+                recovered.Add(recoveredTransaction);
+            }
+        }
+
+        return recovered;
     }
 
     public IReadOnlyList<TransactionRecord> RecoverMoveAndRenameTransactions()
@@ -48,6 +72,68 @@ public sealed class OperationRecoveryService
         }
 
         return recovered;
+    }
+
+    private TransactionRecord? RecoverDeleteTransaction(TransactionRecord transaction)
+    {
+        if (_payloads is null)
+        {
+            return null;
+        }
+
+        IReadOnlyList<TransactionStepRecord> storedSteps = _steps.List(transaction.Id);
+        TransactionStepRecord? startedStep = storedSteps.LastOrDefault(step => step.Status == "Started");
+        if (startedStep is null)
+        {
+            return null;
+        }
+
+        return startedStep.StepType switch
+        {
+            "MoveToPayload" => RecoverCompletedDeleteExecution(transaction, startedStep),
+            "RestoreFromPayload" => RecoverCompletedDeleteUndo(transaction, startedStep),
+            _ => null
+        };
+    }
+
+    private TransactionRecord? RecoverCompletedDeleteExecution(TransactionRecord transaction, TransactionStepRecord step)
+    {
+        if (string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.PayloadPath))
+        {
+            return null;
+        }
+
+        if ((File.Exists(step.FromPath) || Directory.Exists(step.FromPath)) ||
+            (!File.Exists(step.PayloadPath) && !Directory.Exists(step.PayloadPath)))
+        {
+            return null;
+        }
+
+        _steps.UpdateStatus(step.Id, "Completed");
+        UpsertActivePayload(transaction.Id, step.PayloadPath);
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Completed);
+    }
+
+    private TransactionRecord? RecoverCompletedDeleteUndo(TransactionRecord transaction, TransactionStepRecord step)
+    {
+        if (string.IsNullOrWhiteSpace(step.PayloadPath) || string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            return null;
+        }
+
+        if ((File.Exists(step.PayloadPath) || Directory.Exists(step.PayloadPath)) ||
+            (!File.Exists(step.ToPath) && !Directory.Exists(step.ToPath)))
+        {
+            return null;
+        }
+
+        _steps.UpdateStatus(step.Id, "Completed");
+        foreach (PayloadRecord payload in _payloads!.ListByTransaction(transaction.Id))
+        {
+            _payloads.UpdateStatus(payload.Id, "Restored");
+        }
+
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Undone);
     }
 
     private TransactionRecord? RecoverMoveLikeTransaction(TransactionRecord transaction)
@@ -146,5 +232,40 @@ public sealed class OperationRecoveryService
             null,
             "Completed",
             null));
+    }
+
+    private void UpsertActivePayload(Guid transactionId, string payloadPath)
+    {
+        if (_payloads!.ListByTransaction(transactionId).Any(payload =>
+                string.Equals(payload.Path, payloadPath, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        _payloads.Upsert(new PayloadRecord(
+            Guid.NewGuid(),
+            transactionId,
+            payloadPath,
+            GetPathBytes(payloadPath),
+            _timeProvider.GetUtcNow(),
+            _timeProvider.GetUtcNow().Add(RetentionSettings.Default.PayloadRetention),
+            false,
+            "Active"));
+    }
+
+    private static long GetPathBytes(string path)
+    {
+        if (File.Exists(path))
+        {
+            return new FileInfo(path).Length;
+        }
+
+        if (Directory.Exists(path))
+        {
+            return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)
+                .Sum(file => new FileInfo(file).Length);
+        }
+
+        return 0;
     }
 }

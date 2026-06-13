@@ -120,6 +120,89 @@ public sealed class SafeDeleteOperationRunnerTests
     }
 
     [Fact]
+    public void Recovery_WhenDeleteFinishedBeforeStepCommit_CompletesTransactionAndUndoPayload()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "recover delete");
+        var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var items = new SqliteTransactionItemRepository(database);
+        var deleteService = new SafeDeleteService(new PayloadStoreManager(Path.Combine(root, "payload-root")));
+        SafeDeletePlan plan = deleteService.Preflight(source);
+        File.Move(source, plan.PayloadPath);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        var executing = new TransactionRecord(
+            plan.TransactionId,
+            now,
+            now,
+            OperationType.Delete,
+            TransactionStatus.Executing,
+            UndoStatus.UnavailableUnsupported,
+            """{"text":"Delete recovery"}""");
+        transactions.Upsert(executing);
+        Guid stepId = Guid.NewGuid();
+        steps.Add(new TransactionStepRecord(stepId, plan.TransactionId, 1, "MoveToPayload", "Started", source, null, plan.PayloadPath));
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Completed, recovered.Status);
+        Assert.Equal(UndoStatus.Available, recovered.UndoStatus);
+        Assert.Equal("Completed", Assert.Single(steps.List(plan.TransactionId)).Status);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(plan.TransactionId));
+        Assert.Equal("Active", payload.Status);
+        Assert.Equal(plan.PayloadPath, payload.Path);
+
+        var runner = new SafeDeleteOperationRunner(deleteService, transactions, steps, payloads);
+        TransactionRecord undone = runner.Undo(plan);
+
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.True(File.Exists(source));
+        Assert.Equal("recover delete", File.ReadAllText(source));
+    }
+
+    [Fact]
+    public void Recovery_WhenDeleteUndoFinishedBeforeStepCommit_CompletesUndoTransaction()
+    {
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source.txt");
+        File.WriteAllText(source, "recover delete undo");
+        var database = new SafeOpsDatabase(Path.Combine(root, "safeops.db"));
+        database.Migrate();
+        var transactions = new SqliteTransactionRepository(database);
+        var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
+        var items = new SqliteTransactionItemRepository(database);
+        var runner = new SafeDeleteOperationRunner(
+            new SafeDeleteService(new PayloadStoreManager(Path.Combine(root, "payload-root"))),
+            transactions,
+            steps,
+            payloads);
+        SafeDeleteOperationResult result = runner.Run(source);
+        TransactionRecord undoPlanning = TransactionStateMachine.Transition(result.Transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoPlanning);
+        TransactionRecord undoing = TransactionStateMachine.Transition(undoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoing);
+        Guid undoStepId = Guid.NewGuid();
+        steps.Add(new TransactionStepRecord(undoStepId, result.Transaction.Id, 2, "RestoreFromPayload", "Started", result.Plan.PayloadPath, source, result.Plan.PayloadPath));
+        File.Move(result.Plan.PayloadPath, source);
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Undone, recovered.Status);
+        Assert.Equal(UndoStatus.Undone, recovered.UndoStatus);
+        IReadOnlyList<TransactionStepRecord> storedSteps = steps.List(result.Transaction.Id);
+        Assert.Equal("Completed", storedSteps[1].Status);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        Assert.Equal("Restored", payload.Status);
+        Assert.True(File.Exists(source));
+        Assert.Equal("recover delete undo", File.ReadAllText(source));
+    }
+
+    [Fact]
     public void Run_WhenPayloadQuotaWouldBeExceeded_MarksNonReversibleAndDoesNotDelete()
     {
         string root = CreateRoot();

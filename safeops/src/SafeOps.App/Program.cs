@@ -543,7 +543,7 @@ if (args is ["--self-test-operation-recovery"])
     string executionSource = Path.Combine(root, "execution-source.txt");
     string executionDestination = Path.Combine(root, "execution-destination.txt");
     File.WriteAllText(executionSource, "execution recovery");
-    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, _) = CreateRepositories(root);
+    (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, _) = CreateRepositories(root);
 
     Guid executionTransactionId = Guid.NewGuid();
     DateTimeOffset now = DateTimeOffset.UtcNow;
@@ -591,6 +591,44 @@ if (args is ["--self-test-operation-recovery"])
         undoOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
     {
         throw new InvalidOperationException("Operation recovery smoke did not recover moved undo state.");
+    }
+
+    string deleteSource = Path.Combine(root, "delete-source.txt");
+    File.WriteAllText(deleteSource, "delete recovery");
+    var deleteService = new SafeDeleteService(new PayloadStoreManager(GetPayloadRoot(root)));
+    SafeDeletePlan deletePlan = deleteService.Preflight(deleteSource);
+    transactions.Upsert(new TransactionRecord(
+        deletePlan.TransactionId,
+        DateTimeOffset.UtcNow,
+        DateTimeOffset.UtcNow,
+        OperationType.Delete,
+        TransactionStatus.Executing,
+        UndoStatus.UnavailableUnsupported,
+        """{"text":"Delete execution recovery"}"""));
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), deletePlan.TransactionId, 1, "MoveToPayload", "Started", deleteSource, null, deletePlan.PayloadPath));
+    File.Move(deleteSource, deletePlan.PayloadPath);
+
+    using var deleteOutput = new StringWriter();
+    int deleteExit = RunStatusMode(root, deleteOutput);
+    TransactionRecord deleteRecovered = transactions.Get(deletePlan.TransactionId)
+        ?? throw new InvalidOperationException("Operation recovery smoke lost delete transaction.");
+    PayloadRecord deletePayload = payloads.ListByTransaction(deletePlan.TransactionId).SingleOrDefault()
+        ?? throw new InvalidOperationException("Operation recovery smoke did not create delete payload metadata.");
+    if (deleteExit != 0 ||
+        deleteRecovered.Status != TransactionStatus.Completed ||
+        deleteRecovered.UndoStatus != UndoStatus.Available ||
+        deletePayload.Status != "Active" ||
+        deleteOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Operation recovery smoke did not recover delete execution state.");
+    }
+
+    TransactionRecord deleteUndone = RunUndo(root, deletePlan.TransactionId);
+    if (deleteUndone.Status != TransactionStatus.Undone ||
+        !File.Exists(deleteSource) ||
+        File.ReadAllText(deleteSource) != "delete recovery")
+    {
+        throw new InvalidOperationException("Operation recovery smoke could not undo recovered delete state.");
     }
 
     Console.WriteLine("SafeOps operation recovery smoke passed.");
@@ -1865,7 +1903,8 @@ static IReadOnlyList<HealthCheckResult> RunHealthCheck(string root, DateTimeOffs
     var transactions = new SqliteTransactionRepository(database);
     var steps = new SqliteTransactionStepRepository(database);
     var items = new SqliteTransactionItemRepository(database);
-    new OperationRecoveryService(transactions, steps, items).RecoverMoveAndRenameTransactions();
+    var payloads = new SqlitePayloadRepository(database);
+    new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions();
     var checker = new SafeOpsHealthChecker(database, healthEvents, transactions, GetPayloadRoot(root));
     return checker.Run(nowUtc);
 }

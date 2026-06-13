@@ -75,6 +75,12 @@ public static class SafeOpsOwnedInputNative
     [DllImport("user32.dll")]
     public static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
+    [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int X, int Y);
+
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+
     [StructLayout(LayoutKind.Sequential)]
     public struct INPUT
     {
@@ -141,6 +147,20 @@ public static class SafeOpsOwnedInputNative
         keybd_event(0x5A, 0, 0, UIntPtr.Zero);
         keybd_event(0x5A, 0, 0x0002, UIntPtr.Zero);
         keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
+    }
+
+    public static void LeftClick(int x, int y)
+    {
+        SetCursorPos(x, y);
+        mouse_event(0x0002, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(0x0004, 0, 0, 0, UIntPtr.Zero);
+    }
+
+    public static void RightClick(int x, int y)
+    {
+        SetCursorPos(x, y);
+        mouse_event(0x0008, 0, 0, 0, UIntPtr.Zero);
+        mouse_event(0x0010, 0, 0, 0, UIntPtr.Zero);
     }
 
     public static bool ForceForegroundWindow(IntPtr hWnd)
@@ -445,6 +465,107 @@ function Invoke-CtrlZReject {
     throw "SafeOps Ctrl+Z dialog did not contain a Reject button."
 }
 
+function Click-ElementCenter {
+    param(
+        [System.Windows.Automation.AutomationElement]$Element,
+        [switch]$RightClick
+    )
+
+    $rect = $Element.Current.BoundingRectangle
+    if ($rect.IsEmpty) {
+        throw "Automation element has an empty bounding rectangle: $($Element.Current.Name)"
+    }
+
+    $x = [int]($rect.Left + ($rect.Width / 2))
+    $y = [int]($rect.Top + ($rect.Height / 2))
+    if ($RightClick) {
+        [SafeOpsOwnedInputNative]::RightClick($x, $y)
+    }
+    else {
+        [SafeOpsOwnedInputNative]::LeftClick($x, $y)
+    }
+}
+
+function Find-DescendantByName {
+    param(
+        [System.Windows.Automation.AutomationElement]$Root,
+        [string]$Name
+    )
+
+    $condition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::NameProperty,
+        $Name)
+    return $Root.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $condition)
+}
+
+function Wait-ForMenuItem {
+    param(
+        [string]$Name,
+        [int]$TimeoutSeconds = 10
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $root = [System.Windows.Automation.AutomationElement]::RootElement
+        $itemCondition = [System.Windows.Automation.OrCondition]::new(
+            [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::MenuItem),
+            [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button))
+        $items = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
+        foreach ($item in $items) {
+            $normalized = ($item.Current.Name -replace '&', '').Trim()
+            if ($normalized -eq $Name) {
+                return $item
+            }
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    return $null
+}
+
+function Invoke-ExplorerContextMenuCommand {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$CommandName,
+        [string]$ItemName
+    )
+
+    $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($ExplorerWindow)
+    if ($windowElement -eq $null) {
+        throw "Could not read Explorer automation window $ExplorerWindow"
+    }
+
+    if ([string]::IsNullOrWhiteSpace($ItemName)) {
+        $target = $windowElement
+    }
+    else {
+        $target = Find-DescendantByName -Root $windowElement -Name $ItemName
+        if ($target -eq $null) {
+            $nameWithoutExtension = [System.IO.Path]::GetFileNameWithoutExtension($ItemName)
+            if (-not [string]::IsNullOrWhiteSpace($nameWithoutExtension) -and $nameWithoutExtension -ne $ItemName) {
+                $target = Find-DescendantByName -Root $windowElement -Name $nameWithoutExtension
+            }
+        }
+
+        if ($target -eq $null) {
+            throw "Could not find Explorer item '$ItemName' for context menu command $CommandName."
+        }
+    }
+
+    Click-ElementCenter -Element $target -RightClick
+    $menuItem = Wait-ForMenuItem -Name $CommandName
+    if ($menuItem -eq $null) {
+        throw "Could not find Explorer context menu item '$CommandName'."
+    }
+
+    Click-ElementCenter -Element $menuItem
+}
+
 function Focus-ExplorerSelection {
     param([string]$Path)
 
@@ -593,10 +714,13 @@ $testRoot = Join-Path $testRootParent ([guid]::NewGuid().ToString("N"))
 $appDataRoot = Join-Path $testRoot "AppData"
 $sourceRoot = Join-Path $testRoot "Source"
 $destinationRoot = Join-Path $testRoot "Destination"
+$contextDestinationRoot = Join-Path $testRoot "ContextDestination"
 $copySource = Join-Path $sourceRoot "copy-source.txt"
 $copyDestination = Join-Path $destinationRoot "copy-source.txt"
 $overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
 $overwriteDestination = Join-Path $destinationRoot "overwrite-source.txt"
+$contextSource = Join-Path $sourceRoot "context-copy-source.txt"
+$contextDestination = Join-Path $contextDestinationRoot "context-copy-source.txt"
 $moveSource = Join-Path $sourceRoot "move-source.txt"
 $moveDestination = Join-Path $destinationRoot "move-source.txt"
 $deleteSource = Join-Path $sourceRoot "delete-source.txt"
@@ -618,11 +742,12 @@ function Write-LiveLog {
 }
 
 try {
-    New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot | Out-Null
+    New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot, $contextDestinationRoot | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
     Set-Content -LiteralPath $copySource -Value "SafeOps live owned input copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "SafeOps live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
+    Set-Content -LiteralPath $contextSource -Value "SafeOps live owned context menu copy validation"
     Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
     Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
     Set-Content -LiteralPath $renameSource -Value "SafeOps live owned input rename validation"
@@ -679,6 +804,29 @@ try {
 
     if ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "SafeOps live owned input overwrite replacement") {
         throw "SafeOps-owned Explorer overwrite did not replace destination content: $overwriteDestination"
+    }
+
+    Write-LiveLog "Proving Explorer context-menu Copy then Paste ownership."
+    $contextSourceWindow = Focus-ExplorerSelection -Path $contextSource
+    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextSourceWindow -CommandName "Copy" -ItemName (Split-Path -Leaf $contextSource)
+    Start-Sleep -Milliseconds 750
+
+    $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
+    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDestinationWindow -CommandName "Paste" -ItemName ""
+    $prompt = Wait-ForSafeOpsPrompt
+    if ($prompt -eq $null) {
+        throw "Explorer context-menu Paste did not show a SafeOps ownership prompt."
+    }
+
+    Invoke-DialogOk -Dialog $prompt
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $contextDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $contextDestination)) {
+        throw "SafeOps-owned Explorer context-menu copy/paste did not create $contextDestination"
     }
 
     Write-LiveLog "Proving Explorer Ctrl+X then Ctrl+V move ownership."
@@ -772,8 +920,8 @@ try {
     }
 
     $undoAvailableCount = ([regex]::Matches($history, "Undo:\s*Available")).Count
-    if ($undoAvailableCount -lt 5) {
-        throw "SafeOps history did not show undo available for all five operations. History: $history"
+    if ($undoAvailableCount -lt 6) {
+        throw "SafeOps history did not show undo available for all six operations. History: $history"
     }
 
     $passed = $true

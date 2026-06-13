@@ -192,7 +192,18 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         }
         if (message == WmRButtonUp && ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused())
         {
-            _contextMenuContext = ExplorerContext.TryReadFocused();
+            _contextMenuContext = null;
+            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    _contextMenuContext = ExplorerContext.TryReadFocused();
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    Trace($"context-menu cache unavailable {ex.GetType().Name}: {ex.Message}");
+                }
+            });
             return CallNextHookEx(_mouseHook, code, wParam, lParam);
         }
 
@@ -426,23 +437,35 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         try
         {
-            AutomationElement element = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
-            ControlType controlType = element.Current.ControlType;
-            if (controlType != ControlType.MenuItem && controlType != ControlType.Button)
+            AutomationElement? element = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
+            for (int depth = 0; element is not null && depth < 6; depth++)
+            {
+                ControlType controlType = element.Current.ControlType;
+                Trace($"command-point controlType={controlType.ProgrammaticName} name={element.Current.Name}");
+                if (controlType == ControlType.MenuItem || controlType == ControlType.Button)
+                {
+                    string name = NormalizeMenuText(element.Current.Name);
+                    Trace($"command-point normalized={name}");
+                    return name switch
+                    {
+                        "copy" => ExplorerContextMenuCommand.Copy,
+                        "cut" => ExplorerContextMenuCommand.Cut,
+                        "paste" => ExplorerContextMenuCommand.Paste,
+                        "delete" => ExplorerContextMenuCommand.Delete,
+                        "rename" => ExplorerContextMenuCommand.Rename,
+                        _ => ExplorerContextMenuCommand.None
+                    };
+                }
+
+                element = TreeWalker.ControlViewWalker.GetParent(element);
+            }
+
+            if (element is null)
             {
                 return ExplorerContextMenuCommand.None;
             }
 
-            string name = NormalizeMenuText(element.Current.Name);
-            return name switch
-            {
-                "copy" => ExplorerContextMenuCommand.Copy,
-                "cut" => ExplorerContextMenuCommand.Cut,
-                "paste" => ExplorerContextMenuCommand.Paste,
-                "delete" => ExplorerContextMenuCommand.Delete,
-                "rename" => ExplorerContextMenuCommand.Rename,
-                _ => ExplorerContextMenuCommand.None
-            };
+            return ExplorerContextMenuCommand.None;
         }
         catch (ElementNotAvailableException)
         {

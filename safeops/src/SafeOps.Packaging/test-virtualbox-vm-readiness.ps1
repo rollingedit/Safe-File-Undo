@@ -65,6 +65,11 @@ $vmState = ($vmInfoLines | Where-Object { $_ -like 'VMState=*' } | Select-Object
 $ostype = ($vmInfoLines | Where-Object { $_ -like 'ostype=*' } | Select-Object -First 1) -replace '^ostype="(.+)"$', '$1'
 $dvdAttachment = ($vmInfoLines | Where-Object { $_ -like '"SATA-1-0"=*' } | Select-Object -First 1) -replace '^"SATA-1-0"="(.+)"$', '$1'
 $cfgFile = ($vmInfoLines | Where-Object { $_ -like 'CfgFile=*' } | Select-Object -First 1) -replace '^CfgFile="(.+)"$', '$1'
+$firmware = ($vmInfoLines | Where-Object { $_ -like 'firmware=*' } | Select-Object -First 1) -replace '^firmware="(.+)"$', '$1'
+$memory = [int](($vmInfoLines | Where-Object { $_ -like 'memory=*' } | Select-Object -First 1) -replace '^memory=(\d+)$', '$1')
+$cpus = [int](($vmInfoLines | Where-Object { $_ -like 'cpus=*' } | Select-Object -First 1) -replace '^cpus=(\d+)$', '$1')
+$boot1 = ($vmInfoLines | Where-Object { $_ -like 'boot1=*' } | Select-Object -First 1) -replace '^boot1="(.+)"$', '$1'
+$boot2 = ($vmInfoLines | Where-Object { $_ -like 'boot2=*' } | Select-Object -First 1) -replace '^boot2="(.+)"$', '$1'
 
 if ($runningVms | Where-Object { $_ -match '^"EasyASR-Win10-v040' }) {
     Write-Host "Other agent VM detected and left untouched: $($runningVms -join ', ')"
@@ -80,6 +85,32 @@ if ($vmState -ne "poweroff") {
 
 if ($ostype -notlike "Windows 11*") {
     throw "Target validation VM must be configured as Windows 11: $VmName is $ostype."
+}
+
+if ($firmware -ne "EFI") {
+    throw "Target validation VM must use EFI firmware for Windows 11 validation: $VmName is $firmware."
+}
+
+if ($memory -lt 4096) {
+    throw "Target validation VM must have at least 4096 MB of memory for Windows 11 validation: $VmName has $memory MB."
+}
+
+if ($cpus -lt 2) {
+    throw "Target validation VM must have at least 2 CPUs for Windows 11 validation: $VmName has $cpus."
+}
+
+if ($boot1 -ne "dvd" -or $boot2 -ne "disk") {
+    throw "Target validation VM must boot DVD before disk for first Windows install: boot1=$boot1 boot2=$boot2."
+}
+
+if ([string]::IsNullOrWhiteSpace($cfgFile) -or -not (Test-Path -LiteralPath $cfgFile)) {
+    throw "Target validation VM config file was not found: $cfgFile"
+}
+
+[xml]$vmConfig = Get-Content -Raw -LiteralPath $cfgFile
+$tpm = $vmConfig.VirtualBox.Machine.Hardware.TrustedPlatformModule
+if ($null -eq $tpm -or $tpm.type -ne "v2_0") {
+    throw "Target validation VM must have TPM 2.0 configured for Windows 11 validation."
 }
 
 if (-not [string]::IsNullOrWhiteSpace($IsoPath)) {
@@ -101,5 +132,9 @@ Write-Host "SafeOps VirtualBox readiness preflight passed."
 Write-Host "VM: $VmName"
 Write-Host "State: $vmState"
 Write-Host "OS type: $ostype"
+Write-Host "Firmware: $firmware"
+Write-Host "Memory: $memory MB"
+Write-Host "CPUs: $cpus"
+Write-Host "TPM: $($tpm.type)"
 Write-Host "Config: $cfgFile"
 Write-Host "Release bundle: $releaseBundlePath"

@@ -194,7 +194,15 @@ Check the isolated VirtualBox validation VM without starting or modifying it:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-virtualbox-vm-readiness.ps1
 ```
 
-The preflight verifies the `Safe File Undo` VM exists, is powered off, is configured as Windows 11, does not conflict with other running VMs, and that the local release ZIP plus checksum exist. Pass `-IsoPath <path-to-windows-iso>` when Windows install media is available.
+The preflight verifies the `Safe File Undo` VM exists, is powered off, is configured as Windows 11, has EFI firmware, at least 4096 MB memory, at least 2 CPUs, DVD-first boot order, TPM 2.0, does not conflict with other running VMs, and that the local release ZIP plus checksum exist. Pass `-IsoPath <path-to-windows-iso>` when Windows install media is available.
+
+If the VM needs to be corrected before installing Windows 11, run the guarded readiness setup:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/set-virtualbox-vm-windows11-readiness.ps1
+```
+
+The readiness setup requires `Safe File Undo` to be powered off, verifies it is the Windows 11 target VM, sets EFI, memory, CPU count, DVD-first boot order, and TPM 2.0, and reports other running VMs without modifying them.
 
 Download Windows 11 x64 ISO install media from Microsoft's official Windows 11 download page:
 

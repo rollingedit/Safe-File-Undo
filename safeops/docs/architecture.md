@@ -20,7 +20,7 @@ The transaction engine is the source of truth for exact undo. Native Explorer un
 - Signed sparse package Explorer validation.
 - Trusted-signed Windows Sandbox release validation, only if a certificate is supplied.
 
-The native shell extension builds as a DLL and exports COM entry points. Developer registration scripts, packaged installer fallback scripts, sparse package generation, and release validation scripts are present. The classic registered Shell verb path is covered by live validation. A directory copy-hook scaffold is registered but currently passes operations through; it does not satisfy the native Explorer operation ownership gate. Trusted sparse package Explorer validation is optional unless a certificate is supplied.
+The native shell extension builds as a DLL and exports COM entry points. Developer registration scripts, packaged installer fallback scripts, sparse package generation, and release validation scripts are present. The classic registered Shell verb path is covered by live validation. A directory copy-hook handoff path can launch SafeOps-owned folder operations, but file-level normal Explorer ownership and live hook acceptance still block the native Explorer operation ownership gate. Trusted sparse package Explorer validation is optional unless a certificate is supplied.
 
 Desktop notification View and Undo routes are covered through the broker/UI path. The Undo route smoke creates a real transaction, launches the desktop with `safeops://undo/<transaction-id>`, runs undo through the desktop broker path, and verifies the transaction reaches `Undo: Undone`.
 

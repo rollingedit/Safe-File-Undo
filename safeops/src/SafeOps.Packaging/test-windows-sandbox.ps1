@@ -95,6 +95,7 @@ try {
 
     Invoke-SafeOps -Arguments @("--self-test-launch")
     Invoke-SafeOps -Arguments @("--self-test-single-instance")
+    Invoke-SafeOps -Arguments @("--self-test-owned-explorer-operation")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-desktop")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-tray-ui")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")

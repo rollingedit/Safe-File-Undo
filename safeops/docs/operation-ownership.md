@@ -13,16 +13,18 @@ Required live coverage:
 - Ordinary Explorer replace or overwrite creates an exact SafeOps transaction.
 - Explorer-focused Ctrl+Z shows the exact action and affected file/folder names for that transaction.
 
-Current scaffold:
+Current implemented subpath:
 
 - `SafeOps.ShellExt` now exposes `ICopyHookW` on the existing shell COM object.
 - Installer and repair scripts register `HKCU\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps`.
-- The hook currently returns `IDYES` and does not collect paths, block operations, or launch SafeOps.
+- The hook writes an operation manifest, launches `SafeOps.exe --own-explorer-operation --manifest <path>`, and returns `IDCANCEL` when the handoff succeeds so Explorer does not perform the folder operation.
+- `SafeOps.App --self-test-owned-explorer-operation` proves manifest-driven folder copy, move, rename, and delete create SafeOps transactions through the existing runners.
 
 Reason this is not enough:
 
 - Shell copy hooks are an approve/veto extension point for folder operations.
 - They do not perform the operation and are not told whether the operation succeeded.
-- They do not cover the whole file-level requirement by themselves.
+- They do not cover the file-level requirement by themselves.
+- Live Explorer validation still needs to prove the registered copy hook cancels Explorer and hands off the folder operation on the real desktop.
 
 Release validation must keep failing until a complete ownership path replaces the pass-through behavior and live Explorer acceptance starts from normal Explorer actions instead of seeded SafeOps transactions.

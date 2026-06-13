@@ -91,6 +91,41 @@ std::wstring CreateManifestPath()
     return directory + L"\\" + guidText + L".txt";
 }
 
+std::wstring ToOperationName(UINT operation)
+{
+    switch (operation)
+    {
+    case FO_COPY:
+        return L"Copy";
+    case FO_MOVE:
+        return L"Move";
+    case FO_DELETE:
+        return L"Delete";
+    case FO_RENAME:
+        return L"Rename";
+    default:
+        return L"";
+    }
+}
+
+void WriteManifestValue(std::wofstream& manifest, const wchar_t* key, const std::wstring& value)
+{
+    manifest << key << L"=";
+    for (wchar_t ch : value)
+    {
+        if (ch == L'\r' || ch == L'\n')
+        {
+            manifest << L' ';
+        }
+        else
+        {
+            manifest << ch;
+        }
+    }
+
+    manifest << L"\n";
+}
+
 std::wstring QuoteArgument(const std::wstring& value)
 {
     std::wstring quoted = L"\"";
@@ -223,6 +258,63 @@ HRESULT LaunchSafeOps(const std::wstring& manifestPath)
     {
         DeleteFileW(manifestPath.c_str());
         return HRESULT_FROM_WIN32(static_cast<DWORD>(reinterpret_cast<INT_PTR>(result)));
+    }
+
+    return S_OK;
+}
+
+HRESULT LaunchSafeOpsOperation(const std::wstring& manifestPath)
+{
+    std::wstring executablePath = ResolveSafeOpsExecutable();
+    if (executablePath.empty())
+    {
+        DeleteFileW(manifestPath.c_str());
+        return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
+    }
+
+    std::wstring parameters = L"--own-explorer-operation --manifest " + QuoteArgument(manifestPath);
+    HINSTANCE result = ShellExecuteW(nullptr, L"open", executablePath.c_str(), parameters.c_str(), nullptr, SW_SHOWNORMAL);
+    if (reinterpret_cast<INT_PTR>(result) <= 32)
+    {
+        DeleteFileW(manifestPath.c_str());
+        return HRESULT_FROM_WIN32(static_cast<DWORD>(reinterpret_cast<INT_PTR>(result)));
+    }
+
+    return S_OK;
+}
+
+HRESULT WriteOperationManifest(UINT operation, LPCWSTR source, LPCWSTR destination, std::wstring& manifestPath)
+{
+    std::wstring operationName = ToOperationName(operation);
+    if (operationName.empty() || source == nullptr || source[0] == L'\0')
+    {
+        return E_NOTIMPL;
+    }
+
+    manifestPath = CreateManifestPath();
+    if (manifestPath.empty())
+    {
+        return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
+    }
+
+    std::wofstream manifest(manifestPath, std::ios::out | std::ios::trunc);
+    if (!manifest.is_open())
+    {
+        return HRESULT_FROM_WIN32(ERROR_CANNOT_MAKE);
+    }
+
+    WriteManifestValue(manifest, L"Kind", L"ExplorerOperation");
+    WriteManifestValue(manifest, L"Operation", operationName);
+    WriteManifestValue(manifest, L"Source", source);
+    if (destination != nullptr && destination[0] != L'\0')
+    {
+        WriteManifestValue(manifest, L"Destination", destination);
+    }
+
+    if (!manifest.good())
+    {
+        manifest.close();
+        return FailManifestWrite(manifestPath, HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
     }
 
     return S_OK;
@@ -361,14 +453,27 @@ public:
 
     IFACEMETHODIMP_(UINT) CopyCallback(
         HWND,
+        UINT operation,
         UINT,
-        UINT,
-        LPCWSTR,
+        LPCWSTR source,
         DWORD,
-        LPCWSTR,
+        LPCWSTR destination,
         DWORD) override
     {
-        return IDYES;
+        std::wstring manifestPath;
+        HRESULT manifestResult = WriteOperationManifest(operation, source, destination, manifestPath);
+        if (FAILED(manifestResult))
+        {
+            return IDYES;
+        }
+
+        HRESULT launchResult = LaunchSafeOpsOperation(manifestPath);
+        if (FAILED(launchResult))
+        {
+            return IDYES;
+        }
+
+        return IDCANCEL;
     }
 
 private:

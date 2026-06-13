@@ -25,7 +25,7 @@ This repository currently contains the SafeOps developer build:
 - Real filesystem implementations for safe delete, move, rename, copy, replace, and folder merge.
 - Developer CLI commands for SafeOps-owned delete, move, copy, replace, rename, and folder-merge operations.
 - Native Explorer command handler, sparse package manifest generation, and developer shell registration tooling.
-- Shell copy-hook scaffold registered for directory operations. It is an approve/pass-through hook today, not the finished operation ownership layer.
+- Shell copy-hook handoff for directory operations with a SafeOps-owned folder operation smoke. File-level normal Explorer ownership is still blocked.
 - Release-named per-user installer fallback plus developer install/uninstall scripts with Explorer, protocol, startup, and shortcut registration.
 - Per-user broker mutex and named-pipe forwarding for coordinated `SafeOps.exe --ui` activations.
 - Notification request contracts, Windows toast delivery, and Undo/View activation routing.

@@ -200,6 +200,7 @@ try {
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-integration-repair }
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-upgrade-guard }
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-single-instance }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-owned-explorer-operation }
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-operation-recovery }
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-retention-sweep }
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-history }

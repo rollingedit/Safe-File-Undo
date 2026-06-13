@@ -202,6 +202,7 @@ try {
 
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-single-instance")
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-owned-explorer-operation")
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-desktop") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-notification-ui") -Environment $instanceEnvironment | Out-Null
@@ -314,6 +315,7 @@ try {
 
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--can-upgrade")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-single-instance")
+    Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-owned-explorer-operation")
     Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-undo-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null

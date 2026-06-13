@@ -88,6 +88,12 @@ if (args is ["--self-test-single-instance"])
     return;
 }
 
+if (args is ["--self-test-owned-explorer-operation"])
+{
+    Environment.ExitCode = RunOwnedExplorerOperationSelfTest(Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--register-application-restart"])
 {
     Environment.ExitCode = RunApplicationRestartRegistration(Console.Out, Console.Error);
@@ -307,6 +313,15 @@ if (args is ["--safe-rename", var renameSource, var newName])
 if (args is ["--safe-folder-merge", var mergeSource, var mergeDestination])
 {
     Environment.ExitCode = RunCliOperation(() => RunSafeFolderMerge(GetLocalAppDataRoot(), mergeSource, mergeDestination), Console.Out, Console.Error);
+    return;
+}
+
+if (args is ["--own-explorer-operation", "--manifest", var operationManifestPath])
+{
+    Environment.ExitCode = RunCliOperation(
+        () => RunOwnedExplorerOperation(GetLocalAppDataRoot(), operationManifestPath),
+        Console.Out,
+        Console.Error);
     return;
 }
 
@@ -1824,6 +1839,191 @@ static TransactionRecord RunSafeDelete(string root, string path)
         steps,
         payloads);
     return runner.Run(path).Transaction;
+}
+
+static TransactionRecord RunOwnedExplorerOperation(string root, string manifestPath)
+{
+    if (!File.Exists(manifestPath))
+    {
+        throw new FileNotFoundException("Explorer operation manifest was not found.", manifestPath);
+    }
+
+    Dictionary<string, string> manifest = ReadKeyValueManifest(manifestPath);
+    if (!manifest.TryGetValue("Kind", out string? kind) ||
+        !string.Equals(kind, "ExplorerOperation", StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException("Explorer operation manifest has an invalid kind.");
+    }
+
+    string operation = RequireManifestValue(manifest, "Operation");
+    string source = RequireManifestValue(manifest, "Source");
+    manifest.TryGetValue("Destination", out string? destination);
+
+    try
+    {
+        return operation switch
+        {
+            "Copy" => RunSafeCopy(root, source, NormalizeExplorerDestination(source, RequireText(destination, "Destination"))),
+            "Move" => RunSafeMove(root, source, NormalizeExplorerDestination(source, RequireText(destination, "Destination"))),
+            "Delete" => RunSafeDelete(root, source),
+            "Rename" => RunSafeRename(root, source, Path.GetFileName(RequireText(destination, "Destination").TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))),
+            _ => throw new NotSupportedException($"Explorer operation is not supported: {operation}")
+        };
+    }
+    finally
+    {
+        TryDeleteManifest(manifestPath);
+    }
+}
+
+static int RunOwnedExplorerOperationSelfTest(TextWriter output, TextWriter error)
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.OwnedExplorerOperationSmoke", Guid.NewGuid().ToString("N"));
+    string dataRoot = Path.Combine(root, "Data");
+
+    try
+    {
+        Directory.CreateDirectory(dataRoot);
+
+        string copySource = Path.Combine(dataRoot, "copy-source");
+        string copyDestinationParent = Path.Combine(dataRoot, "copy-destination-parent");
+        Directory.CreateDirectory(copySource);
+        Directory.CreateDirectory(copyDestinationParent);
+        File.WriteAllText(Path.Combine(copySource, "file.txt"), "copy");
+        TransactionRecord copied = RunOwnedExplorerOperation(root, WriteExplorerOperationManifest(root, "Copy", copySource, copyDestinationParent));
+        string copiedPath = Path.Combine(copyDestinationParent, "copy-source");
+        if (copied.OperationType != OperationType.Copy || !Directory.Exists(copiedPath))
+        {
+            throw new InvalidOperationException("Owned Explorer copy smoke failed.");
+        }
+
+        string moveSource = Path.Combine(dataRoot, "move-source");
+        string moveDestinationParent = Path.Combine(dataRoot, "move-destination-parent");
+        Directory.CreateDirectory(moveSource);
+        Directory.CreateDirectory(moveDestinationParent);
+        TransactionRecord moved = RunOwnedExplorerOperation(root, WriteExplorerOperationManifest(root, "Move", moveSource, moveDestinationParent));
+        string movedPath = Path.Combine(moveDestinationParent, "move-source");
+        if (moved.OperationType != OperationType.Move || Directory.Exists(moveSource) || !Directory.Exists(movedPath))
+        {
+            throw new InvalidOperationException("Owned Explorer move smoke failed.");
+        }
+
+        string renameSource = Path.Combine(dataRoot, "rename-source");
+        string renameDestination = Path.Combine(dataRoot, "rename-destination");
+        Directory.CreateDirectory(renameSource);
+        TransactionRecord renamed = RunOwnedExplorerOperation(root, WriteExplorerOperationManifest(root, "Rename", renameSource, renameDestination));
+        if (renamed.OperationType != OperationType.Rename || Directory.Exists(renameSource) || !Directory.Exists(renameDestination))
+        {
+            throw new InvalidOperationException("Owned Explorer rename smoke failed.");
+        }
+
+        string deleteSource = Path.Combine(dataRoot, "delete-source");
+        Directory.CreateDirectory(deleteSource);
+        TransactionRecord deleted = RunOwnedExplorerOperation(root, WriteExplorerOperationManifest(root, "Delete", deleteSource));
+        if (deleted.OperationType != OperationType.Delete || Directory.Exists(deleteSource))
+        {
+            throw new InvalidOperationException("Owned Explorer delete smoke failed.");
+        }
+
+        output.WriteLine("SafeOps owned Explorer operation smoke passed.");
+        return 0;
+    }
+    catch (Exception ex)
+    {
+        error.WriteLine(ex.Message);
+        return 1;
+    }
+    finally
+    {
+        if (Directory.Exists(root))
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+            }
+            catch
+            {
+            }
+        }
+    }
+}
+
+static string WriteExplorerOperationManifest(string root, string operation, string source, string? destination = null)
+{
+    string manifestPath = Path.Combine(root, $"explorer-operation-{Guid.NewGuid():N}.txt");
+    var lines = new List<string>
+    {
+        "Kind=ExplorerOperation",
+        $"Operation={operation}",
+        $"Source={source}"
+    };
+
+    if (!string.IsNullOrWhiteSpace(destination))
+    {
+        lines.Add($"Destination={destination}");
+    }
+
+    File.WriteAllLines(manifestPath, lines);
+    return manifestPath;
+}
+
+static Dictionary<string, string> ReadKeyValueManifest(string manifestPath)
+{
+    var values = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    foreach (string line in File.ReadAllLines(manifestPath))
+    {
+        int separator = line.IndexOf('=', StringComparison.Ordinal);
+        if (separator <= 0)
+        {
+            continue;
+        }
+
+        values[line[..separator]] = line[(separator + 1)..];
+    }
+
+    return values;
+}
+
+static string RequireManifestValue(IReadOnlyDictionary<string, string> manifest, string name)
+{
+    if (!manifest.TryGetValue(name, out string? value) || string.IsNullOrWhiteSpace(value))
+    {
+        throw new InvalidOperationException($"Explorer operation manifest is missing {name}.");
+    }
+
+    return value;
+}
+
+static string RequireText(string? value, string name)
+{
+    if (string.IsNullOrWhiteSpace(value))
+    {
+        throw new InvalidOperationException($"Explorer operation manifest is missing {name}.");
+    }
+
+    return value;
+}
+
+static string NormalizeExplorerDestination(string source, string destination)
+{
+    string fullDestination = Path.GetFullPath(destination);
+    if (Directory.Exists(fullDestination))
+    {
+        return Path.Combine(fullDestination, Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+    }
+
+    return fullDestination;
+}
+
+static void TryDeleteManifest(string manifestPath)
+{
+    try
+    {
+        File.Delete(manifestPath);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+    {
+    }
 }
 
 static TransactionRecord RunUndo(string root, Guid transactionId)

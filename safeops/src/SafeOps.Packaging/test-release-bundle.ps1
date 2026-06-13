@@ -160,6 +160,11 @@ try {
         throw "Installed SafeOps single-instance smoke failed with exit code $LASTEXITCODE."
     }
 
+    & $safeOpsExe --self-test-owned-explorer-operation
+    if ($LASTEXITCODE -ne 0) {
+        throw "Installed SafeOps owned Explorer operation smoke failed with exit code $LASTEXITCODE."
+    }
+
     Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $safeOpsExe --ui --self-test-desktop-layout }
     if ($LASTEXITCODE -ne 0) {
         throw "Installed SafeOps desktop layout smoke failed with exit code $LASTEXITCODE."

@@ -17,6 +17,33 @@ $signatureTest = Join-Path $repoRoot "safeops\tools\signing\test-signed-artifact
 $liveExplorerClick = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-live-explorer-click.ps1"
 $sandboxTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test-windows-sandbox.ps1"
 
+function Resolve-InputPath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if ([System.IO.Path]::IsPathRooted($Path)) {
+        return $Path
+    }
+
+    return (Join-Path $repoRoot $Path)
+}
+
+function Get-RelativePath {
+    param(
+        [Parameter(Mandatory)]
+        [string]$BasePath,
+
+        [Parameter(Mandatory)]
+        [string]$TargetPath
+    )
+
+    $baseUri = [Uri]((Resolve-Path $BasePath).Path.TrimEnd('\') + '\')
+    $targetUri = [Uri](Resolve-Path $TargetPath).Path
+    return [Uri]::UnescapeDataString($baseUri.MakeRelativeUri($targetUri).ToString()).Replace('/', '\')
+}
+
 function Invoke-Native {
     param(
         [Parameter(Mandatory)]
@@ -29,6 +56,33 @@ function Invoke-Native {
     }
 }
 
+$packageRootFullPath = Resolve-InputPath $PackageRoot
+$packageRootParent = Split-Path -Parent $packageRootFullPath
+$packageRootLeaf = Split-Path -Leaf $packageRootFullPath
+if (-not $packageRootLeaf.StartsWith("SafeOps-", [StringComparison]::OrdinalIgnoreCase)) {
+    throw "PackageRoot folder must be named SafeOps-<runtime> so package-dev.ps1 can rebuild it: $PackageRoot"
+}
+
+$runtime = $packageRootLeaf.Substring("SafeOps-".Length)
+if ([string]::IsNullOrWhiteSpace($runtime)) {
+    throw "PackageRoot folder must include a runtime suffix, for example artifacts\SafeOps-win-x64."
+}
+
+if (-not (Test-Path $packageRootParent)) {
+    New-Item -ItemType Directory -Path $packageRootParent -Force | Out-Null
+}
+
+$outputRoot = Get-RelativePath -BasePath $repoRoot -TargetPath $packageRootParent
+$rebuiltPackageRoot = Join-Path $packageRootParent "SafeOps-$runtime"
+$rebuiltPackageRootFullPath = [System.IO.Path]::GetFullPath($rebuiltPackageRoot)
+$packageRootFullPath = [System.IO.Path]::GetFullPath($packageRootFullPath)
+if (-not [string]::Equals($rebuiltPackageRootFullPath, $packageRootFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "PackageRoot must resolve to the package folder rebuilt by package-dev.ps1: $rebuiltPackageRootFullPath"
+}
+
+$PackageRoot = Get-RelativePath -BasePath $repoRoot -TargetPath $packageRootParent
+$PackageRoot = Join-Path $PackageRoot "SafeOps-$runtime"
+
 if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -and -not [string]::IsNullOrWhiteSpace($CertificatePath)) {
     throw "Use either CertificateThumbprint or CertificatePath, not both."
 }
@@ -39,7 +93,7 @@ if ([string]::IsNullOrWhiteSpace($CertificateThumbprint) -and [string]::IsNullOr
 
 Push-Location $repoRoot
 try {
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript -OutputRoot $outputRoot -Runtime $runtime }
 
     if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint)) {
         Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot $PackageRoot -CertificateThumbprint $CertificateThumbprint }

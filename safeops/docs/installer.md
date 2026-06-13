@@ -60,6 +60,8 @@ powershell -ExecutionPolicy Bypass -File safeops/tools/build/validate-release.ps
 
 The release validator rebuilds the package, signs binaries and the sparse package, validates signatures, installs with sparse package registration, runs live Explorer click validation, launches Windows Sandbox validation, and fails if any release proof is missing.
 
+When overriding `-PackageRoot`, use a folder named `SafeOps-<runtime>` so the validator can rebuild the requested runtime package, for example `artifacts/Release/SafeOps-win-x64`.
+
 Install the packaged per-user fallback after signing binaries:
 
 ```powershell

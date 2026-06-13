@@ -131,7 +131,7 @@ try {
     }
 
     if (-not $SkipSandbox) {
-        Invoke-Native { powershell -ExecutionPolicy Bypass -File $sandboxTest -PackageRoot $PackageRoot -AllowUnsigned -Launch }
+        Invoke-Native { powershell -ExecutionPolicy Bypass -File $sandboxTest -PackageRoot $PackageRoot -AllowUnsigned -RunOwnedInputLive -Launch }
         $resultPath = Join-Path $repoRoot "artifacts\Sandbox\sandbox-result.txt"
         $result = Wait-ForSandboxResult -ResultPath $resultPath
         Write-Host ($result -join [Environment]::NewLine)

@@ -118,7 +118,7 @@ try {
     }
 
     if (-not $SkipSandbox) {
-        Invoke-Native { powershell -ExecutionPolicy Bypass -File $sandboxTest -PackageRoot $PackageRoot -RegisterSparsePackage -Launch }
+        Invoke-Native { powershell -ExecutionPolicy Bypass -File $sandboxTest -PackageRoot $PackageRoot -RegisterSparsePackage -RunOwnedInputLive -Launch }
 
         $resultPath = Join-Path $repoRoot "artifacts\Sandbox\sandbox-result.txt"
         $deadline = (Get-Date).AddMinutes(8)

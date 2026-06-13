@@ -96,6 +96,76 @@ public sealed class SafeReplaceOperationRunnerTests
     }
 
     [Fact]
+    public void Recovery_WhenReplaceFinishedBeforeStepCommit_CompletesTransactionAndPayload()
+    {
+        string root = CreateRoot();
+        string replacement = Path.Combine(root, "replacement.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(replacement, "recover replace");
+        File.WriteAllText(destination, "original replace");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, _) = CreateRunner(root);
+        var replaceService = new SafeReplaceService(new PayloadStoreManager(Path.Combine(root, "payload-root")));
+        SafeCopyPlan plan = replaceService.Preflight(replacement, destination);
+        File.Move(destination, plan.PreservedDestinationPayloadPath!);
+        File.Copy(replacement, destination);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        transactions.Upsert(new TransactionRecord(
+            plan.TransactionId,
+            now,
+            now,
+            OperationType.Replace,
+            TransactionStatus.Executing,
+            UndoStatus.UnavailableUnsupported,
+            """{"text":"Replace recovery"}"""));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), plan.TransactionId, 1, "PreserveDestination", "Started", destination, null, plan.PreservedDestinationPayloadPath));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), plan.TransactionId, 2, "Replace", "Started", replacement, destination, null));
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Completed, recovered.Status);
+        Assert.Equal(UndoStatus.Available, recovered.UndoStatus);
+        Assert.All(steps.List(plan.TransactionId), step => Assert.Equal("Completed", step.Status));
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(plan.TransactionId));
+        Assert.Equal("Active", payload.Status);
+        TransactionItemRecord item = Assert.Single(items.List(plan.TransactionId));
+        Assert.True(item.DestinationExistedBefore);
+        Assert.Equal(payload.Path, item.PayloadPath);
+
+        var runner = new SafeReplaceOperationRunner(replaceService, transactions, steps, payloads, items);
+        TransactionRecord undone = runner.Undo(plan);
+
+        Assert.Equal(TransactionStatus.Undone, undone.Status);
+        Assert.Equal("original replace", File.ReadAllText(destination));
+    }
+
+    [Fact]
+    public void Recovery_WhenReplaceUndoFinishedBeforeStepCommit_CompletesUndoTransaction()
+    {
+        string root = CreateRoot();
+        string replacement = Path.Combine(root, "replacement.txt");
+        string destination = Path.Combine(root, "destination.txt");
+        File.WriteAllText(replacement, "recover replace undo");
+        File.WriteAllText(destination, "original replace undo");
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, SafeReplaceOperationRunner runner) = CreateRunner(root);
+        SafeReplaceOperationResult result = runner.Run(replacement, destination);
+        PayloadRecord payload = Assert.Single(payloads.ListByTransaction(result.Transaction.Id));
+        TransactionRecord undoPlanning = TransactionStateMachine.Transition(result.Transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoPlanning);
+        TransactionRecord undoing = TransactionStateMachine.Transition(undoPlanning, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+        transactions.Upsert(undoing);
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), result.Transaction.Id, 3, "UndoReplace", "Started", destination, result.Plan.PreservedDestinationPayloadPath, result.Plan.PreservedDestinationPayloadPath));
+        File.Delete(destination);
+        File.Move(result.Plan.PreservedDestinationPayloadPath!, destination);
+
+        TransactionRecord recovered = Assert.Single(new OperationRecoveryService(transactions, steps, items, payloads).RecoverInterruptedTransactions());
+
+        Assert.Equal(TransactionStatus.Undone, recovered.Status);
+        Assert.Equal(UndoStatus.Undone, recovered.UndoStatus);
+        Assert.Equal("Restored", payloads.Get(payload.Id)?.Status);
+        Assert.Equal("original replace undo", File.ReadAllText(destination));
+    }
+
+    [Fact]
     public void Run_WhenPayloadQuotaWouldBeExceeded_MarksNonReversibleAndDoesNotReplace()
     {
         string root = CreateRoot();

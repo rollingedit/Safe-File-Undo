@@ -43,6 +43,7 @@ public sealed class OperationRecoveryService
                 OperationType.Copy => RecoverCopyTransaction(transaction),
                 OperationType.Delete => RecoverDeleteTransaction(transaction),
                 OperationType.Move or OperationType.Rename => RecoverMoveLikeTransaction(transaction),
+                OperationType.Replace => RecoverReplaceTransaction(transaction),
                 _ => null
             };
 
@@ -176,9 +177,19 @@ public sealed class OperationRecoveryService
         TransactionStepRecord step,
         IReadOnlyList<TransactionStepRecord> storedSteps)
     {
-        if (storedSteps.Any(stored => stored.StepType == "PreserveDestination") ||
-            string.IsNullOrWhiteSpace(step.FromPath) ||
+        if (string.IsNullOrWhiteSpace(step.FromPath) ||
             string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            return null;
+        }
+
+        TransactionStepRecord? preserveStep = storedSteps.FirstOrDefault(stored => stored.StepType == "PreserveDestination");
+        if (preserveStep is not null && _payloads is null)
+        {
+            return null;
+        }
+
+        if (preserveStep is not null && string.IsNullOrWhiteSpace(preserveStep.PayloadPath))
         {
             return null;
         }
@@ -189,15 +200,37 @@ public sealed class OperationRecoveryService
             return null;
         }
 
+        if (preserveStep is not null &&
+            !File.Exists(preserveStep.PayloadPath!) &&
+            !Directory.Exists(preserveStep.PayloadPath!))
+        {
+            return null;
+        }
+
+        if (preserveStep is not null)
+        {
+            _steps.UpdateStatus(preserveStep.Id, "Completed");
+            UpsertActivePayload(transaction.Id, preserveStep.PayloadPath!);
+        }
+
         _steps.UpdateStatus(step.Id, "Completed");
-        AddCopyItem(transaction.Id, step.FromPath, step.ToPath, destinationExistedBefore: false, payloadPath: null);
+        AddCopyItem(
+            transaction.Id,
+            step.FromPath,
+            step.ToPath,
+            destinationExistedBefore: preserveStep is not null,
+            payloadPath: preserveStep?.PayloadPath);
         return CompleteRecoveredTransaction(transaction, TransactionStatus.Completed);
     }
 
     private TransactionRecord? RecoverCompletedCopyUndo(TransactionRecord transaction, TransactionStepRecord step)
     {
-        if (!string.IsNullOrWhiteSpace(step.PayloadPath) ||
-            string.IsNullOrWhiteSpace(step.FromPath) ||
+        if (!string.IsNullOrWhiteSpace(step.PayloadPath))
+        {
+            return RecoverCompletedPayloadBackedUndo(transaction, step);
+        }
+
+        if (string.IsNullOrWhiteSpace(step.FromPath) ||
             File.Exists(step.FromPath) ||
             Directory.Exists(step.FromPath))
         {
@@ -205,6 +238,77 @@ public sealed class OperationRecoveryService
         }
 
         _steps.UpdateStatus(step.Id, "Completed");
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Undone);
+    }
+
+    private TransactionRecord? RecoverReplaceTransaction(TransactionRecord transaction)
+    {
+        if (_payloads is null)
+        {
+            return null;
+        }
+
+        IReadOnlyList<TransactionStepRecord> storedSteps = _steps.List(transaction.Id);
+        TransactionStepRecord? startedStep = storedSteps.LastOrDefault(step => step.Status == "Started");
+        if (startedStep is null)
+        {
+            return null;
+        }
+
+        return startedStep.StepType switch
+        {
+            "Replace" => RecoverCompletedReplaceExecution(transaction, startedStep, storedSteps),
+            "UndoReplace" => RecoverCompletedPayloadBackedUndo(transaction, startedStep),
+            _ => null
+        };
+    }
+
+    private TransactionRecord? RecoverCompletedReplaceExecution(
+        TransactionRecord transaction,
+        TransactionStepRecord step,
+        IReadOnlyList<TransactionStepRecord> storedSteps)
+    {
+        TransactionStepRecord? preserveStep = storedSteps.FirstOrDefault(stored => stored.StepType == "PreserveDestination");
+        if (preserveStep is null ||
+            string.IsNullOrWhiteSpace(preserveStep.PayloadPath) ||
+            string.IsNullOrWhiteSpace(step.FromPath) ||
+            string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            return null;
+        }
+
+        if ((!File.Exists(step.FromPath) && !Directory.Exists(step.FromPath)) ||
+            (!File.Exists(step.ToPath) && !Directory.Exists(step.ToPath)) ||
+            (!File.Exists(preserveStep.PayloadPath) && !Directory.Exists(preserveStep.PayloadPath)))
+        {
+            return null;
+        }
+
+        _steps.UpdateStatus(preserveStep.Id, "Completed");
+        UpsertActivePayload(transaction.Id, preserveStep.PayloadPath);
+        _steps.UpdateStatus(step.Id, "Completed");
+        AddCopyItem(transaction.Id, step.FromPath, step.ToPath, destinationExistedBefore: true, payloadPath: preserveStep.PayloadPath);
+        return CompleteRecoveredTransaction(transaction, TransactionStatus.Completed);
+    }
+
+    private TransactionRecord? RecoverCompletedPayloadBackedUndo(TransactionRecord transaction, TransactionStepRecord step)
+    {
+        if (_payloads is null ||
+            string.IsNullOrWhiteSpace(step.PayloadPath) ||
+            string.IsNullOrWhiteSpace(step.FromPath) ||
+            File.Exists(step.PayloadPath) ||
+            Directory.Exists(step.PayloadPath) ||
+            (!File.Exists(step.FromPath) && !Directory.Exists(step.FromPath)))
+        {
+            return null;
+        }
+
+        _steps.UpdateStatus(step.Id, "Completed");
+        foreach (PayloadRecord payload in _payloads.ListByTransaction(transaction.Id))
+        {
+            _payloads.UpdateStatus(payload.Id, "Restored");
+        }
+
         return CompleteRecoveredTransaction(transaction, TransactionStatus.Undone);
     }
 

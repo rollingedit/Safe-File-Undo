@@ -667,6 +667,44 @@ if (args is ["--self-test-operation-recovery"])
         throw new InvalidOperationException("Operation recovery smoke could not undo recovered copy state.");
     }
 
+    string recoveryReplacement = Path.Combine(root, "replacement.txt");
+    string recoveryReplaceDestination = Path.Combine(root, "replace-destination.txt");
+    File.WriteAllText(recoveryReplacement, "replace recovery new");
+    File.WriteAllText(recoveryReplaceDestination, "replace recovery original");
+    var replaceService = new SafeReplaceService(new PayloadStoreManager(GetPayloadRoot(root)));
+    SafeCopyPlan replacePlan = replaceService.Preflight(recoveryReplacement, recoveryReplaceDestination);
+    transactions.Upsert(new TransactionRecord(
+        replacePlan.TransactionId,
+        DateTimeOffset.UtcNow,
+        DateTimeOffset.UtcNow,
+        OperationType.Replace,
+        TransactionStatus.Executing,
+        UndoStatus.UnavailableUnsupported,
+        """{"text":"Replace execution recovery"}"""));
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), replacePlan.TransactionId, 1, "PreserveDestination", "Started", recoveryReplaceDestination, null, replacePlan.PreservedDestinationPayloadPath));
+    steps.Add(new TransactionStepRecord(Guid.NewGuid(), replacePlan.TransactionId, 2, "Replace", "Started", recoveryReplacement, recoveryReplaceDestination, null));
+    File.Move(recoveryReplaceDestination, replacePlan.PreservedDestinationPayloadPath!);
+    File.Copy(recoveryReplacement, recoveryReplaceDestination);
+
+    using var replaceOutput = new StringWriter();
+    int replaceExit = RunStatusMode(root, replaceOutput);
+    TransactionRecord replaceRecovered = transactions.Get(replacePlan.TransactionId)
+        ?? throw new InvalidOperationException("Operation recovery smoke lost replace transaction.");
+    if (replaceExit != 0 ||
+        replaceRecovered.Status != TransactionStatus.Completed ||
+        replaceRecovered.UndoStatus != UndoStatus.Available ||
+        replaceOutput.ToString().Contains("need recovery review", StringComparison.OrdinalIgnoreCase))
+    {
+        throw new InvalidOperationException("Operation recovery smoke did not recover replace execution state.");
+    }
+
+    TransactionRecord replaceUndone = RunUndo(root, replacePlan.TransactionId);
+    if (replaceUndone.Status != TransactionStatus.Undone ||
+        File.ReadAllText(recoveryReplaceDestination) != "replace recovery original")
+    {
+        throw new InvalidOperationException("Operation recovery smoke could not undo recovered replace state.");
+    }
+
     Console.WriteLine("SafeOps operation recovery smoke passed.");
     Console.WriteLine(root);
     return;

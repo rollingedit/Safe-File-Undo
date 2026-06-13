@@ -11,6 +11,33 @@ $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $packagePath = Join-Path $repoRoot $PackageRoot
 $checksumsPath = Join-Path $repoRoot "artifacts\SHA256SUMS.txt"
 $symbolsPath = Join-Path $repoRoot "artifacts\SafeOps-win-x64-symbols.zip"
+$manifestPath = Join-Path $packagePath "PACKAGE_MANIFEST.json"
+
+function Write-Checksums {
+    param(
+        [Parameter(Mandatory)]
+        [string]$PackagePath,
+
+        [Parameter(Mandatory)]
+        [string]$SymbolsPath,
+
+        [Parameter(Mandatory)]
+        [string]$Destination
+    )
+
+    $files = @(
+        Get-ChildItem -Path $PackagePath -File -Recurse
+        Get-Item -LiteralPath $SymbolsPath
+    ) | Sort-Object FullName
+
+    $lines = foreach ($file in $files) {
+        $hash = Get-FileHash -Algorithm SHA256 -LiteralPath $file.FullName
+        $relative = Resolve-Path -Relative $file.FullName
+        "$($hash.Hash.ToLowerInvariant())  $relative"
+    }
+
+    Set-Content -Path $Destination -Value $lines
+}
 
 if (-not (Test-Path $packagePath)) {
     throw "Package root was not found: $packagePath. Run safeops/src/SafeOps.Packaging/package-dev.ps1 first."
@@ -22,6 +49,10 @@ if (-not (Test-Path $checksumsPath)) {
 
 if (-not (Test-Path $symbolsPath)) {
     throw "Symbols archive was not found: $symbolsPath."
+}
+
+if (-not (Test-Path $manifestPath)) {
+    throw "Package manifest was not found: $manifestPath."
 }
 
 $signTargets = Get-ChildItem -Path $packagePath -File -Recurse |
@@ -59,4 +90,14 @@ foreach ($target in $signTargets) {
     }
 }
 
+$manifest = Get-Content -Raw -Path $manifestPath | ConvertFrom-Json
+$manifest.signed = $true
+$manifest | Add-Member -NotePropertyName "signedAtUtc" -NotePropertyValue ((Get-Date).ToUniversalTime().ToString("O")) -Force
+$manifest | Add-Member -NotePropertyName "certificateThumbprint" -NotePropertyValue $CertificateThumbprint -Force
+$manifest | ConvertTo-Json -Depth 4 | Set-Content -Path $manifestPath
+
+Write-Checksums -PackagePath $packagePath -SymbolsPath $symbolsPath -Destination $checksumsPath
+
 Write-Host "Signed $($signTargets.Count) binaries."
+Write-Host "Updated package manifest: $manifestPath"
+Write-Host "Updated checksums: $checksumsPath"

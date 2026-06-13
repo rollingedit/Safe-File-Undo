@@ -78,6 +78,23 @@ internal static class WindowsToastShortcut
 
     public static string Ensure(string appUserModelId, string executablePath)
     {
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            try
+            {
+                return EnsureOnce(appUserModelId, executablePath);
+            }
+            catch (Exception ex) when (IsSharingViolation(ex) && attempt < 5)
+            {
+                Thread.Sleep(TimeSpan.FromMilliseconds(150 * attempt));
+            }
+        }
+
+        return EnsureOnce(appUserModelId, executablePath);
+    }
+
+    private static string EnsureOnce(string appUserModelId, string executablePath)
+    {
         string programs = Environment.GetFolderPath(Environment.SpecialFolder.StartMenu);
         string shortcutPath = Path.Combine(programs, "Programs", "SafeOps.lnk");
         Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath)!);
@@ -109,6 +126,12 @@ internal static class WindowsToastShortcut
         }
 
         return shortcutPath;
+    }
+
+    private static bool IsSharingViolation(Exception exception)
+    {
+        const int SharingViolation = unchecked((int)0x80070020);
+        return exception.HResult == SharingViolation;
     }
 
     [ComImport]

@@ -105,7 +105,7 @@ Sign with a certificate thumbprint:
 powershell -ExecutionPolicy Bypass -File safeops/tools/signing/sign-artifacts.ps1 -CertificateThumbprint <thumbprint>
 ```
 
-Production release must use real code signing. The check-only mode does not make artifacts shippable.
+After signing, the script marks `PACKAGE_MANIFEST.json` as signed and regenerates `artifacts/SHA256SUMS.txt` against the signed files. Production release must use real code signing. The check-only mode does not make artifacts shippable.
 
 ## Windows Sandbox Verification
 

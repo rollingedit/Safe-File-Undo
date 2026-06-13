@@ -15,7 +15,7 @@ if (-not (Test-Path $SafeOpsExe)) {
 }
 
 $safeOpsExePath = (Resolve-Path $SafeOpsExe).Path
-$startupCommand = "`"$safeOpsExePath`" --tray-background"
+$startupCommand = "`"$safeOpsExePath`" --ui --tray-ui"
 
 New-Item -ItemType Directory -Path $RegistryRoot -Force | Out-Null
 New-ItemProperty -Path $RegistryRoot -Name "SafeOps" -Value $startupCommand -PropertyType String -Force | Out-Null

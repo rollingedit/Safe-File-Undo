@@ -110,6 +110,7 @@ try {
 
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-desktop")
+    Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
     $desktopActivationManifest = Join-Path $testRoot "desktop-explorer-selection.txt"
     Set-Content -Path $desktopActivationManifest -Value @("C:\Temp\desktop-ui.txt")
@@ -139,7 +140,7 @@ try {
     Assert-RegistryValue -Path (Join-Path $protocolRoot "DefaultIcon") -Name "(default)" -Expected "`"$installedExe`",0"
     Assert-RegistryValue -Path (Join-Path $protocolRoot "shell\open\command") -Name "(default)" -Expected "`"$installedExe`" --handle-notification `"%1`""
 
-    Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedExe`" --tray-background"
+    Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedExe`" --ui --tray-ui"
 
     & $uninstallScript `
         -InstallRoot $installRoot `

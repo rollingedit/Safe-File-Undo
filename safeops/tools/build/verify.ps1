@@ -78,7 +78,10 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\App.xaml.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\MainWindow.xaml"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\MainWindow.xaml.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOpsWorkspace.cs"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\TrayStatusController.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Notifications\SafeOpsNotificationFactory.cs")
     )
 
@@ -195,6 +198,7 @@ try {
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
     Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
     Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-desktop }
+    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }

@@ -25,12 +25,12 @@ This repository currently contains the managed foundation:
 - Native Explorer command handler and developer shell registration tooling.
 - Developer package install/uninstall scripts with per-user Explorer and startup registration.
 - Notification request contracts for operation completion, Undo, and View actions.
-- WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, and repair surfaces.
+- WPF desktop UI fallback with status, operation chooser/preview, history, transaction detail, settings, storage, repair, and tray/status surfaces.
 - Documented Windows 11 x64, .NET, SQLite, C++20, and UI platform constraints.
 - Tests covering core state, storage, and real temp-directory filesystem operations.
 - A developer smoke command for real file-operation execution.
 
-The final signed installer, production signing, rich tray UI, live Explorer validation, asynchronous progress UI, and Windows Sandbox release validation are not complete yet.
+The final signed installer, production signing, live Explorer validation, and Windows Sandbox release validation are not complete yet.
 
 ## Build and Test
 

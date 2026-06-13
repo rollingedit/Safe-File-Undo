@@ -8,6 +8,12 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using Microsoft.Win32;
 using SafeOps.Core;
+using Win32OpenFileDialog = Microsoft.Win32.OpenFileDialog;
+using WpfBrushes = System.Windows.Media.Brushes;
+using WpfClipboard = System.Windows.Clipboard;
+using WpfColor = System.Windows.Media.Color;
+using WpfMessageBox = System.Windows.MessageBox;
+using WpfSystemColors = System.Windows.SystemColors;
 
 namespace SafeOps.Desktop;
 
@@ -83,7 +89,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        MessageBoxResult confirmation = MessageBox.Show(
+        MessageBoxResult confirmation = WpfMessageBox.Show(
             this,
             "Run this SafeOps operation now?",
             "SafeOps",
@@ -122,7 +128,7 @@ public partial class MainWindow : Window
     {
         if (!string.IsNullOrWhiteSpace(PreviewText.Text))
         {
-            Clipboard.SetText(PreviewText.Text);
+            WpfClipboard.SetText(PreviewText.Text);
         }
     }
 
@@ -138,7 +144,7 @@ public partial class MainWindow : Window
     {
         if (!string.IsNullOrWhiteSpace(TransactionDetailText.Text))
         {
-            Clipboard.SetText(TransactionDetailText.Text);
+            WpfClipboard.SetText(TransactionDetailText.Text);
         }
     }
 
@@ -150,7 +156,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        MessageBoxResult confirmation = MessageBox.Show(
+        MessageBoxResult confirmation = WpfMessageBox.Show(
             this,
             $"Undo transaction {row.Id:D}?",
             "SafeOps",
@@ -277,7 +283,7 @@ public partial class MainWindow : Window
 
     private static string? PickPath()
     {
-        var dialog = new OpenFileDialog
+        var dialog = new Win32OpenFileDialog
         {
             CheckFileExists = false,
             CheckPathExists = false,
@@ -302,20 +308,20 @@ public partial class MainWindow : Window
         switch (selectedIndex)
         {
             case 1:
-                Background = Brushes.White;
-                Foreground = Brushes.Black;
+                Background = WpfBrushes.White;
+                Foreground = WpfBrushes.Black;
                 break;
             case 2:
-                Background = new SolidColorBrush(Color.FromRgb(31, 35, 39));
-                Foreground = Brushes.WhiteSmoke;
+                Background = new SolidColorBrush(WpfColor.FromRgb(31, 35, 39));
+                Foreground = WpfBrushes.WhiteSmoke;
                 break;
             case 3:
-                Background = SystemColors.WindowBrush;
-                Foreground = SystemColors.WindowTextBrush;
+                Background = WpfSystemColors.WindowBrush;
+                Foreground = WpfSystemColors.WindowTextBrush;
                 break;
             default:
-                Background = SystemColors.ControlBrush;
-                Foreground = SystemColors.ControlTextBrush;
+                Background = WpfSystemColors.ControlBrush;
+                Foreground = WpfSystemColors.ControlTextBrush;
                 break;
         }
     }

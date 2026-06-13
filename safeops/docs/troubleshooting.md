@@ -69,8 +69,8 @@ Check the one-shot developer status mode:
 artifacts/SafeOps-win-x64/SafeOps.exe --tray
 ```
 
-Startup registration runs the background status mode:
+Startup registration runs the desktop tray/status UI:
 
 ```powershell
-artifacts/SafeOps-win-x64/SafeOps.exe --tray-background
+artifacts/SafeOps-win-x64/SafeOps.exe --ui --tray-ui
 ```

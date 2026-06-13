@@ -171,7 +171,7 @@ function Write-PackageManifest {
         desktopEntryPoint = "SafeOps.Desktop.exe"
         shellExtension = "SafeOps.ShellExt.dll"
         notificationProtocol = "safeops"
-        startupCommand = "SafeOps.exe --tray-background"
+        startupCommand = "SafeOps.exe --ui --tray-ui"
         signed = $false
         requiredFiles = $RequiredFiles
     }

@@ -121,4 +121,4 @@ Launch the generated Sandbox run when release validation is ready:
 powershell -ExecutionPolicy Bypass -File safeops/src/SafeOps.Packaging/test-windows-sandbox.ps1 -PackageRoot artifacts/SafeOps-win-x64 -Launch
 ```
 
-The Sandbox run writes its result to `artifacts/Sandbox/sandbox-result.txt`.
+The Sandbox run uses the packaged installer fallback with `-AllowUnsigned` for local validation and writes its result to `artifacts/Sandbox/sandbox-result.txt`.

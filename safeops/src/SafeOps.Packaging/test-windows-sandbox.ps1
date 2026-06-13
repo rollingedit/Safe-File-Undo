@@ -47,7 +47,7 @@ function Invoke-SafeOps {
 
 try {
     "SafeOps Windows Sandbox verification started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
-    & (Join-Path $packageRoot "tools\install-dev.ps1") -PackageRoot $packageRoot -InstallRoot $installRoot
+    & (Join-Path $packageRoot "tools\install.ps1") -PackageRoot $packageRoot -InstallRoot $installRoot -AllowUnsigned
     "Installed" | Add-Content -Path $resultPath
 
     Invoke-SafeOps -Arguments @("--self-test-launch")
@@ -61,7 +61,7 @@ try {
         throw "Desktop Explorer activation manifest was not consumed inside Windows Sandbox."
     }
 
-    & (Join-Path $packageRoot "tools\uninstall-dev.ps1") -InstallRoot $installRoot
+    & (Join-Path $packageRoot "tools\uninstall.ps1") -InstallRoot $installRoot
     if (Test-Path $installRoot) {
         throw "Uninstall left install root behind inside Windows Sandbox: $installRoot"
     }

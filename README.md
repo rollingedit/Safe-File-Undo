@@ -38,6 +38,8 @@ The trusted-signing release gate is optional unless a certificate is supplied. T
 
 ## Build and Test
 
+Requires .NET SDK `10.0.301` or a compatible .NET 10 feature-band SDK. The build scripts also check `%LOCALAPPDATA%\Microsoft\dotnet10\dotnet.exe` and `SAFEOPS_DOTNET_EXE` when the SDK is not on `PATH`.
+
 ```powershell
 dotnet build safeops/SafeOps.sln
 dotnet test safeops/SafeOps.sln --no-build

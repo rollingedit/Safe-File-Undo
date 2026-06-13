@@ -12,12 +12,16 @@ $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
 $desktopProject = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOps.Desktop.csproj"
 $shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellExt.vcxproj"
 $sparsePackageScript = Join-Path $PSScriptRoot "build-sparse-package.ps1"
+$dotNetSdkResolver = Join-Path $repoRoot "safeops\tools\build\resolve-dotnet-sdk.ps1"
 $outputRootPath = Join-Path $repoRoot $OutputRoot
 $publishRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
 $releaseNotesPath = Join-Path $publishRoot "RELEASE_NOTES.txt"
 $packageManifestPath = Join-Path $publishRoot "PACKAGE_MANIFEST.json"
 $symbolsArchivePath = Join-Path $outputRootPath "SafeOps-$Runtime-symbols.zip"
+
+. $dotNetSdkResolver
+$dotnet = Initialize-SafeOpsDotNetSdk -RepoRoot $repoRoot
 
 function Invoke-Native {
     param(
@@ -199,8 +203,8 @@ New-Item -ItemType Directory -Path $publishRoot -Force | Out-Null
 
 Push-Location $repoRoot
 try {
-    Invoke-Native { dotnet publish $appProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
-    Invoke-Native { dotnet publish $desktopProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
+    Invoke-Native { & $dotnet publish $appProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
+    Invoke-Native { & $dotnet publish $desktopProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
     $publishedAppHost = Join-Path $publishRoot "SafeOps.App.exe"
     $publishedDesktopHost = Join-Path $publishRoot "SafeOps.Desktop.exe"
     if (-not (Test-Path $publishedAppHost)) {

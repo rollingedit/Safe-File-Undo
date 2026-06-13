@@ -6,6 +6,8 @@ Windows 10 22H2 is supported as a compatibility target only when the required Ex
 
 Managed projects use .NET 10 LTS in this repository. Windows app, desktop, and notification surfaces target `net10.0-windows10.0.19041.0` for Windows UI and local toast APIs; platform-neutral libraries target `net10.0`. The release track is .NET 10 LTS.
 
+The repository pins SDK `10.0.301` in `global.json`. Build scripts resolve that SDK from `PATH`, `%LOCALAPPDATA%\Microsoft\dotnet10\dotnet.exe`, `%LOCALAPPDATA%\Microsoft\dotnet\dotnet.exe`, or `SAFEOPS_DOTNET_EXE`.
+
 The preferred app UI stack is WinUI 3 with the Windows App SDK stable channel when that toolchain is available. This repository currently includes `SafeOps.Desktop`, a WPF desktop fallback that builds with the installed Windows desktop SDK, and `SafeOps.App`, the broker/CLI entrypoint that can launch it with `--ui`.
 
 Persistent state uses SQLite with explicit schema migrations in `SafeOps.Storage`.

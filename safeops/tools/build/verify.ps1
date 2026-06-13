@@ -27,6 +27,9 @@ $virtualBoxReleaseTest = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\test
 $virtualBoxInstallMediaScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-install-media.ps1"
 $virtualBoxWindows11ReadinessScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\set-virtualbox-vm-windows11-readiness.ps1"
 $virtualBoxWindows11InstallScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\start-virtualbox-vm-windows11-install.ps1"
+$dotNetSdkResolver = Join-Path $repoRoot "safeops\tools\build\resolve-dotnet-sdk.ps1"
+. $dotNetSdkResolver
+$dotnet = Initialize-SafeOpsDotNetSdk -RepoRoot $repoRoot
 
 function Get-VsInstallationPath {
     $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
@@ -163,8 +166,8 @@ Push-Location $repoRoot
 try {
     Assert-NoProhibitedUndoLanguage
     Assert-PlatformStack
-    Invoke-Native { dotnet build $solution }
-    Invoke-Native { dotnet test $solution --no-build }
+    Invoke-Native { & $dotnet build $solution }
+    Invoke-Native { & $dotnet test $solution --no-build }
 
     Invoke-Native { & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=$Platform /m }
 
@@ -179,41 +182,41 @@ try {
 
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $shellRegistrationTest -Configuration $Configuration -Platform $Platform }
 
-    Invoke-Native { dotnet run --project $appProject --no-build -- --repair }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --health }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-launch }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-tray }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-tray-background }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-explorer-chooser }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-notification-actions }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-toast }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-application-restart }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-application-recovery }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-integration-repair }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-upgrade-guard }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-single-instance }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-operation-recovery }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-retention-sweep }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-history }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-operations }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-failure }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-preview }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-delete }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-move-rename }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-copy-replace }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-cli-undo-folder-merge }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-file-ops }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-delete }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-move }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-copy }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-replace }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
-    Invoke-Native { dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
-    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-desktop }
-    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-desktop-layout }
-    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
-    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-notification-ui }
-    Invoke-Native { dotnet run --project $desktopProject --no-build -- --self-test-notification-undo-ui }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --repair }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --health }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-launch }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-tray }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-tray-background }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-explorer-chooser }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-notification-actions }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-toast }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-application-restart }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-application-recovery }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-integration-repair }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-upgrade-guard }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-single-instance }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-operation-recovery }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-retention-sweep }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-history }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-cli-operations }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-cli-failure }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-preview }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-cli-undo-delete }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-cli-undo-move-rename }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-cli-undo-copy-replace }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-cli-undo-folder-merge }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-file-ops }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-delete }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-move }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-copy }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-replace }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
+    Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
+    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-desktop }
+    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-desktop-layout }
+    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
+    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-ui }
+    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-undo-ui }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }
@@ -260,7 +263,7 @@ try {
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")
     try {
         Set-Content -Path $manifest -Value @("C:\Temp\a.txt", "C:\Temp\b.txt")
-        Invoke-Native { dotnet run --project $appProject --no-build -- --from-explorer --manifest $manifest }
+        Invoke-Native { & $dotnet run --project $appProject --no-build -- --from-explorer --manifest $manifest }
         if (Test-Path $manifest) {
             throw "SafeOps Explorer activation did not remove the consumed manifest: $manifest"
         }

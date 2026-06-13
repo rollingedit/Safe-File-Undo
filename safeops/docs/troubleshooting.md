@@ -4,6 +4,8 @@ This document will cover missing Explorer integration, startup disabled by Windo
 
 ## Developer Checks
 
+The repository requires .NET SDK `10.0.301` or a compatible .NET 10 feature-band SDK. If `dotnet` cannot resolve the SDK from `global.json`, install .NET 10, add it to `PATH`, or set `SAFEOPS_DOTNET_EXE` to the full path of `dotnet.exe`. The build scripts also check `%LOCALAPPDATA%\Microsoft\dotnet10\dotnet.exe`.
+
 Run:
 
 ```powershell

@@ -61,7 +61,7 @@ public partial class MainWindow : Window
         PreviewText.Text = FormatBrokerResult(result);
     }
 
-    private void RunOperationButton_Click(object sender, RoutedEventArgs e)
+    private async void RunOperationButton_Click(object sender, RoutedEventArgs e)
     {
         string[] arguments = BuildBrokerArguments(preview: false);
         if (arguments.Length == 0)
@@ -82,7 +82,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        BrokerResult result = _workspace.RunBroker(arguments);
+        BrokerResult result = await RunBrokerWithProgressAsync(arguments, "Running SafeOps operation", "SafeOps is executing the selected operation.");
         PreviewText.Text = FormatBrokerResult(result);
         RefreshAll();
     }
@@ -129,7 +129,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UndoSelectedButton_Click(object sender, RoutedEventArgs e)
+    private async void UndoSelectedButton_Click(object sender, RoutedEventArgs e)
     {
         if (HistoryList.SelectedItem is not TransactionRow row)
         {
@@ -149,7 +149,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        BrokerResult result = _workspace.RunBroker(["--undo", row.Id.ToString("D")]);
+        BrokerResult result = await RunBrokerWithProgressAsync(["--undo", row.Id.ToString("D")], "Running SafeOps undo", $"SafeOps is undoing transaction {row.Id:D}.");
         TransactionDetailText.Text = FormatBrokerResult(result);
         RefreshAll();
     }
@@ -239,6 +239,27 @@ public partial class MainWindow : Window
 
         builder.AppendLine(CultureInfo.InvariantCulture, $"ExitCode: {result.ExitCode}");
         return builder.ToString();
+    }
+
+    private async Task<BrokerResult> RunBrokerWithProgressAsync(string[] arguments, string title, string detail)
+    {
+        IsEnabled = false;
+        var progress = new ProgressWindow(title, detail)
+        {
+            Owner = this
+        };
+        progress.Show();
+
+        try
+        {
+            return await Task.Run(() => _workspace.RunBroker(arguments));
+        }
+        finally
+        {
+            progress.Close();
+            IsEnabled = true;
+            Activate();
+        }
     }
 
     private static string? PickPath()

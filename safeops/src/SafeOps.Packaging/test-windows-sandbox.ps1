@@ -47,20 +47,6 @@ if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.exe"))) {
     throw "SafeOps package was not found at $packageRootPath. Run package-dev.ps1 first."
 }
 
-$installArgumentExpressions = @(
-    '"-PackageRoot"', '$packageRoot',
-    '"-InstallRoot"', '$installRoot'
-)
-if ($AllowUnsigned) {
-    $installArgumentExpressions += '"-AllowUnsigned"'
-}
-
-if ($RegisterSparsePackage) {
-    $installArgumentExpressions += '"-RegisterSparsePackage"'
-}
-
-$installArgumentText = $installArgumentExpressions -join ", "
-
 New-Item -ItemType Directory -Path $sandboxRoot -Force | Out-Null
 if (Test-Path $resultPath) {
     Remove-Item -LiteralPath $resultPath -Force
@@ -89,9 +75,20 @@ function Invoke-SafeOps {
 }
 
 try {
+    New-Item -ItemType Directory -Path (Split-Path -Parent $resultPath) -Force | Out-Null
     "SafeOps Windows Sandbox verification started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
-    $installArguments = @(__INSTALL_ARGUMENTS__)
-    & (Join-Path $packageRoot "tools\install.ps1") @installArguments
+    $installParameters = @{
+        PackageRoot = $packageRoot
+        InstallRoot = $installRoot
+    }
+    if (__ALLOW_UNSIGNED__) {
+        $installParameters.AllowUnsigned = $true
+    }
+    if (__REGISTER_SPARSE_PACKAGE__) {
+        $installParameters.RegisterSparsePackage = $true
+    }
+
+    & (Join-Path $packageRoot "tools\install.ps1") @installParameters
     "Installed" | Add-Content -Path $resultPath
 
     Invoke-SafeOps -Arguments @("--self-test-launch")
@@ -118,7 +115,8 @@ catch {
 }
 '@
 $runner = $runner.Replace("__SANDBOX_PACKAGE_ROOT__", $sandboxPackageExpression)
-$runner = $runner.Replace("__INSTALL_ARGUMENTS__", $installArgumentText)
+$runner = $runner.Replace("__ALLOW_UNSIGNED__", $AllowUnsigned.IsPresent.ToString().ToLowerInvariant())
+$runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $RegisterSparsePackage.IsPresent.ToString().ToLowerInvariant())
 Set-Content -Path $runnerPath -Value $runner
 
 $escapedArtifacts = [System.Security.SecurityElement]::Escape($artifactsRoot.Path)

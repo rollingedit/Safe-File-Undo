@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$packageRootPath = Resolve-Path $PackageRoot
+$packageRootPath = (Resolve-Path $PackageRoot).Path
 $toolsRoot = Join-Path $packageRootPath "tools"
 $installScript = Join-Path $toolsRoot "install.ps1"
 $uninstallScript = Join-Path $toolsRoot "uninstall.ps1"
@@ -118,20 +118,18 @@ try {
     New-Item -ItemType Directory -Path $testRoot -Force | Out-Null
     Set-Content -Path $testFile -Value "SafeOps Explorer click smoke"
 
-    $installArguments = @(
-        "-PackageRoot", $packageRootPath,
-        "-InstallRoot", $InstallRoot,
-        "-NoStartup"
-    )
-    if ($AllowUnsigned) {
-        $installArguments += "-AllowUnsigned"
+    if ($AllowUnsigned -and $RegisterSparsePackage) {
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -AllowUnsigned -RegisterSparsePackage
     }
-
-    if ($RegisterSparsePackage) {
-        $installArguments += "-RegisterSparsePackage"
+    elseif ($AllowUnsigned) {
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -AllowUnsigned
     }
-
-    & $installScript @installArguments
+    elseif ($RegisterSparsePackage) {
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup -RegisterSparsePackage
+    }
+    else {
+        & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup
+    }
 
     Get-Process explorer -ErrorAction SilentlyContinue | Stop-Process -Force
     Start-Process explorer.exe

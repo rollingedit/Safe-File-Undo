@@ -632,6 +632,42 @@ function Rename-ExplorerInlineSelection {
     [SafeOpsOwnedInputNative]::SendEnter()
 }
 
+function Start-ExplorerF2RenameAndVerify {
+    param(
+        [string]$Path,
+        [string]$Context
+    )
+
+    $itemName = Split-Path -Leaf $Path
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $window = Focus-ExplorerSelection -Path $Path
+            Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
+            [SafeOpsOwnedInputNative]::SendF2()
+            Assert-NoAutomaticSafeOpsWindow -Context $Context
+
+            $editElement = Wait-ForFocusedInlineRenameEdit -ExpectedCurrentName $itemName -TimeoutSeconds 4
+            if ($editElement -ne $null) {
+                Write-LiveLog "$Context opened inline rename edit on attempt $attempt."
+                return
+            }
+
+            $lastError = "$Context did not open inline rename edit on attempt $attempt."
+            Write-LiveLog $lastError
+        }
+        catch {
+            $lastError = $_.Exception.Message
+            Write-LiveLog "$Context attempt $attempt failed to start inline rename: $lastError"
+        }
+
+        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+        Start-Sleep -Milliseconds 500
+    }
+
+    throw $lastError
+}
+
 function Wait-ForNamedWindow {
     param(
         [string]$Name,
@@ -1328,6 +1364,98 @@ function Invoke-ExplorerCommandButton {
     throw "Could not find visible Explorer command button '$CommandName'."
 }
 
+function Invoke-ExplorerCommandButtonAndVerifyClipboard {
+    param(
+        [string]$Path,
+        [string]$CommandName,
+        [string]$ExpectedClipboardPath
+    )
+
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $window = Focus-ExplorerSelection -Path $Path
+        Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName (Split-Path -Leaf $Path)
+        Invoke-ExplorerCommandButton -ExplorerWindow $window -CommandName $CommandName
+        Start-Sleep -Milliseconds 500
+
+        try {
+            Assert-ClipboardContainsPath -ExpectedPath $ExpectedClipboardPath -Context "Explorer command-bar $CommandName"
+            return
+        }
+        catch {
+            $lastError = $_
+            Write-LiveLog "Explorer command-bar $CommandName attempt $attempt did not update clipboard: $($_.Exception.Message)"
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    throw $lastError
+}
+
+function Invoke-ExplorerCommandDeleteAndVerify {
+    param(
+        [string]$Path,
+        [string]$Context
+    )
+
+    $itemName = Split-Path -Leaf $Path
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $window = Focus-ExplorerSelection -Path $Path
+        Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
+        Invoke-ExplorerCommandButton -ExplorerWindow $window -CommandName "Delete"
+        Assert-NoAutomaticSafeOpsWindow -Context $Context
+
+        $deadline = (Get-Date).AddSeconds(6)
+        while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $Path)) {
+            Start-Sleep -Milliseconds 250
+        }
+
+        if (-not (Test-Path -LiteralPath $Path)) {
+            return
+        }
+
+        Write-LiveLog "$Context command-bar Delete attempt $attempt did not remove $Path."
+    }
+
+    throw "$Context did not remove $Path"
+}
+
+function Invoke-ExplorerCommandRenameAndVerifyStart {
+    param(
+        [string]$Path,
+        [string]$Context
+    )
+
+    $itemName = Split-Path -Leaf $Path
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        try {
+            $window = Focus-ExplorerSelection -Path $Path
+            Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
+            Invoke-ExplorerCommandButton -ExplorerWindow $window -CommandName "Rename"
+            Assert-NoAutomaticSafeOpsWindow -Context $Context
+
+            $editElement = Wait-ForFocusedInlineRenameEdit -ExpectedCurrentName $itemName -TimeoutSeconds 4
+            if ($editElement -ne $null) {
+                Write-LiveLog "$Context opened inline rename edit on attempt $attempt."
+                return
+            }
+
+            $lastError = "$Context did not open inline rename edit on attempt $attempt."
+            Write-LiveLog $lastError
+        }
+        catch {
+            $lastError = $_.Exception.Message
+            Write-LiveLog "$Context attempt $attempt failed to start inline rename: $lastError"
+        }
+
+        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+        Start-Sleep -Milliseconds 500
+    }
+
+    throw $lastError
+}
+
 function Assert-ForegroundExplorerWindow {
     param(
         [IntPtr]$Window,
@@ -1662,6 +1790,13 @@ $renameSource = Join-Path $sourceRoot "rename-source.txt"
 $renameDestination = Join-Path $sourceRoot "renamed-by-safeops.txt"
 $inlineRenameSource = Join-Path $sourceRoot "inline-rename-source.txt"
 $inlineRenameDestination = Join-Path $sourceRoot "inline-renamed-by-safeops.txt"
+$folderCopySource = Join-Path $sourceRoot "folder-copy-source"
+$folderCopyDestination = Join-Path $destinationRoot "folder-copy-source"
+$folderMoveSource = Join-Path $sourceRoot "folder-move-source"
+$folderMoveDestination = Join-Path $destinationRoot "folder-move-source"
+$folderDeleteSource = Join-Path $sourceRoot "folder-delete-source"
+$folderRenameSource = Join-Path $sourceRoot "folder-rename-source"
+$folderRenameDestination = Join-Path $sourceRoot "folder-renamed-by-safeops"
 $instanceSuffix = if ($UseDefaultAppData) { $null } else { ".LiveOwnedInput." + [guid]::NewGuid().ToString("N") }
 $logPath = Join-Path $testRoot "live-owned-input.log"
 $externalLogRoot = $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT
@@ -1702,6 +1837,11 @@ try {
     Set-Content -LiteralPath $deleteSource -Value "Safe File Undo live owned input delete validation"
     Set-Content -LiteralPath $renameSource -Value "Safe File Undo live owned input rename validation"
     Set-Content -LiteralPath $inlineRenameSource -Value "Safe File Undo live owned inline rename validation"
+    New-Item -ItemType Directory -Path @($folderCopySource, $folderMoveSource, $folderDeleteSource, $folderRenameSource) | Out-Null
+    Set-Content -LiteralPath (Join-Path $folderCopySource "payload.txt") -Value "Safe File Undo live owned folder copy validation"
+    Set-Content -LiteralPath (Join-Path $folderMoveSource "payload.txt") -Value "Safe File Undo live owned folder move validation"
+    Set-Content -LiteralPath (Join-Path $folderDeleteSource "payload.txt") -Value "Safe File Undo live owned folder delete validation"
+    Set-Content -LiteralPath (Join-Path $folderRenameSource "payload.txt") -Value "Safe File Undo live owned folder rename validation"
 
     Write-LiveLog "Starting Safe File Undo owned-input tray."
     $tray = Start-SafeOpsTray -Exe $safeOpsDesktopExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix -TraceRoot $testRoot
@@ -1862,8 +2002,7 @@ try {
     }
 
     Write-LiveLog "Proving Explorer command-bar Copy then Paste ownership."
-    $commandCopyWindow = Focus-ExplorerSelection -Path $commandCopySource
-    Invoke-ExplorerCommandButton -ExplorerWindow $commandCopyWindow -CommandName "Copy"
+    Invoke-ExplorerCommandButtonAndVerifyClipboard -Path $commandCopySource -CommandName "Copy" -ExpectedClipboardPath $commandCopySource
     Start-Sleep -Milliseconds 750
 
     $commandDestinationWindow = Focus-ExplorerFolder -Folder $destinationRoot
@@ -1880,8 +2019,7 @@ try {
     }
 
     Write-LiveLog "Proving Explorer command-bar Cut then Paste ownership."
-    $commandCutWindow = Focus-ExplorerSelection -Path $commandCutSource
-    Invoke-ExplorerCommandButton -ExplorerWindow $commandCutWindow -CommandName "Cut"
+    Invoke-ExplorerCommandButtonAndVerifyClipboard -Path $commandCutSource -CommandName "Cut" -ExpectedClipboardPath $commandCutSource
     Start-Sleep -Milliseconds 750
 
     $commandDestinationWindow = Focus-ExplorerFolder -Folder $destinationRoot
@@ -1898,23 +2036,10 @@ try {
     }
 
     Write-LiveLog "Proving Explorer command-bar Delete ownership."
-    $commandDeleteWindow = Focus-ExplorerSelection -Path $commandDeleteSource
-    Invoke-ExplorerCommandButton -ExplorerWindow $commandDeleteWindow -CommandName "Delete"
-    Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar delete"
-
-    $deadline = (Get-Date).AddSeconds(20)
-    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $commandDeleteSource)) {
-        Start-Sleep -Milliseconds 250
-    }
-
-    if (Test-Path -LiteralPath $commandDeleteSource) {
-        throw "Safe File Undo-owned Explorer command-bar Delete did not remove $commandDeleteSource"
-    }
+    Invoke-ExplorerCommandDeleteAndVerify -Path $commandDeleteSource -Context "Explorer command-bar Delete"
 
     Write-LiveLog "Proving Explorer command-bar Rename ownership."
-    $commandRenameWindow = Focus-ExplorerSelection -Path $commandRenameSource
-    Invoke-ExplorerCommandButton -ExplorerWindow $commandRenameWindow -CommandName "Rename"
-    Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar rename start"
+    Invoke-ExplorerCommandRenameAndVerifyStart -Path $commandRenameSource -Context "Explorer command-bar rename start"
     Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $commandRenameDestination)
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar rename commit"
 
@@ -1985,9 +2110,7 @@ try {
     Invoke-ExplorerKeyboardDeleteAndVerify -Path $deleteSource -Context "Explorer Delete"
 
     Write-LiveLog "Proving Explorer F2 rename ownership."
-    Focus-ExplorerSelection -Path $renameSource | Out-Null
-    [SafeOpsOwnedInputNative]::SendF2()
-    Assert-NoAutomaticSafeOpsWindow -Context "Explorer F2 rename start"
+    Start-ExplorerF2RenameAndVerify -Path $renameSource -Context "Explorer F2 rename start"
     Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $renameDestination) -ExpectedCurrentName (Split-Path -Leaf $renameSource)
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer F2 rename commit"
 
@@ -2028,15 +2151,66 @@ try {
         throw "Safe File Undo-owned Explorer inline rename did not rename exactly from $inlineRenameSource to $inlineRenameDestination"
     }
 
+    Write-LiveLog "Proving Explorer folder Copy ownership."
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $folderCopySource -CommandName "Copy"
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer folder copy"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath (Join-Path $folderCopyDestination "payload.txt"))) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath (Join-Path $folderCopyDestination "payload.txt"))) {
+        throw "Safe File Undo-owned Explorer folder copy did not copy exactly from $folderCopySource to $folderCopyDestination"
+    }
+
+    Write-LiveLog "Proving Explorer folder Move ownership."
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $folderMoveSource -CommandName "Cut"
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer folder move"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath (Join-Path $folderMoveDestination "payload.txt"))) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath (Join-Path $folderMoveDestination "payload.txt")) -or (Test-Path -LiteralPath $folderMoveSource)) {
+        throw "Safe File Undo-owned Explorer folder move did not move exactly from $folderMoveSource to $folderMoveDestination"
+    }
+
+    Write-LiveLog "Proving Explorer folder Delete ownership."
+    Invoke-ExplorerKeyboardDeleteAndVerify -Path $folderDeleteSource -Context "Explorer folder Delete"
+
+    Write-LiveLog "Proving Explorer folder F2 rename ownership."
+    Start-ExplorerF2RenameAndVerify -Path $folderRenameSource -Context "Explorer folder F2 rename start"
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $folderRenameDestination) -ExpectedCurrentName (Split-Path -Leaf $folderRenameSource)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer folder F2 rename commit"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath (Join-Path $folderRenameDestination "payload.txt"))) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath (Join-Path $folderRenameDestination "payload.txt")) -or (Test-Path -LiteralPath $folderRenameSource)) {
+        throw "Safe File Undo-owned Explorer folder rename did not rename exactly from $folderRenameSource to $folderRenameDestination"
+    }
+
     Assert-CtrlZRejectProof `
         -Context "normal owned Explorer operations" `
         -FocusFolder $sourceRoot `
-        -ExpectedExistingPath $inlineRenameDestination `
-        -ExpectedAbsentPath $inlineRenameSource `
+        -ExpectedExistingPath $folderRenameDestination `
+        -ExpectedAbsentPath $folderRenameSource `
         -ExpectedTitle "Undo rename?" `
         -ExpectedAction "Rename back" `
-        -ExpectedItem (Split-Path -Leaf $inlineRenameDestination) `
-        -ForbiddenFullPath $inlineRenameDestination `
+        -ExpectedItem (Split-Path -Leaf $folderRenameDestination) `
+        -ForbiddenFullPath $folderRenameDestination `
         -ScreenshotName "ctrl-z-dialog.png"
 
     Stop-LiveTray -Process $tray

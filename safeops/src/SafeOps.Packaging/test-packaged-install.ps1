@@ -205,7 +205,7 @@ if ($manifest.entryPoint -ne "Safe File Undo.exe" -or
     $manifest.shellExtension -ne "Safe File Undo.ShellExt.dll" -or
     $manifest.notificationProtocol -ne "safeops" -or
     $manifest.startupCommand -ne "Safe File Undo.Desktop.exe --tray-ui") {
-    throw "Package manifest does not describe the expected SafeOps entry points."
+    throw "Package manifest does not describe the expected Safe File Undo entry points."
 }
 
 if (-not (Test-Path (Join-Path $packageRootPath "Safe File Undo.Sparse.msix"))) {
@@ -506,7 +506,7 @@ try {
         }
     }
 
-    if ((Test-Path $releaseStartupRegistryRoot) -and (Get-ItemProperty -Path $releaseStartupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue)) {
+    if ((Test-Path $releaseStartupRegistryRoot) -and (Get-ItemProperty -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue)) {
         throw "Uninstaller left startup registration behind: $releaseStartupRegistryRoot"
     }
 
@@ -518,7 +518,7 @@ try {
         -StartupRegistryRoot $startupRegistryRoot `
         -NoStartup
 
-    if ((Test-Path $startupRegistryRoot) -and (Get-ItemProperty -Path $startupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue)) {
+    if ((Test-Path $startupRegistryRoot) -and (Get-ItemProperty -Path $startupRegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue)) {
         throw "Developer NoStartup install wrote startup registration: $startupRegistryRoot"
     }
 

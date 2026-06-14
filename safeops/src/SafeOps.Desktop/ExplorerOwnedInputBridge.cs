@@ -951,18 +951,22 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             string.Equals(newName, Path.GetFileName(path), StringComparison.Ordinal))
         {
             _pendingRenamePath = null;
-            return true;
-        }
-
-        BrokerResult result = _workspace.RunBroker(["--safe-rename", path, newName]);
-        if (result.ExitCode != 0)
-        {
-            _pendingRenamePath = null;
-            ShowResult($"Safe File Undo could not rename {ShortPath(path)}.", result);
+            SendFunctionKey(VirtualKeyEscape);
             return true;
         }
 
         _pendingRenamePath = null;
+        Trace($"inline rename cancel native editor before owned commit path={path} newName={newName}");
+        SendFunctionKey(VirtualKeyEscape);
+        Thread.Sleep(100);
+
+        BrokerResult result = _workspace.RunBroker(["--safe-rename", path, newName]);
+        if (result.ExitCode != 0)
+        {
+            ShowResult($"Safe File Undo could not rename {ShortPath(path)}.", result);
+            return true;
+        }
+
         return true;
     }
 

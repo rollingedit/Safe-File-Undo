@@ -372,9 +372,10 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 return 1;
             }
 
-            if (TryClaimSlowClickRename(mouseDown.Point))
+            if (TryClaimSlowClickRename(mouseDown.Point, out IntPtr slowClickExplorerRoot))
             {
-                return CallNextHookEx(_mouseHook, code, wParam, lParam);
+                SendFunctionKeyDelayed(VirtualKeyF2, 250, slowClickExplorerRoot);
+                return 1;
             }
 
             _dragCandidate = null;
@@ -501,8 +502,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         return 1;
     }
 
-    private bool TryClaimSlowClickRename(POINT point)
+    private bool TryClaimSlowClickRename(POINT point, out IntPtr explorerRoot)
     {
+        explorerRoot = IntPtr.Zero;
         if (_slowClickCandidate is not { } candidate)
         {
             return false;
@@ -528,6 +530,8 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         _slowClickCandidate = null;
         _lastSingleSelectionPath = path;
+        _pendingRenamePath = path;
+        explorerRoot = GetAncestor(WindowFromPoint(point), 2);
         Trace($"slow-click rename cached path={path}");
         return true;
     }
@@ -1073,6 +1077,53 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         keybd_event((byte)virtualKey, 0, KeyEventKeyUp, UIntPtr.Zero);
     }
 
+    private static void SendFunctionKeyDelayed(ushort virtualKey, int delayMilliseconds, IntPtr foregroundWindow)
+    {
+        ThreadPool.QueueUserWorkItem(_ =>
+        {
+            Thread.Sleep(delayMilliseconds);
+            if (foregroundWindow != IntPtr.Zero)
+            {
+                _ = ForceForegroundWindow(foregroundWindow);
+            }
+
+            SendFunctionKey(virtualKey);
+        });
+    }
+
+    private static bool ForceForegroundWindow(IntPtr window)
+    {
+        _ = ShowWindow(window, 5);
+        uint targetThread = GetWindowThreadProcessId(window, out _);
+        IntPtr foreground = GetForegroundWindow();
+        uint foregroundThread = foreground == IntPtr.Zero ? 0 : GetWindowThreadProcessId(foreground, out _);
+        uint currentThread = GetCurrentThreadId();
+
+        if (targetThread != 0)
+        {
+            _ = AttachThreadInput(currentThread, targetThread, true);
+        }
+
+        if (foregroundThread != 0)
+        {
+            _ = AttachThreadInput(currentThread, foregroundThread, true);
+        }
+
+        bool result = SetForegroundWindow(window);
+
+        if (foregroundThread != 0)
+        {
+            _ = AttachThreadInput(currentThread, foregroundThread, false);
+        }
+
+        if (targetThread != 0)
+        {
+            _ = AttachThreadInput(currentThread, targetThread, false);
+        }
+
+        return result;
+    }
+
     private static bool TryReadFocusedExplorerInlineRenameWithRetry(out string editedName)
     {
         for (int attempt = 0; attempt < 8; attempt++)
@@ -1615,6 +1666,21 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    private static extern bool ShowWindow(IntPtr hWnd, int command);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
+
+    [DllImport("user32.dll")]
+    private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool attach);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]

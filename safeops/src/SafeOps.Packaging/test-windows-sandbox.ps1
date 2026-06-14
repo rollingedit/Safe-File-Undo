@@ -110,9 +110,18 @@ try {
 
     if (__RUN_OWNED_INPUT_LIVE__) {
         $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT = Join-Path $desktopArtifacts "Sandbox\OwnedInputLive"
+        if (Test-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT) {
+            Remove-Item -LiteralPath $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT -Recurse -Force
+        }
+
         & (Join-Path $desktopArtifacts "Sandbox\test-live-explorer-owned-input.ps1") -PackageRoot $packageRoot -AllowForegroundAutomation
         if ($LASTEXITCODE -ne 0) {
             throw "Live owned-input Explorer validation failed with exit code $LASTEXITCODE."
+        }
+
+        $livePassMarker = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "owned-input-live.pass"
+        if (-not (Test-Path -LiteralPath $livePassMarker)) {
+            throw "Live owned-input Explorer validation did not write a fresh pass marker."
         }
 
         "OwnedInputLivePASS" | Add-Content -Path $resultPath

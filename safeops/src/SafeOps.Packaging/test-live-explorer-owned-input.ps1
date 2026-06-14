@@ -364,30 +364,130 @@ function Assert-NoAutomaticSafeOpsWindow {
 
 function Rename-ExplorerInlineSelection {
     param(
-        [string]$NewName
+        [string]$NewName,
+        [string]$ExpectedCurrentName = ""
     )
 
     $deadline = (Get-Date).AddSeconds(8)
-    $editFocused = $false
+    $editElement = $null
     while ((Get-Date) -lt $deadline) {
+        $editCandidates = [System.Collections.Generic.List[System.Windows.Automation.AutomationElement]]::new()
         $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
         if ($focused -ne $null -and
             $focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) {
-            $editFocused = $true
+            $editCandidates.Add($focused)
+        }
+
+        $foreground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+        if ($foreground -ne [IntPtr]::Zero) {
+            $foregroundElement = [System.Windows.Automation.AutomationElement]::FromHandle($foreground)
+            if ($foregroundElement -ne $null) {
+                $condition = [System.Windows.Automation.PropertyCondition]::new(
+                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                    [System.Windows.Automation.ControlType]::Edit)
+                $foundEdits = $foregroundElement.FindAll(
+                    [System.Windows.Automation.TreeScope]::Descendants,
+                    $condition)
+                foreach ($editCandidate in $foundEdits) {
+                    $editCandidates.Add($editCandidate)
+                }
+            }
+        }
+
+        foreach ($candidate in $editCandidates) {
+            $candidateText = ""
+            $candidatePatternObject = $null
+            if ($candidate.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$candidatePatternObject)) {
+                $candidatePattern = [System.Windows.Automation.ValuePattern]$candidatePatternObject
+                $candidateText = $candidatePattern.Current.Value
+            }
+            if ([string]::IsNullOrWhiteSpace($candidateText)) {
+                $candidateText = $candidate.Current.Name
+            }
+
+            Write-LiveLog "Inline rename candidate type='$($candidate.Current.ControlType.ProgrammaticName)' name='$($candidate.Current.Name)' value='$candidateText' rect='$($candidate.Current.BoundingRectangle)' offscreen='$($candidate.Current.IsOffscreen)'"
+
+            if ([string]::IsNullOrWhiteSpace($ExpectedCurrentName) -or
+                $candidateText -eq $ExpectedCurrentName -or
+                $candidateText -eq [System.IO.Path]::GetFileNameWithoutExtension($ExpectedCurrentName)) {
+                $editElement = $candidate
+                break
+            }
+
+            if ($editElement -eq $null -and
+                -not [string]::IsNullOrWhiteSpace($candidateText) -and
+                $candidateText -ne "Name") {
+                $editElement = $candidate
+            }
+        }
+
+        if ($editElement -ne $null) {
             break
         }
 
         Start-Sleep -Milliseconds 100
     }
 
-    if (-not $editFocused) {
+    if ($editElement -eq $null) {
         throw "Explorer inline rename edit did not become focused before typing the new name."
     }
 
-    [System.Windows.Forms.SendKeys]::SendWait("^a")
-    Start-Sleep -Milliseconds 150
-    [System.Windows.Forms.SendKeys]::SendWait($NewName)
-    Start-Sleep -Milliseconds 150
+    Write-LiveLog "Inline rename selected edit type='$($editElement.Current.ControlType.ProgrammaticName)' name='$($editElement.Current.Name)' rect='$($editElement.Current.BoundingRectangle)'"
+    try {
+        $editElement.SetFocus()
+        Start-Sleep -Milliseconds 100
+    }
+    catch {
+        Write-LiveLog "Inline rename SetFocus failed: $($_.Exception.Message)"
+    }
+
+    $setByAutomation = $false
+    $valuePatternObject = $null
+    if ($editElement.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$valuePatternObject)) {
+        $valuePattern = [System.Windows.Automation.ValuePattern]$valuePatternObject
+        Write-LiveLog "Inline rename selected edit value-before='$($valuePattern.Current.Value)' readOnly='$($valuePattern.Current.IsReadOnly)'"
+        if (-not $valuePattern.Current.IsReadOnly) {
+            $valuePattern.SetValue($NewName)
+            Start-Sleep -Milliseconds 150
+            Write-LiveLog "Inline rename selected edit value-after-set='$($valuePattern.Current.Value)'"
+            $setByAutomation = ($valuePattern.Current.Value -eq $NewName)
+        }
+    }
+
+    if (-not $setByAutomation) {
+        Write-LiveLog "Inline rename falling back to keyboard text replacement."
+        [System.Windows.Forms.SendKeys]::SendWait("^a")
+        Start-Sleep -Milliseconds 150
+        [System.Windows.Forms.SendKeys]::SendWait($NewName)
+        Start-Sleep -Milliseconds 150
+    }
+
+    $verified = $false
+    $verifyDeadline = (Get-Date).AddSeconds(4)
+    while ((Get-Date) -lt $verifyDeadline) {
+        $current = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($current -eq $null -or
+            $current.Current.ControlType -ne [System.Windows.Automation.ControlType]::Edit) {
+            $current = $editElement
+        }
+
+        $currentPatternObject = $null
+        if ($current.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$currentPatternObject)) {
+            $currentPattern = [System.Windows.Automation.ValuePattern]$currentPatternObject
+            Write-LiveLog "Inline rename verify value='$($currentPattern.Current.Value)' expected='$NewName'"
+            if ($currentPattern.Current.Value -eq $NewName) {
+                $verified = $true
+                break
+            }
+        }
+
+        Start-Sleep -Milliseconds 100
+    }
+
+    if (-not $verified) {
+        throw "Explorer inline rename edit did not contain expected value '$NewName' before Enter."
+    }
+
     [SafeOpsOwnedInputNative]::SendEnter()
 }
 
@@ -481,14 +581,60 @@ function Click-ElementCenter {
 function Click-ElementFilenameLabel {
     param([System.Windows.Automation.AutomationElement]$Element)
 
-    $rect = $Element.Current.BoundingRectangle
+    $target = Get-FilenameLabelElement -Element $Element
+    $rect = $target.Current.BoundingRectangle
     if ($rect.IsEmpty) {
         throw "Cannot click an element with an empty rectangle."
     }
 
-    $x = [int]($rect.Left + [Math]::Min(70, [Math]::Max(20, $rect.Width / 4)))
+    $x = [int]($rect.Left + [Math]::Min([Math]::Max(8, $rect.Width / 2), 80))
     $y = [int]($rect.Top + ($rect.Height / 2))
     [SafeOpsOwnedInputNative]::LeftClick($x, $y)
+}
+
+function Get-FilenameLabelElement {
+    param([System.Windows.Automation.AutomationElement]$Element)
+
+    $itemName = $Element.Current.Name
+    $names = @($itemName)
+    $stem = [System.IO.Path]::GetFileNameWithoutExtension($itemName)
+    if (-not [string]::IsNullOrWhiteSpace($stem) -and $stem -ne $itemName) {
+        $names += $stem
+    }
+
+    $best = $null
+    foreach ($name in $names) {
+        $condition = [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::NameProperty,
+            $name)
+        $matches = $Element.FindAll([System.Windows.Automation.TreeScope]::Descendants, $condition)
+        foreach ($match in $matches) {
+            if ($match.Current.IsOffscreen) {
+                continue
+            }
+
+            $type = $match.Current.ControlType
+            if ($type -ne [System.Windows.Automation.ControlType]::Text -and
+                $type -ne [System.Windows.Automation.ControlType]::Edit) {
+                continue
+            }
+
+            $rect = $match.Current.BoundingRectangle
+            if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) {
+                continue
+            }
+
+            if ($best -eq $null -or $rect.Width -lt $best.Current.BoundingRectangle.Width) {
+                $best = $match
+            }
+        }
+    }
+
+    if ($best -ne $null) {
+        return $best
+    }
+
+    return $Element
 }
 
 function Drag-ElementCenterToElementCenter {
@@ -1093,7 +1239,7 @@ try {
     Focus-ExplorerSelection -Path $renameSource | Out-Null
     [SafeOpsOwnedInputNative]::SendF2()
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer F2 rename start"
-    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $renameDestination)
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $renameDestination) -ExpectedCurrentName (Split-Path -Leaf $renameSource)
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer F2 rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)
@@ -1121,7 +1267,7 @@ try {
     Click-ElementFilenameLabel -Element $inlineRenameElement
 
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer slow-click rename start"
-    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $inlineRenameDestination)
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $inlineRenameDestination) -ExpectedCurrentName (Split-Path -Leaf $inlineRenameSource)
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer slow-click rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)
@@ -1182,25 +1328,30 @@ catch {
 finally {
     Stop-LiveTray -Process $tray
 
+    if (-not [string]::IsNullOrWhiteSpace($externalLogRoot)) {
+        try {
+            New-Item -ItemType Directory -Path $externalLogRoot -Force | Out-Null
+            if (Test-Path -LiteralPath $logPath) {
+                Copy-Item -LiteralPath $logPath -Destination (Join-Path $externalLogRoot "live-owned-input.log") -Force -ErrorAction SilentlyContinue
+            }
+            if (Test-Path -LiteralPath $tracePath) {
+                Copy-Item -LiteralPath $tracePath -Destination (Join-Path $externalLogRoot "owned-input-trace.log") -Force -ErrorAction SilentlyContinue
+            }
+            if (Test-Path -LiteralPath $ctrlZTracePath) {
+                Copy-Item -LiteralPath $ctrlZTracePath -Destination (Join-Path $externalLogRoot "ctrlz-trace.log") -Force -ErrorAction SilentlyContinue
+            }
+            if ($passed) {
+                Set-Content -LiteralPath (Join-Path $externalLogRoot "owned-input-live.pass") -Value ([DateTimeOffset]::Now.ToString("O"))
+            }
+        }
+        catch {
+        }
+    }
+
     if ($passed -and (Test-Path -LiteralPath $testRoot)) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force
     }
     elseif (-not $passed) {
-        if (-not [string]::IsNullOrWhiteSpace($externalLogRoot)) {
-            try {
-                New-Item -ItemType Directory -Path $externalLogRoot -Force | Out-Null
-                Copy-Item -LiteralPath $logPath -Destination (Join-Path $externalLogRoot "live-owned-input.log") -Force -ErrorAction SilentlyContinue
-                if (Test-Path -LiteralPath $tracePath) {
-                    Copy-Item -LiteralPath $tracePath -Destination (Join-Path $externalLogRoot "owned-input-trace.log") -Force -ErrorAction SilentlyContinue
-                }
-                if (Test-Path -LiteralPath $ctrlZTracePath) {
-                    Copy-Item -LiteralPath $ctrlZTracePath -Destination (Join-Path $externalLogRoot "ctrlz-trace.log") -Force -ErrorAction SilentlyContinue
-                }
-            }
-            catch {
-            }
-        }
-
         Write-Warning "Preserving failed live owned-input test root: $testRoot"
     }
 }

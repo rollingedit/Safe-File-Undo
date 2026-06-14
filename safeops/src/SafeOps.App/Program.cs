@@ -543,9 +543,9 @@ if (args is ["--self-test-integration-repair"])
 
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.IntegrationRepairSmoke", Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(root);
-    string exe = Path.Combine(root, "SafeOps.exe");
-    string desktopExe = Path.Combine(root, "SafeOps.Desktop.exe");
-    string shellDll = Path.Combine(root, "SafeOps.ShellExt.dll");
+    string exe = Path.Combine(root, "Safe File Undo.exe");
+    string desktopExe = Path.Combine(root, "Safe File Undo.Desktop.exe");
+    string shellDll = Path.Combine(root, "Safe File Undo.ShellExt.dll");
     File.WriteAllText(exe, "safeops");
     File.WriteAllText(desktopExe, "desktop");
     File.WriteAllText(shellDll, "shell");
@@ -2648,7 +2648,7 @@ static int RunUpgradeGuard(string root, TextWriter output, TextWriter error)
 
 static string FindDesktopExecutable()
 {
-    string adjacent = Path.Combine(AppContext.BaseDirectory, "SafeOps.Desktop.exe");
+    string adjacent = Path.Combine(AppContext.BaseDirectory, "Safe File Undo.Desktop.exe");
     if (File.Exists(adjacent))
     {
         return adjacent;
@@ -2665,7 +2665,7 @@ static string FindDesktopExecutable()
             "bin",
             configuration,
             "net10.0-windows10.0.19041.0",
-            "SafeOps.Desktop.exe");
+            "Safe File Undo.Desktop.exe");
         if (File.Exists(development))
         {
             return development;

@@ -20,7 +20,7 @@ internal static class WindowsIntegrationRepair
         }
 
         string installRoot = Path.GetDirectoryName(processPath) ?? "";
-        string shellDll = Path.Combine(installRoot, "SafeOps.ShellExt.dll");
+        string shellDll = Path.Combine(installRoot, "Safe File Undo.ShellExt.dll");
         if (!File.Exists(shellDll))
         {
             return new RepairResult("Integration", true, "No adjacent shell extension DLL was found for integration repair.");
@@ -123,7 +123,7 @@ internal static class WindowsIntegrationRepair
         using RegistryKey startupRoot = Registry.CurrentUser.CreateSubKey(startupRootSubKey, writable: true)
             ?? throw new InvalidOperationException("Safe File Undo could not open startup registry key.");
         string installRoot = Path.GetDirectoryName(safeOpsExe) ?? "";
-        string desktopExe = Path.Combine(installRoot, "SafeOps.Desktop.exe");
+        string desktopExe = Path.Combine(installRoot, "Safe File Undo.Desktop.exe");
         string startupExe = File.Exists(desktopExe) ? desktopExe : safeOpsExe;
         string startupArguments = File.Exists(desktopExe) ? "--tray-ui" : "--ui --tray-ui";
         startupRoot.SetValue("Safe File Undo", $"\"{startupExe}\" {startupArguments}", RegistryValueKind.String);

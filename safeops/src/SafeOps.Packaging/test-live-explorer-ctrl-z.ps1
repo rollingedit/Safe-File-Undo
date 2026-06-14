@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64"
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64"
 )
 
 $ErrorActionPreference = "Stop"
@@ -15,9 +15,9 @@ else {
     Resolve-Path (Join-Path $repoRoot $PackageRoot)
 }
 
-$safeOpsExe = Join-Path $packageRootPath "SafeOps.exe"
+$safeOpsExe = Join-Path $packageRootPath "Safe File Undo.exe"
 if (-not (Test-Path -LiteralPath $safeOpsExe)) {
-    throw "SafeOps.exe was not found: $safeOpsExe"
+    throw "Safe File Undo.exe was not found: $safeOpsExe"
 }
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -243,7 +243,7 @@ function Wait-ForSafeOpsDesktopProcess {
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
-        $process = Get-Process SafeOps.Desktop -ErrorAction SilentlyContinue | Select-Object -First 1
+        $process = Get-Process "Safe File Undo.Desktop",SafeOps.Desktop -ErrorAction SilentlyContinue | Select-Object -First 1
         if ($null -ne $process) {
             return $process
         }
@@ -553,7 +553,7 @@ function Send-CtrlZInput {
 
 $staleExplorerRoot = Join-Path $env:TEMP "SafeOpsLiveCtrlZ-"
 Close-ExplorerFolderWindowsUnder -RootPath $staleExplorerRoot
-$beforePids = @(Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+$beforePids = @(Get-Process "Safe File Undo","Safe File Undo.App","Safe File Undo.Desktop",SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
 $testRoot = Join-Path $env:TEMP ("SafeOpsLiveCtrlZ-" + [guid]::NewGuid().ToString("N"))
 $dataRoot = Join-Path $testRoot "Data"
 $source = Join-Path $dataRoot "source-live-ctrl-z.txt"
@@ -576,7 +576,7 @@ try {
     $trayProcess = Start-SafeOpsTray -AppDataRoot $testRoot -TracePath $tracePath
     $desktopProcess = Wait-ForSafeOpsDesktopProcess -TimeoutSeconds 15
     if ($null -eq $desktopProcess) {
-        throw "Safe File Undo tray UI did not start SafeOps.Desktop.exe."
+        throw "Safe File Undo tray UI did not start Safe File Undo.Desktop.exe."
     }
 
     Start-Process explorer.exe -ArgumentList "`"$dataRoot`""
@@ -630,7 +630,7 @@ finally {
         Close-Window -Window $explorerWindow
     }
 
-    $afterProcesses = @(Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue)
+    $afterProcesses = @(Get-Process "Safe File Undo","Safe File Undo.App","Safe File Undo.Desktop",SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue)
     foreach ($process in $afterProcesses) {
         if ($beforePids -notcontains $process.Id) {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue

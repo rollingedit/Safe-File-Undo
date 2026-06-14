@@ -3,7 +3,7 @@ param(
     [string]$CertificateThumbprint = "",
     [string]$CertificatePath = "",
     [string]$CertificatePassword = $env:SAFEOPS_SIGNING_CERT_PASSWORD,
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [switch]$SkipSandbox,
     [switch]$SkipLiveExplorerClick
 )
@@ -61,13 +61,13 @@ function Invoke-Native {
 $packageRootFullPath = Resolve-InputPath $PackageRoot
 $packageRootParent = Split-Path -Parent $packageRootFullPath
 $packageRootLeaf = Split-Path -Leaf $packageRootFullPath
-if (-not $packageRootLeaf.StartsWith("SafeOps-", [StringComparison]::OrdinalIgnoreCase)) {
-    throw "PackageRoot folder must be named SafeOps-<runtime> so package-dev.ps1 can rebuild it: $PackageRoot"
+if (-not $packageRootLeaf.StartsWith("Safe File Undo-", [StringComparison]::OrdinalIgnoreCase)) {
+    throw "PackageRoot folder must be named Safe File Undo-<runtime> so package-dev.ps1 can rebuild it: $PackageRoot"
 }
 
-$runtime = $packageRootLeaf.Substring("SafeOps-".Length)
+$runtime = $packageRootLeaf.Substring("Safe File Undo-".Length)
 if ([string]::IsNullOrWhiteSpace($runtime)) {
-    throw "PackageRoot folder must include a runtime suffix, for example artifacts\SafeOps-win-x64."
+    throw "PackageRoot folder must include a runtime suffix, for example artifacts\Safe File Undo-win-x64."
 }
 
 if (-not (Test-Path $packageRootParent)) {
@@ -75,7 +75,7 @@ if (-not (Test-Path $packageRootParent)) {
 }
 
 $outputRoot = Get-RelativePath -BasePath $repoRoot -TargetPath $packageRootParent
-$rebuiltPackageRoot = Join-Path $packageRootParent "SafeOps-$runtime"
+$rebuiltPackageRoot = Join-Path $packageRootParent "Safe File Undo-$runtime"
 $rebuiltPackageRootFullPath = [System.IO.Path]::GetFullPath($rebuiltPackageRoot)
 $packageRootFullPath = [System.IO.Path]::GetFullPath($packageRootFullPath)
 if (-not [string]::Equals($rebuiltPackageRootFullPath, $packageRootFullPath, [StringComparison]::OrdinalIgnoreCase)) {
@@ -83,7 +83,7 @@ if (-not [string]::Equals($rebuiltPackageRootFullPath, $packageRootFullPath, [St
 }
 
 $PackageRoot = Get-RelativePath -BasePath $repoRoot -TargetPath $packageRootParent
-$PackageRoot = Join-Path $PackageRoot "SafeOps-$runtime"
+$PackageRoot = Join-Path $PackageRoot "Safe File Undo-$runtime"
 
 if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -and -not [string]::IsNullOrWhiteSpace($CertificatePath)) {
     throw "Use either CertificateThumbprint or CertificatePath, not both."
@@ -131,7 +131,7 @@ try {
 
                 if ($result -match "PASS") {
                     Write-Host $result
-                    Write-Host "SafeOps release validation passed."
+                    Write-Host "Safe File Undo release validation passed."
                     return
                 }
             }
@@ -142,7 +142,7 @@ try {
         throw "Timed out waiting for Windows Sandbox result log: $resultPath"
     }
 
-    Write-Host "SafeOps release validation passed."
+    Write-Host "Safe File Undo release validation passed."
 }
 finally {
     Pop-Location

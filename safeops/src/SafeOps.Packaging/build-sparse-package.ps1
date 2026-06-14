@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputRoot = "artifacts",
-    [string]$Publisher = "CN=SafeOps",
+    [string]$Publisher = "CN=Safe File Undo",
     [string]$Version = "0.0.1.0",
     [string]$CertificateThumbprint = "",
     [string]$CertificatePath = "",
@@ -13,10 +13,10 @@ $ErrorActionPreference = "Stop"
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $outputRootPath = Join-Path $repoRoot $OutputRoot
-$stagingRoot = Join-Path $outputRootPath "SafeOps-sparse-staging"
+$stagingRoot = Join-Path $outputRootPath "Safe File Undo-sparse-staging"
 $assetsRoot = Join-Path $stagingRoot "Assets"
 $manifestPath = Join-Path $stagingRoot "AppxManifest.xml"
-$sparsePackagePath = Join-Path $outputRootPath "SafeOps.Sparse.msix"
+$sparsePackagePath = Join-Path $outputRootPath "Safe File Undo.Sparse.msix"
 $clsid = "0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5"
 
 function Get-WindowsSdkTool {
@@ -85,10 +85,10 @@ $manifest = @"
          xmlns:desktop5="http://schemas.microsoft.com/appx/manifest/desktop/windows10/5"
          xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
          IgnorableNamespaces="uap uap10 rescap desktop4 desktop5 com">
-  <Identity Name="SafeOps" Publisher="$escapedPublisher" Version="$Version" ProcessorArchitecture="x64" />
+  <Identity Name="SafeFileUndo" Publisher="$escapedPublisher" Version="$Version" ProcessorArchitecture="x64" />
   <Properties>
-    <DisplayName>SafeOps</DisplayName>
-    <PublisherDisplayName>SafeOps</PublisherDisplayName>
+    <DisplayName>Safe File Undo</DisplayName>
+    <PublisherDisplayName>Safe File Undo</PublisherDisplayName>
     <Logo>Assets\StoreLogo.png</Logo>
     <uap10:AllowExternalContent>true</uap10:AllowExternalContent>
   </Properties>
@@ -100,23 +100,23 @@ $manifest = @"
     <rescap:Capability Name="unvirtualizedResources" />
   </Capabilities>
   <Applications>
-    <Application Id="SafeOps" Executable="SafeOps.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
-      <uap:VisualElements DisplayName="SafeOps" Description="SafeOps" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
+    <Application Id="SafeFileUndo" Executable="Safe File Undo.exe" uap10:TrustLevel="mediumIL" uap10:RuntimeBehavior="win32App">
+      <uap:VisualElements DisplayName="Safe File Undo" Description="Safe File Undo" BackgroundColor="transparent" Square150x150Logo="Assets\Square150x150Logo.png" Square44x44Logo="Assets\Square44x44Logo.png" />
       <Extensions>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:SurrogateServer DisplayName="Safe File Undo Explorer Command">
-              <com:Class Id="$clsid" Path="SafeOps.ShellExt.dll" ThreadingModel="STA" />
+              <com:Class Id="$clsid" Path="Safe File Undo.ShellExt.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>
         </com:Extension>
         <desktop4:Extension Category="windows.fileExplorerContextMenus">
           <desktop4:FileExplorerContextMenus>
             <desktop5:ItemType Type="*">
-              <desktop5:Verb Id="SafeOpsFile" Clsid="$clsid" />
+              <desktop5:Verb Id="SafeFileUndoFile" Clsid="$clsid" />
             </desktop5:ItemType>
             <desktop5:ItemType Type="Directory">
-              <desktop5:Verb Id="SafeOpsDirectory" Clsid="$clsid" />
+              <desktop5:Verb Id="SafeFileUndoDirectory" Clsid="$clsid" />
             </desktop5:ItemType>
           </desktop4:FileExplorerContextMenus>
         </desktop4:Extension>
@@ -176,4 +176,4 @@ if (-not [string]::IsNullOrWhiteSpace($CertificateThumbprint) -or -not [string]:
     }
 }
 
-Write-Host "SafeOps sparse package created: $sparsePackagePath"
+Write-Host "Safe File Undo sparse package created: $sparsePackagePath"

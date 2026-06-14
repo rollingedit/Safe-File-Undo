@@ -146,7 +146,7 @@ function Get-SafeOpsProcessesUnderRoot {
     )
 
     $rootPath = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
-    @(Get-CimInstance Win32_Process -Filter "name = 'SafeOps.exe' or name = 'SafeOps.Desktop.exe'" | Where-Object {
+    @(Get-CimInstance Win32_Process -Filter "name = 'Safe File Undo.exe' or name = 'Safe File Undo.Desktop.exe'" | Where-Object {
         -not [string]::IsNullOrWhiteSpace($_.ExecutablePath) -and
             [System.IO.Path]::GetFullPath($_.ExecutablePath).StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)
     })
@@ -172,10 +172,10 @@ function Assert-ReleaseInstallerLaunchesDesktopTrayOnly {
     Start-Sleep -Seconds 2
     $processes = @(Get-SafeOpsProcessesUnderRoot -Root $Root)
     $consoleTrayProcesses = @($processes | Where-Object {
-        $_.Name -ieq "SafeOps.exe" -and $_.CommandLine -like "*--tray-ui*"
+        $_.Name -ieq "Safe File Undo.exe" -and $_.CommandLine -like "*--tray-ui*"
     })
     if ($consoleTrayProcesses.Count -gt 0) {
-        throw "Release installer launched console SafeOps.exe for tray startup: $($consoleTrayProcesses[0].CommandLine)"
+        throw "Release installer launched console Safe File Undo.exe for tray startup: $($consoleTrayProcesses[0].CommandLine)"
     }
 }
 
@@ -200,16 +200,16 @@ if (-not (Test-Path $packageManifest)) {
 }
 
 $manifest = Get-Content -Raw -Path $packageManifest | ConvertFrom-Json
-if ($manifest.entryPoint -ne "SafeOps.exe" -or
-    $manifest.desktopEntryPoint -ne "SafeOps.Desktop.exe" -or
-    $manifest.shellExtension -ne "SafeOps.ShellExt.dll" -or
+if ($manifest.entryPoint -ne "Safe File Undo.exe" -or
+    $manifest.desktopEntryPoint -ne "Safe File Undo.Desktop.exe" -or
+    $manifest.shellExtension -ne "Safe File Undo.ShellExt.dll" -or
     $manifest.notificationProtocol -ne "safeops" -or
-    $manifest.startupCommand -ne "SafeOps.Desktop.exe --tray-ui") {
+    $manifest.startupCommand -ne "Safe File Undo.Desktop.exe --tray-ui") {
     throw "Package manifest does not describe the expected SafeOps entry points."
 }
 
-if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.Sparse.msix"))) {
-    throw "Package did not include SafeOps sparse package."
+if (-not (Test-Path (Join-Path $packageRootPath "Safe File Undo.Sparse.msix"))) {
+    throw "Package did not include Safe File Undo sparse package."
 }
 
 foreach ($requiredFile in $manifest.requiredFiles) {
@@ -231,9 +231,9 @@ try {
         -RegistryRoot $registryRoot `
         -StartupRegistryRoot $startupRegistryRoot
 
-    $installedExe = Join-Path $installRoot "SafeOps.exe"
-    $installedDesktopExe = Join-Path $installRoot "SafeOps.Desktop.exe"
-    $installedShellDll = Join-Path $installRoot "SafeOps.ShellExt.dll"
+    $installedExe = Join-Path $installRoot "Safe File Undo.exe"
+    $installedDesktopExe = Join-Path $installRoot "Safe File Undo.Desktop.exe"
+    $installedShellDll = Join-Path $installRoot "Safe File Undo.ShellExt.dll"
     $installedNotificationsDll = Join-Path $installRoot "SafeOps.Notifications.dll"
     if (-not (Test-Path $installedExe) -or -not (Test-Path $installedDesktopExe) -or -not (Test-Path $installedShellDll) -or -not (Test-Path $installedNotificationsDll)) {
         throw "Developer install did not copy required SafeOps binaries to $installRoot"
@@ -350,7 +350,7 @@ try {
             -StartMenuProgramsRoot $startMenuProgramsRoot `
             -AllowUnsigned
 
-        $releaseLaunchDesktopExe = Join-Path $releaseLaunchInstallRoot "SafeOps.Desktop.exe"
+        $releaseLaunchDesktopExe = Join-Path $releaseLaunchInstallRoot "Safe File Undo.Desktop.exe"
         Assert-RegistryValue -Path $releaseLaunchStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseLaunchDesktopExe`" --tray-ui"
         Assert-ReleaseInstallerLaunchesDesktopTrayOnly -Root $releaseLaunchInstallRoot
     }
@@ -386,10 +386,10 @@ try {
         -NoLaunch `
         -AllowUnsigned
 
-    $releaseInstalledExe = Join-Path $releaseInstallRoot "SafeOps.exe"
-    $releaseInstalledDesktopExe = Join-Path $releaseInstallRoot "SafeOps.Desktop.exe"
+    $releaseInstalledExe = Join-Path $releaseInstallRoot "Safe File Undo.exe"
+    $releaseInstalledDesktopExe = Join-Path $releaseInstallRoot "Safe File Undo.Desktop.exe"
     if (-not (Test-Path $releaseInstalledExe)) {
-        throw "Installer did not copy SafeOps.exe to $releaseInstallRoot"
+        throw "Installer did not copy Safe File Undo.exe to $releaseInstallRoot"
     }
 
     New-Item -ItemType Directory -Path (Split-Path -Parent $releasePayloadSentinel) -Force | Out-Null
@@ -436,7 +436,7 @@ try {
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "SafeOps.ShellExt.dll")
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "Safe File Undo.ShellExt.dll")
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
@@ -450,7 +450,7 @@ try {
         -AllowUnsigned
 
     if (-not (Test-Path $releaseInstalledExe)) {
-        throw "Installer upgrade did not preserve installed SafeOps.exe at $releaseInstallRoot"
+        throw "Installer upgrade did not preserve installed Safe File Undo.exe at $releaseInstallRoot"
     }
 
     if ((Get-Content -Raw -Path $releaseDataSentinel).Trim() -ne "release transaction data sentinel") {
@@ -522,7 +522,7 @@ try {
         throw "Developer NoStartup install wrote startup registration: $startupRegistryRoot"
     }
 
-    $noStartupExe = Join-Path $noStartupInstallRoot "SafeOps.exe"
+    $noStartupExe = Join-Path $noStartupInstallRoot "Safe File Undo.exe"
     $activationManifest = Join-Path $testRoot "explorer-selection.txt"
     Set-Content -Path $activationManifest -Value @("C:\Temp\startup-disabled.txt")
     Invoke-InstalledSafeOps -Exe $noStartupExe -Arguments @("--from-explorer", "--manifest", $activationManifest)

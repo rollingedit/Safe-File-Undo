@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace SafeOps.Storage;
 
-public sealed class SafeOpsDatabase
+public sealed class SafeOpsDatabase : IDisposable
 {
     private readonly string _connectionString;
 
@@ -19,7 +19,8 @@ public sealed class SafeOpsDatabase
         {
             DataSource = databasePath,
             Mode = SqliteOpenMode.ReadWriteCreate,
-            Cache = SqliteCacheMode.Shared
+            Cache = SqliteCacheMode.Shared,
+            Pooling = false
         }.ToString();
     }
 
@@ -201,5 +202,10 @@ public sealed class SafeOpsDatabase
         command.CommandText = commandText;
         configure?.Invoke(command);
         command.ExecuteNonQuery();
+    }
+
+    public void Dispose()
+    {
+        SqliteConnection.ClearAllPools();
     }
 }

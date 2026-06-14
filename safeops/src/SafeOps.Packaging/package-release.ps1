@@ -12,16 +12,16 @@ $packageScript = Join-Path $PSScriptRoot "package-dev.ps1"
 $setupProject = Join-Path $repoRoot "safeops\src\SafeOps.Setup\SafeOps.Setup.csproj"
 $dotNetSdkResolver = Join-Path $repoRoot "safeops\tools\build\resolve-dotnet-sdk.ps1"
 $outputRootPath = Join-Path $repoRoot $OutputRoot
-$packageRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
+$packageRoot = Join-Path $outputRootPath "Safe File Undo-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
-$symbolsPath = Join-Path $outputRootPath "SafeOps-$Runtime-symbols.zip"
+$symbolsPath = Join-Path $outputRootPath "Safe File Undo-$Runtime-symbols.zip"
 $bundleStagingRoot = Join-Path $outputRootPath "release-staging"
-$bundleRoot = Join-Path $bundleStagingRoot "SafeOps-$Runtime-local-release"
+$bundleRoot = Join-Path $bundleStagingRoot "Safe File Undo-$Runtime-local-release"
 $bundlePath = Join-Path $outputRootPath "Safe File Undo-$Runtime-local-release.zip"
 $bundleChecksumPath = "$bundlePath.sha256"
 $setupPublishRoot = Join-Path $outputRootPath "SafeFileUndoSetup-publish"
 $setupPath = Join-Path $outputRootPath "Safe File Undo Setup.exe"
-$topLevelSparsePackage = Join-Path $outputRootPath "SafeOps.Sparse.msix"
+$topLevelSparsePackage = Join-Path $outputRootPath "Safe File Undo.Sparse.msix"
 
 . $dotNetSdkResolver
 $dotnet = Initialize-SafeOpsDotNetSdk -RepoRoot $repoRoot
@@ -81,21 +81,21 @@ try {
     }
 
     New-Item -ItemType Directory -Path $bundleRoot -Force | Out-Null
-    Copy-RequiredItem -Source $packageRoot -Destination (Join-Path $bundleRoot "SafeOps-$Runtime")
+    Copy-RequiredItem -Source $packageRoot -Destination (Join-Path $bundleRoot "Safe File Undo-$Runtime")
     Copy-RequiredItem -Source $checksumsPath -Destination (Join-Path $bundleRoot "SHA256SUMS.txt")
-    Copy-RequiredItem -Source $symbolsPath -Destination (Join-Path $bundleRoot "SafeOps-$Runtime-symbols.zip")
+    Copy-RequiredItem -Source $symbolsPath -Destination (Join-Path $bundleRoot "Safe File Undo-$Runtime-symbols.zip")
 
     $readme = @(
         "Safe File Undo Local Release",
         "",
         "Install:",
-        "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\install.ps1 -PackageRoot .\SafeOps-$Runtime -AllowUnsigned",
+        "powershell -ExecutionPolicy Bypass -File .\Safe File Undo-$Runtime\tools\install.ps1 -PackageRoot .\Safe File Undo-$Runtime -AllowUnsigned",
         "",
         "Uninstall:",
-        "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\uninstall.ps1",
+        "powershell -ExecutionPolicy Bypass -File .\Safe File Undo-$Runtime\tools\uninstall.ps1",
         "",
         "Remove app data as well:",
-        "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\uninstall.ps1 -RemoveData",
+        "powershell -ExecutionPolicy Bypass -File .\Safe File Undo-$Runtime\tools\uninstall.ps1 -RemoveData",
         "",
         "Package checksum validation:",
         "The installer validates package contents against SHA256SUMS.txt before copying files.",
@@ -116,7 +116,7 @@ try {
     Set-Content -Path $bundleChecksumPath -Value "$($bundleHash.Hash.ToLowerInvariant())  $(Split-Path -Leaf $bundlePath)"
 
     Invoke-Native { & $dotnet publish $setupProject -c $Configuration -r $Runtime --self-contained true -o $setupPublishRoot /p:SetupPayloadZip="$bundlePath" }
-    $publishedSetup = Join-Path $setupPublishRoot "SafeOps.Setup.exe"
+    $publishedSetup = Join-Path $setupPublishRoot "Safe File Undo.Setup.exe"
     if (-not (Test-Path -LiteralPath $publishedSetup)) {
         throw "Published setup executable was not found: $publishedSetup"
     }

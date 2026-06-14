@@ -228,10 +228,10 @@ try {
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-undo-ui }
     Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-explorer-ctrl-z-ui }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\SafeOps-win-x64" }
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\SafeOps-win-x64" }
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $nativeExplorerOwnershipTest -PackageRoot "artifacts\SafeOps-win-x64" }
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\SafeOps-win-x64" -AllowUnsigned }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\Safe File Undo-win-x64" }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\Safe File Undo-win-x64" }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $nativeExplorerOwnershipTest -PackageRoot "artifacts\Safe File Undo-win-x64" }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\Safe File Undo-win-x64" -AllowUnsigned }
     [scriptblock]::Create((Get-Content -Raw -Path $localReleaseValidation)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $releasePackageScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $releaseBundleTest)) | Out-Null
@@ -254,7 +254,7 @@ try {
         throw "Windows Sandbox local validation runner did not include AllowUnsigned."
     }
 
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\SafeOps-win-x64" -RegisterSparsePackage }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $windowsSandboxTest -PackageRoot "artifacts\Safe File Undo-win-x64" -RegisterSparsePackage }
     $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
     if ($sandboxRunnerContent.IndexOf('if ($false) {', [StringComparison]::Ordinal) -lt 0 -or
         $sandboxRunnerContent.IndexOf('$installParameters.AllowUnsigned = $true', [StringComparison]::Ordinal) -lt 0) {
@@ -271,8 +271,8 @@ try {
         throw "Signing script must build the sparse package under the selected package root parent, not hardcoded artifacts."
     }
 
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $checksumScript -PackageRoot "artifacts\SafeOps-win-x64" }
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot "artifacts\SafeOps-win-x64" -CheckOnly }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $checksumScript -PackageRoot "artifacts\Safe File Undo-win-x64" }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingScript -PackageRoot "artifacts\Safe File Undo-win-x64" -CheckOnly }
 
     $manifest = Join-Path $env:TEMP ("safeops-manifest-" + [guid]::NewGuid().ToString("N") + ".txt")
     try {

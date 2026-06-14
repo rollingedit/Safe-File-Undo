@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [switch]$AllowUntrustedRoot
 )
 
@@ -23,7 +23,7 @@ function Resolve-InputPath {
 
 $packagePath = Resolve-InputPath $PackageRoot
 $manifestPath = Join-Path $packagePath "PACKAGE_MANIFEST.json"
-$sparsePackagePath = Join-Path $packagePath "SafeOps.Sparse.msix"
+$sparsePackagePath = Join-Path $packagePath "Safe File Undo.Sparse.msix"
 
 if (-not (Test-Path $packagePath)) {
     throw "Package root was not found: $packagePath"
@@ -78,6 +78,6 @@ foreach ($target in $targets) {
     throw "Invalid signature for $($target.FullName): $($signature.Status) $($signature.StatusMessage)"
 }
 
-Write-Host "SafeOps signed artifact validation passed."
+Write-Host "Safe File Undo signed artifact validation passed."
 Write-Host "Signed artifacts: $($targets.Count)"
 Write-Host "Certificate: $($manifest.certificateSubject)"

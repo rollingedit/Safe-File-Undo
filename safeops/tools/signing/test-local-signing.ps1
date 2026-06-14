@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputRoot = "artifacts\LocalSignedProbe",
-    [string]$Subject = "CN=SafeOps Local Test Signing",
+    [string]$Subject = "CN=Safe File Undo Local Test Signing",
     [int]$DaysValid = 7
 )
 
@@ -56,7 +56,7 @@ function Resolve-PackageRoot {
         $outputRootPath = Join-Path $repoRoot $Root
     }
 
-    return Join-Path $outputRootPath "SafeOps-win-x64"
+    return Join-Path $outputRootPath "Safe File Undo-win-x64"
 }
 
 $thumbprint = ""
@@ -79,7 +79,7 @@ try {
     powershell -ExecutionPolicy Bypass -File $signatureTest -PackageRoot $packageRoot -AllowUntrustedRoot
     powershell -ExecutionPolicy Bypass -File $checksumTest -PackageRoot $packageRoot
 
-    Write-Host "SafeOps local signing validation passed."
+    Write-Host "Safe File Undo local signing validation passed."
     Write-Host "PackageRoot: $packageRoot"
 }
 finally {

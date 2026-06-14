@@ -9,6 +9,7 @@
   </ItemGroup>
 
   <PropertyGroup>
+    <AssemblyName>Safe File Undo.App</AssemblyName>
     <OutputType>Exe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>

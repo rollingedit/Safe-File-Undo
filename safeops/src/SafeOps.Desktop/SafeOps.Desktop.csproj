@@ -8,6 +8,7 @@
   </ItemGroup>
 
   <PropertyGroup>
+    <AssemblyName>Safe File Undo.Desktop</AssemblyName>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <Nullable>enable</Nullable>

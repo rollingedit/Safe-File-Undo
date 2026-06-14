@@ -14,14 +14,14 @@ if ([string]::IsNullOrWhiteSpace($PackageRoot)) {
 }
 
 $packageRootPath = Resolve-Path $PackageRoot
-$safeOpsExe = Join-Path $packageRootPath "SafeOps.exe"
-$shellDll = Join-Path $packageRootPath "SafeOps.ShellExt.dll"
+$safeOpsExe = Join-Path $packageRootPath "Safe File Undo.exe"
+$shellDll = Join-Path $packageRootPath "Safe File Undo.ShellExt.dll"
 if (-not (Test-Path $safeOpsExe)) {
-    throw "SafeOps.exe was not found in package root: $safeOpsExe"
+    throw "Safe File Undo.exe was not found in package root: $safeOpsExe"
 }
 
 if (-not (Test-Path $shellDll)) {
-    throw "SafeOps.ShellExt.dll was not found in package root: $shellDll"
+    throw "Safe File Undo.ShellExt.dll was not found in package root: $shellDll"
 }
 
 if (Test-Path $InstallRoot) {
@@ -31,9 +31,9 @@ if (Test-Path $InstallRoot) {
 New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
 Copy-Item -Path (Join-Path $packageRootPath "*") -Destination $InstallRoot -Recurse -Force
 
-$installedExe = Join-Path $InstallRoot "SafeOps.exe"
-$installedDesktopExe = Join-Path $InstallRoot "SafeOps.Desktop.exe"
-$installedShellDll = Join-Path $InstallRoot "SafeOps.ShellExt.dll"
+$installedExe = Join-Path $InstallRoot "Safe File Undo.exe"
+$installedDesktopExe = Join-Path $InstallRoot "Safe File Undo.Desktop.exe"
+$installedShellDll = Join-Path $InstallRoot "Safe File Undo.ShellExt.dll"
 & (Join-Path $PSScriptRoot "repair-shell-registration.ps1") `
     -SafeFileUndoExe $installedExe `
     -ShellDll $installedShellDll `

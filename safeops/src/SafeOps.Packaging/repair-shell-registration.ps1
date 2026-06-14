@@ -2,7 +2,7 @@
 param(
     [string]$Configuration = "Debug",
     [string]$Platform = "x64",
-    [string]$SafeFileUndoExe = "SafeOps.exe",
+    [string]$SafeFileUndoExe = "Safe File Undo.exe",
     [string]$RegistryRoot = "HKCU:\Software\Classes",
     [string]$ShellDll = ""
 )
@@ -12,12 +12,12 @@ $ErrorActionPreference = "Stop"
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 if ([string]::IsNullOrWhiteSpace($ShellDll)) {
-    $packagedShellDll = Join-Path (Split-Path -Parent $PSScriptRoot) "SafeOps.ShellExt.dll"
+    $packagedShellDll = Join-Path (Split-Path -Parent $PSScriptRoot) "Safe File Undo.ShellExt.dll"
     $ShellDll = if (Test-Path $packagedShellDll) {
         $packagedShellDll
     }
     else {
-        Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
+        Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\Safe File Undo.ShellExt.dll"
     }
 }
 

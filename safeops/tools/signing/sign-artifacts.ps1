@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [string]$CertificateThumbprint = "",
     [string]$CertificatePath = "",
     [string]$CertificatePassword = $env:SAFEOPS_SIGNING_CERT_PASSWORD,
@@ -32,8 +32,8 @@ $checksumsPath = Join-Path $packageParent "SHA256SUMS.txt"
 $symbolsPath = Join-Path $packageParent "$packageLeaf-symbols.zip"
 $manifestPath = Join-Path $packagePath "PACKAGE_MANIFEST.json"
 $sparsePackageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\build-sparse-package.ps1"
-$sparsePackagePath = Join-Path $packagePath "SafeOps.Sparse.msix"
-$sparsePackageOutputPath = Join-Path $packageParent "SafeOps.Sparse.msix"
+$sparsePackagePath = Join-Path $packagePath "Safe File Undo.Sparse.msix"
+$sparsePackageOutputPath = Join-Path $packageParent "Safe File Undo.Sparse.msix"
 
 function Get-RelativePath {
     param(
@@ -92,7 +92,7 @@ if (-not (Test-Path $manifestPath)) {
 }
 
 if (-not (Test-Path $sparsePackagePath)) {
-    throw "SafeOps sparse package was not found: $sparsePackagePath."
+    throw "Safe File Undo sparse package was not found: $sparsePackagePath."
 }
 
 $signTargets = Get-ChildItem -Path $packagePath -File -Recurse |

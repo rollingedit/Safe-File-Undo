@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$VmName = "Safe File Undo",
-    [string]$ReleaseBundle = "artifacts\SafeOps-win-x64-local-release.zip",
+    [string]$ReleaseBundle = "artifacts\Safe File Undo-win-x64-local-release.zip",
     [string]$GuestUser = "",
     [string]$GuestPassword = "",
     [string]$GuestPasswordFile = "",
@@ -20,7 +20,7 @@ $hostRunnerPath = Join-Path $virtualBoxArtifactsRoot "run-safeops-vbox-release.p
 $hostResultPath = Join-Path $virtualBoxArtifactsRoot "safeops-vbox-result.txt"
 $guestRoot = "C:\Users\Public\SafeOpsValidation"
 $guestRunnerPath = "$guestRoot\run-safeops-vbox-release.ps1"
-$guestBundlePath = "$guestRoot\SafeOps-win-x64-local-release.zip"
+$guestBundlePath = "$guestRoot\Safe File Undo-win-x64-local-release.zip"
 $guestChecksumPath = "$guestBundlePath.sha256"
 $guestResultPath = "$guestRoot\safeops-vbox-result.txt"
 
@@ -189,7 +189,7 @@ try {
 $ErrorActionPreference = "Stop"
 
 $root = "C:\Users\Public\SafeOpsValidation"
-$bundle = Join-Path $root "SafeOps-win-x64-local-release.zip"
+$bundle = Join-Path $root "Safe File Undo-win-x64-local-release.zip"
 $checksum = "$bundle.sha256"
 $extractRoot = Join-Path $root "Extracted"
 $installRoot = Join-Path $env:LOCALAPPDATA "SafeOps\App"
@@ -219,13 +219,13 @@ try {
     New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
     Expand-Archive -LiteralPath $bundle -DestinationPath $extractRoot -Force
 
-    $packageRoot = Join-Path $extractRoot "SafeOps-win-x64"
+    $packageRoot = Join-Path $extractRoot "Safe File Undo-win-x64"
     $installScript = Join-Path $packageRoot "tools\install.ps1"
     $uninstallScript = Join-Path $packageRoot "tools\uninstall.ps1"
     & $installScript -PackageRoot $packageRoot -AllowUnsigned
     "Installed" | Add-Content -Path $resultPath
 
-    $safeOpsExe = Join-Path $installRoot "SafeOps.exe"
+    $safeOpsExe = Join-Path $installRoot "Safe File Undo.exe"
     & $safeOpsExe --self-test-launch
     if ($LASTEXITCODE -ne 0) {
         throw "Safe File Undo launch smoke failed inside guest with exit code $LASTEXITCODE."

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [switch]$AllowForegroundAutomation
 )
 
@@ -18,14 +18,14 @@ else {
     Resolve-Path (Join-Path $repoRoot $PackageRoot)
 }
 
-$safeOpsExe = Join-Path $resolvedPackageRoot "SafeOps.exe"
+$safeOpsExe = Join-Path $resolvedPackageRoot "Safe File Undo.exe"
 if (-not (Test-Path -LiteralPath $safeOpsExe)) {
-    throw "SafeOps.exe was not found: $safeOpsExe"
+    throw "Safe File Undo.exe was not found: $safeOpsExe"
 }
 
-$safeOpsDesktopExe = Join-Path $resolvedPackageRoot "SafeOps.Desktop.exe"
+$safeOpsDesktopExe = Join-Path $resolvedPackageRoot "Safe File Undo.Desktop.exe"
 if (-not (Test-Path -LiteralPath $safeOpsDesktopExe)) {
-    throw "SafeOps.Desktop.exe was not found: $safeOpsDesktopExe"
+    throw "Safe File Undo.Desktop.exe was not found: $safeOpsDesktopExe"
 }
 
 Add-Type -AssemblyName UIAutomationClient

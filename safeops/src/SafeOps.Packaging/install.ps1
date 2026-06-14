@@ -184,7 +184,7 @@ function Stop-InstalledSafeOpsProcesses {
     }
 
     $rootPath = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
-    $processes = @(Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Where-Object {
+    $processes = @(Get-Process "Safe File Undo","Safe File Undo.App","Safe File Undo.Desktop",SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Where-Object {
         try {
             -not [string]::IsNullOrWhiteSpace($_.Path) -and
                 [System.IO.Path]::GetFullPath($_.Path).StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)
@@ -244,9 +244,9 @@ if ([string]::IsNullOrWhiteSpace($PackageRoot)) {
 }
 
 $packageRootPath = Resolve-Path $PackageRoot
-$safeOpsExe = Join-Path $packageRootPath "SafeOps.exe"
-$desktopExe = Join-Path $packageRootPath "SafeOps.Desktop.exe"
-$shellDll = Join-Path $packageRootPath "SafeOps.ShellExt.dll"
+$safeOpsExe = Join-Path $packageRootPath "Safe File Undo.exe"
+$desktopExe = Join-Path $packageRootPath "Safe File Undo.Desktop.exe"
+$shellDll = Join-Path $packageRootPath "Safe File Undo.ShellExt.dll"
 foreach ($required in @($safeOpsExe, $desktopExe, $shellDll)) {
     if (-not (Test-Path $required)) {
         throw "Required Safe File Undo package file was not found: $required"
@@ -259,7 +259,7 @@ if (-not $AllowUnsigned) {
     Test-PackageSignatures -Root $packageRootPath
 }
 
-$existingExe = Join-Path $InstallRoot "SafeOps.exe"
+$existingExe = Join-Path $InstallRoot "Safe File Undo.exe"
 if (Test-Path $existingExe) {
     Invoke-UpgradeGuard -SafeFileUndoExe $existingExe
     Stop-InstalledSafeOpsProcesses -Root $InstallRoot
@@ -295,9 +295,9 @@ catch {
     throw
 }
 
-$installedExe = Join-Path $InstallRoot "SafeOps.exe"
-$installedDesktopExe = Join-Path $InstallRoot "SafeOps.Desktop.exe"
-$installedShellDll = Join-Path $InstallRoot "SafeOps.ShellExt.dll"
+$installedExe = Join-Path $InstallRoot "Safe File Undo.exe"
+$installedDesktopExe = Join-Path $InstallRoot "Safe File Undo.Desktop.exe"
+$installedShellDll = Join-Path $InstallRoot "Safe File Undo.ShellExt.dll"
 $installedTools = Join-Path $InstallRoot "tools"
 
 & (Join-Path $installedTools "repair-shell-registration.ps1") `
@@ -318,7 +318,7 @@ if (-not $NoStartup) {
 New-SafeOpsShortcut -SafeOpsDesktopExe $installedDesktopExe -ProgramsRoot $StartMenuProgramsRoot
 
 if ($RegisterSparsePackage) {
-    $sparsePackage = Join-Path $InstallRoot "SafeOps.Sparse.msix"
+    $sparsePackage = Join-Path $InstallRoot "Safe File Undo.Sparse.msix"
     if (-not (Test-Path $sparsePackage)) {
         throw "Safe File Undo sparse package was not found: $sparsePackage"
     }

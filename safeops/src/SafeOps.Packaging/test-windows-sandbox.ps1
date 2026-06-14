@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [switch]$AllowUnsigned,
     [switch]$RegisterSparsePackage,
     [switch]$Launch,
@@ -47,7 +47,7 @@ foreach ($part in ($sandboxPackageRelativePath -split '\\')) {
     }
 }
 
-if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.exe"))) {
+if (-not (Test-Path (Join-Path $packageRootPath "Safe File Undo.exe"))) {
     throw "Safe File Undo package was not found at $packageRootPath. Run package-dev.ps1 first."
 }
 
@@ -75,7 +75,7 @@ function Invoke-SafeOps {
         [string[]]$Arguments
     )
 
-    $exe = Join-Path $installRoot "SafeOps.exe"
+    $exe = Join-Path $installRoot "Safe File Undo.exe"
     & $exe @Arguments
     if ($LASTEXITCODE -ne 0) {
         throw "SafeOps command failed with exit code ${LASTEXITCODE}: $($Arguments -join ' ')"

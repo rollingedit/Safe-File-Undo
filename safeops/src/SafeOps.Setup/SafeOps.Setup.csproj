@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
+    <AssemblyName>Safe File Undo.Setup</AssemblyName>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -14,7 +15,7 @@
   </PropertyGroup>
 
   <ItemGroup Condition="'$(SetupPayloadZip)' != ''">
-    <EmbeddedResource Include="$(SetupPayloadZip)" LogicalName="SafeOpsPayload.zip" />
+    <EmbeddedResource Include="$(SetupPayloadZip)" LogicalName="SafeFileUndoPayload.zip" />
   </ItemGroup>
 
 </Project>

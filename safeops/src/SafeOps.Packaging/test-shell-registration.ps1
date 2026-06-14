@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
-$shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
+$shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\Safe File Undo.ShellExt.dll"
 $testRootName = "SafeOpsRegistrationTest-$([guid]::NewGuid().ToString("N"))"
 $registryRoot = "HKCU:\Software\Classes\$testRootName"
 
@@ -55,7 +55,7 @@ function Assert-ShellRegistration {
     )) {
         Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "Safe File Undo..."
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
-        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected "SafeOps.exe"
+        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected "Safe File Undo.exe"
     }
 
     foreach ($copyHook in @(
@@ -72,7 +72,7 @@ try {
         -Configuration $Configuration `
         -Platform $Platform `
         -ShellDll $shellDll `
-        -SafeFileUndoExe "SafeOps.exe" `
+        -SafeFileUndoExe "Safe File Undo.exe" `
         -RegistryRoot $registryRoot
 
     Assert-ShellRegistration -Root $registryRoot -Dll $shellDll
@@ -82,7 +82,7 @@ try {
         -Configuration $Configuration `
         -Platform $Platform `
         -ShellDll $shellDll `
-        -SafeFileUndoExe "SafeOps.exe" `
+        -SafeFileUndoExe "Safe File Undo.exe" `
         -RegistryRoot $registryRoot
     Assert-ShellRegistration -Root $registryRoot -Dll $shellDll
 

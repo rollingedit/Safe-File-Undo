@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64"
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64"
 )
 
 $ErrorActionPreference = "Stop"
@@ -108,6 +108,6 @@ foreach ($expectedPath in $expectedByPath.Keys) {
     }
 }
 
-Write-Host "SafeOps package checksum validation passed."
+Write-Host "Safe File Undo package checksum validation passed."
 Write-Host "Checked artifacts: $($seen.Count)"
 Write-Host "Checksums: $checksumsPath"

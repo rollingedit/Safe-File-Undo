@@ -7,11 +7,11 @@ param(
 $ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($SafeFileUndoExe)) {
-    $SafeFileUndoExe = Join-Path (Split-Path -Parent $PSScriptRoot) "SafeOps.exe"
+    $SafeFileUndoExe = Join-Path (Split-Path -Parent $PSScriptRoot) "Safe File Undo.exe"
 }
 
 if (-not (Test-Path $SafeFileUndoExe)) {
-    throw "SafeOps.exe was not found: $SafeFileUndoExe"
+    throw "Safe File Undo.exe was not found: $SafeFileUndoExe"
 }
 
 $safeOpsExePath = (Resolve-Path $SafeFileUndoExe).Path

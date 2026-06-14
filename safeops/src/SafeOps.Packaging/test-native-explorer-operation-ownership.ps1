@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64"
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64"
 )
 
 $ErrorActionPreference = "Stop"
@@ -13,9 +13,9 @@ else {
     Resolve-Path (Join-Path $repoRoot $PackageRoot)
 }
 
-$safeOpsExe = Join-Path $resolvedPackageRoot "SafeOps.exe"
+$safeOpsExe = Join-Path $resolvedPackageRoot "Safe File Undo.exe"
 if (-not (Test-Path -LiteralPath $safeOpsExe)) {
-    throw "SafeOps.exe was not found: $safeOpsExe"
+    throw "Safe File Undo.exe was not found: $safeOpsExe"
 }
 
 & $safeOpsExe --self-test-owned-explorer-operation
@@ -64,5 +64,5 @@ if ($content.IndexOf("OwnedInputLivePASS", [StringComparison]::Ordinal) -lt 0 -a
     throw "Windows Sandbox harness must report OwnedInputLivePASS for live Explorer owned-input validation."
 }
 
-Write-Host "SafeOps native Explorer ownership gate passed."
+Write-Host "Safe File Undo native Explorer ownership gate passed."
 Write-Host "Live foreground proof is covered by test-live-explorer-owned-input.ps1 and must run via Windows Sandbox with -RunOwnedInputLive."

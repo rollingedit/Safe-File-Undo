@@ -221,7 +221,7 @@ std::wstring ResolveSafeOpsExecutable()
     if (moduleLength > 0 && moduleLength < ARRAYSIZE(modulePath))
     {
         PathRemoveFileSpecW(modulePath);
-        std::wstring adjacentExe = std::wstring(modulePath) + L"\\SafeOps.exe";
+        std::wstring adjacentExe = std::wstring(modulePath) + L"\\Safe File Undo.exe";
         if (PathFileExistsW(adjacentExe.c_str()))
         {
             return adjacentExe;
@@ -229,7 +229,7 @@ std::wstring ResolveSafeOpsExecutable()
     }
 
     wchar_t pathExe[MAX_PATH]{};
-    DWORD pathLength = SearchPathW(nullptr, L"SafeOps.exe", nullptr, ARRAYSIZE(pathExe), pathExe, nullptr);
+    DWORD pathLength = SearchPathW(nullptr, L"Safe File Undo.exe", nullptr, ARRAYSIZE(pathExe), pathExe, nullptr);
     if (pathLength > 0 && pathLength < ARRAYSIZE(pathExe))
     {
         return std::wstring(pathExe, pathLength);
@@ -245,7 +245,7 @@ HRESULT LaunchSafeOps(const std::wstring& manifestPath)
     {
         MessageBoxW(
             nullptr,
-            L"SafeOps.exe was not found next to the shell extension or on PATH. Reinstall or repair SafeOps.",
+            L"Safe File Undo.exe was not found next to the shell extension or on PATH. Reinstall or repair SafeOps.",
             L"SafeOps",
             MB_OK | MB_ICONERROR);
         DeleteFileW(manifestPath.c_str());

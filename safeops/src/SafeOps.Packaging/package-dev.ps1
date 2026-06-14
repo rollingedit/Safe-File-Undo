@@ -15,11 +15,11 @@ $iconPath = Join-Path $repoRoot "safeops\assets\SafeOps.ico"
 $sparsePackageScript = Join-Path $PSScriptRoot "build-sparse-package.ps1"
 $dotNetSdkResolver = Join-Path $repoRoot "safeops\tools\build\resolve-dotnet-sdk.ps1"
 $outputRootPath = Join-Path $repoRoot $OutputRoot
-$publishRoot = Join-Path $outputRootPath "SafeOps-$Runtime"
+$publishRoot = Join-Path $outputRootPath "Safe File Undo-$Runtime"
 $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
 $releaseNotesPath = Join-Path $publishRoot "RELEASE_NOTES.txt"
 $packageManifestPath = Join-Path $publishRoot "PACKAGE_MANIFEST.json"
-$symbolsArchivePath = Join-Path $outputRootPath "SafeOps-$Runtime-symbols.zip"
+$symbolsArchivePath = Join-Path $outputRootPath "Safe File Undo-$Runtime-symbols.zip"
 
 . $dotNetSdkResolver
 $dotnet = Initialize-SafeOpsDotNetSdk -RepoRoot $repoRoot
@@ -85,7 +85,7 @@ function Write-ReleaseNotes {
     $builtAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-dd HH:mm:ss 'UTC'")
 
     $lines = @(
-        "SafeOps Developer Package",
+        "Safe File Undo Developer Package",
         "",
         "Build: $commit",
         "Branch: $branch",
@@ -104,9 +104,9 @@ function Write-ReleaseNotes {
         "- Sign binaries before using tools/install.ps1 without -AllowUnsigned.",
         "",
         "Important:",
-        "- SafeOps never inspects or predicts Explorer's private native Ctrl+Z stack.",
-        "- Explorer Ctrl+Z surfaces the SafeOps-owned undo stack when File Explorer is focused and a SafeOps undo is available.",
-        "- Exact undo applies only to SafeOps-owned operations.",
+        "- Safe File Undo never inspects or predicts Explorer's private native Ctrl+Z stack.",
+        "- Explorer filesystem Ctrl+Z always interjects through Safe File Undo.",
+        "- Exact undo applies only to Safe File Undo-owned operations.",
         "- Current release status is blocked until ordinary Explorer copy, move, rename, delete, and replace operations create exact Safe File Undo transactions."
     )
 
@@ -168,7 +168,7 @@ function Write-PackageManifest {
     $branch = (& git rev-parse --abbrev-ref HEAD).Trim()
     $builtAt = (Get-Date).ToUniversalTime().ToString("O")
     $manifest = [ordered]@{
-        name = "SafeOps"
+        name = "Safe File Undo"
         packageKind = "DeveloperPackage"
         version = "0.0.0-dev"
         commit = $commit
@@ -176,11 +176,11 @@ function Write-PackageManifest {
         configuration = $Configuration
         runtime = $Runtime
         builtAtUtc = $builtAt
-        entryPoint = "SafeOps.exe"
-        desktopEntryPoint = "SafeOps.Desktop.exe"
-        shellExtension = "SafeOps.ShellExt.dll"
+        entryPoint = "Safe File Undo.exe"
+        desktopEntryPoint = "Safe File Undo.Desktop.exe"
+        shellExtension = "Safe File Undo.ShellExt.dll"
         notificationProtocol = "safeops"
-        startupCommand = "SafeOps.Desktop.exe --tray-ui"
+        startupCommand = "Safe File Undo.Desktop.exe --tray-ui"
         signed = $false
         requiredFiles = $RequiredFiles
     }
@@ -208,8 +208,8 @@ Push-Location $repoRoot
 try {
     Invoke-Native { & $dotnet publish $appProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
     Invoke-Native { & $dotnet publish $desktopProject -c $Configuration -r $Runtime --self-contained true -o $publishRoot }
-    $publishedAppHost = Join-Path $publishRoot "SafeOps.App.exe"
-    $publishedDesktopHost = Join-Path $publishRoot "SafeOps.Desktop.exe"
+    $publishedAppHost = Join-Path $publishRoot "Safe File Undo.App.exe"
+    $publishedDesktopHost = Join-Path $publishRoot "Safe File Undo.Desktop.exe"
     if (-not (Test-Path $publishedAppHost)) {
         throw "Published app host was not found: $publishedAppHost"
     }
@@ -218,8 +218,18 @@ try {
         throw "Published desktop host was not found: $publishedDesktopHost"
     }
 
-    Copy-Item -LiteralPath $publishedAppHost -Destination (Join-Path $publishRoot "SafeOps.exe") -Force
-    Copy-PackageDocument -Source $iconPath -Destination (Join-Path $publishRoot "SafeOps.ico")
+    Copy-Item -LiteralPath $publishedAppHost -Destination (Join-Path $publishRoot "Safe File Undo.exe") -Force
+    Remove-Item -LiteralPath $publishedAppHost -Force
+    $packagedDesktopHost = Join-Path $publishRoot "Safe File Undo.Desktop.exe"
+    if (-not [string]::Equals(
+        [System.IO.Path]::GetFullPath($publishedDesktopHost),
+        [System.IO.Path]::GetFullPath($packagedDesktopHost),
+        [StringComparison]::OrdinalIgnoreCase))
+    {
+        Copy-Item -LiteralPath $publishedDesktopHost -Destination $packagedDesktopHost -Force
+        Remove-Item -LiteralPath $publishedDesktopHost -Force
+    }
+    Copy-PackageDocument -Source $iconPath -Destination (Join-Path $publishRoot "Safe File Undo.ico")
     Invoke-Native { & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=x64 /m }
 
     $shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
@@ -227,7 +237,7 @@ try {
         throw "Shell extension DLL was not found after build: $shellDll"
     }
 
-    Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "SafeOps.ShellExt.dll") -Force
+    Copy-Item -LiteralPath $shellDll -Destination (Join-Path $publishRoot "Safe File Undo.ShellExt.dll") -Force
     $packageToolsRoot = Join-Path $publishRoot "tools"
     $packageTools = @("build-sparse-package.ps1", "dev-register-shell.ps1", "dev-unregister-shell.ps1", "repair-shell-registration.ps1", "register-protocol.ps1", "unregister-protocol.ps1", "register-startup.ps1", "unregister-startup.ps1", "install.ps1", "uninstall.ps1", "install-dev.ps1", "uninstall-dev.ps1", "test-live-explorer-registration.ps1", "test-live-explorer-click.ps1", "test-live-explorer-ctrl-z.ps1")
     foreach ($tool in $packageTools) {
@@ -245,12 +255,11 @@ try {
 
     Write-ReleaseNotes -Destination $releaseNotesPath -Runtime $Runtime -Configuration $Configuration
     $requiredFiles = @(
-        "SafeOps.exe",
-        "SafeOps.App.exe",
-        "SafeOps.Desktop.exe",
-        "SafeOps.ShellExt.dll",
-        "SafeOps.Notifications.dll",
-        "SafeOps.ico",
+        "Safe File Undo.exe",
+        "Safe File Undo.Desktop.exe",
+        "Safe File Undo.ShellExt.dll",
+        "Safe File Undo.Notifications.dll",
+        "Safe File Undo.ico",
         "README.md",
         "LICENSE.txt",
         "RELEASE_NOTES.txt"
@@ -258,7 +267,7 @@ try {
     Write-PackageManifest -Destination $packageManifestPath -Runtime $Runtime -Configuration $Configuration -RequiredFiles $requiredFiles
     New-SymbolsArchive -PackageRoot $publishRoot -Destination $symbolsArchivePath
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $sparsePackageScript -OutputRoot $OutputRoot }
-    Copy-Item -LiteralPath (Join-Path $outputRootPath "SafeOps.Sparse.msix") -Destination (Join-Path $publishRoot "SafeOps.Sparse.msix") -Force
+    Copy-Item -LiteralPath (Join-Path $outputRootPath "Safe File Undo.Sparse.msix") -Destination (Join-Path $publishRoot "Safe File Undo.Sparse.msix") -Force
 
     $files = @(
         Get-ChildItem -Path $publishRoot -File -Recurse
@@ -273,7 +282,7 @@ try {
     New-Item -ItemType Directory -Path $outputRootPath -Force | Out-Null
     Set-Content -Path $checksumsPath -Value $lines
 
-    Write-Host "SafeOps dev package created: $publishRoot"
+    Write-Host "Safe File Undo dev package created: $publishRoot"
     Write-Host "Symbols: $symbolsArchivePath"
     Write-Host "Checksums: $checksumsPath"
 }

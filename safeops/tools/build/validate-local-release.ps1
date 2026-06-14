@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$PackageRoot = "artifacts\SafeOps-win-x64",
+    [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [switch]$SkipSandbox,
     [switch]$SkipLiveExplorerClick
 )
@@ -92,13 +92,13 @@ function Wait-ForSandboxResult {
 $packageRootFullPath = Resolve-InputPath $PackageRoot
 $packageRootParent = Split-Path -Parent $packageRootFullPath
 $packageRootLeaf = Split-Path -Leaf $packageRootFullPath
-if (-not $packageRootLeaf.StartsWith("SafeOps-", [StringComparison]::OrdinalIgnoreCase)) {
-    throw "PackageRoot folder must be named SafeOps-<runtime> so package-dev.ps1 can rebuild it: $PackageRoot"
+if (-not $packageRootLeaf.StartsWith("Safe File Undo-", [StringComparison]::OrdinalIgnoreCase)) {
+    throw "PackageRoot folder must be named Safe File Undo-<runtime> so package-dev.ps1 can rebuild it: $PackageRoot"
 }
 
-$runtime = $packageRootLeaf.Substring("SafeOps-".Length)
+$runtime = $packageRootLeaf.Substring("Safe File Undo-".Length)
 if ([string]::IsNullOrWhiteSpace($runtime)) {
-    throw "PackageRoot folder must include a runtime suffix, for example artifacts\SafeOps-win-x64."
+    throw "PackageRoot folder must include a runtime suffix, for example artifacts\Safe File Undo-win-x64."
 }
 
 if (-not (Test-Path $packageRootParent)) {
@@ -106,7 +106,7 @@ if (-not (Test-Path $packageRootParent)) {
 }
 
 $outputRoot = Get-RelativePath -BasePath $repoRoot -TargetPath $packageRootParent
-$rebuiltPackageRoot = Join-Path $packageRootParent "SafeOps-$runtime"
+$rebuiltPackageRoot = Join-Path $packageRootParent "Safe File Undo-$runtime"
 $rebuiltPackageRootFullPath = [System.IO.Path]::GetFullPath($rebuiltPackageRoot)
 $packageRootFullPath = [System.IO.Path]::GetFullPath($packageRootFullPath)
 if (-not [string]::Equals($rebuiltPackageRootFullPath, $packageRootFullPath, [StringComparison]::OrdinalIgnoreCase)) {
@@ -119,7 +119,7 @@ Push-Location $repoRoot
 try {
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript -OutputRoot $outputRoot -Runtime $runtime }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $releasePackageScript -OutputRoot $outputRoot -Runtime $runtime }
-    Invoke-Native { powershell -ExecutionPolicy Bypass -File $releaseBundleTest -BundlePath (Join-Path $outputRoot "SafeOps-$runtime-local-release.zip") }
+    Invoke-Native { powershell -ExecutionPolicy Bypass -File $releaseBundleTest -BundlePath (Join-Path $outputRoot "Safe File Undo-$runtime-local-release.zip") }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $checksumTest -PackageRoot $PackageRoot }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $signingReadinessScript -PackageRoot $PackageRoot -CheckOnly }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $localSigningScript }
@@ -137,7 +137,7 @@ try {
         Write-Host ($result -join [Environment]::NewLine)
     }
 
-    Write-Host "SafeOps local release validation passed."
+    Write-Host "Safe File Undo local release validation passed."
 }
 finally {
     Pop-Location

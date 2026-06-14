@@ -117,7 +117,7 @@ public sealed class TrayStatusController : IDisposable
 
     private static Icon LoadSafeOpsIcon()
     {
-        string iconPath = Path.Combine(AppContext.BaseDirectory, "SafeOps.ico");
+        string iconPath = Path.Combine(AppContext.BaseDirectory, "Safe File Undo.ico");
         return File.Exists(iconPath) ? new Icon(iconPath) : SystemIcons.Application;
     }
 

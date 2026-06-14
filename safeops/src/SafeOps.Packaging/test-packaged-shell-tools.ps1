@@ -8,7 +8,7 @@ $ErrorActionPreference = "Stop"
 
 $packageRootPath = Resolve-Path $PackageRoot
 $toolsRoot = Join-Path $packageRootPath "tools"
-$shellDll = Join-Path $packageRootPath "SafeOps.ShellExt.dll"
+$shellDll = Join-Path $packageRootPath "Safe File Undo.ShellExt.dll"
 $repairScript = Join-Path $toolsRoot "repair-shell-registration.ps1"
 $unregisterScript = Join-Path $toolsRoot "dev-unregister-shell.ps1"
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
@@ -63,7 +63,7 @@ try {
     )) {
         Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "Safe File Undo..."
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
-        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected "SafeOps.exe"
+        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected "Safe File Undo.exe"
     }
 
     foreach ($copyHook in @(

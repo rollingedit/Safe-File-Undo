@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$VmName = "Safe File Undo",
-    [string]$ReleaseBundle = "artifacts\SafeOps-win-x64-local-release.zip",
+    [string]$ReleaseBundle = "artifacts\Safe File Undo-win-x64-local-release.zip",
     [string]$IsoPath = "",
     [string]$VBoxManagePath = ""
 )

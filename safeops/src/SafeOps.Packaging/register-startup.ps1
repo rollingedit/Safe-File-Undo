@@ -8,12 +8,12 @@ $ErrorActionPreference = "Stop"
 
 if ([string]::IsNullOrWhiteSpace($SafeFileUndoExe)) {
     $packageRoot = Split-Path -Parent $PSScriptRoot
-    $desktopExe = Join-Path $packageRoot "SafeOps.Desktop.exe"
+    $desktopExe = Join-Path $packageRoot "Safe File Undo.Desktop.exe"
     if (Test-Path $desktopExe) {
         $SafeFileUndoExe = $desktopExe
     }
     else {
-        $SafeFileUndoExe = Join-Path $packageRoot "SafeOps.exe"
+        $SafeFileUndoExe = Join-Path $packageRoot "Safe File Undo.exe"
     }
 }
 
@@ -23,7 +23,7 @@ if (-not (Test-Path $SafeFileUndoExe)) {
 
 $safeOpsExePath = (Resolve-Path $SafeFileUndoExe).Path
 $startupLeaf = Split-Path -Leaf $safeOpsExePath
-if ($startupLeaf -ieq "SafeOps.Desktop.exe") {
+if ($startupLeaf -ieq "Safe File Undo.Desktop.exe") {
     $startupCommand = "`"$safeOpsExePath`" --tray-ui"
 }
 else {

@@ -4,7 +4,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Windows.Forms;
 
-const string PayloadResourceName = "SafeOpsPayload.zip";
+const string PayloadResourceName = "SafeFileUndoPayload.zip";
 
 SetupOptions options;
 try
@@ -61,17 +61,17 @@ return form.ExitCode;
 
 static async Task<int> RunSetupAsync(SetupOptions options, ISetupProgress progress)
 {
-    string tempRoot = Path.Combine(Path.GetTempPath(), "SafeOpsSetup-" + Guid.NewGuid().ToString("N"));
+    string tempRoot = Path.Combine(Path.GetTempPath(), "SafeFileUndoSetup-" + Guid.NewGuid().ToString("N"));
     try
     {
         progress.Report(10, "Extracting Safe File Undo package...");
         Directory.CreateDirectory(tempRoot);
-        string bundlePath = Path.Combine(tempRoot, "SafeOpsPayload.zip");
+        string bundlePath = Path.Combine(tempRoot, "SafeFileUndoPayload.zip");
         ExtractEmbeddedPayload(bundlePath);
         ZipFile.ExtractToDirectory(bundlePath, tempRoot);
 
         string packageRoot = Directory
-            .EnumerateDirectories(tempRoot, "SafeOps-win-x64", SearchOption.AllDirectories)
+            .EnumerateDirectories(tempRoot, "Safe File Undo-win-x64", SearchOption.AllDirectories)
             .OrderBy(path => path.Length)
             .FirstOrDefault()
             ?? throw new InvalidOperationException("Safe File Undo setup payload did not contain the packaged app.");

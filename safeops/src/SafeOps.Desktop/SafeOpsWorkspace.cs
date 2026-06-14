@@ -260,8 +260,8 @@ public sealed class SafeOpsWorkspace : IDisposable
 
         TransactionStepRecord? preserveStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "PreserveDestination", StringComparison.Ordinal));
         string action = preserveStep is not null && !string.IsNullOrWhiteSpace(preserveStep.FromPath)
-            ? "Remove copy and restore previous item"
-            : "Remove copy";
+            ? "Remove copied file and restore previous item"
+            : "Remove copied file";
         return new UndoPromptText(
             "Undo copy?",
             action,
@@ -388,17 +388,18 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     public void Dispose()
     {
+        _database.Dispose();
     }
 
     private static string? FindBroker()
     {
-        string safeOpsExe = Path.Combine(AppContext.BaseDirectory, "SafeOps.exe");
+        string safeOpsExe = Path.Combine(AppContext.BaseDirectory, "Safe File Undo.exe");
         if (File.Exists(safeOpsExe))
         {
             return safeOpsExe;
         }
 
-        string appExe = Path.Combine(AppContext.BaseDirectory, "SafeOps.App.exe");
+        string appExe = Path.Combine(AppContext.BaseDirectory, "Safe File Undo.App.exe");
         if (File.Exists(appExe))
         {
             return appExe;
@@ -415,7 +416,7 @@ public sealed class SafeOpsWorkspace : IDisposable
                 "bin",
                 configuration,
                 "net10.0-windows10.0.19041.0",
-                "SafeOps.App.exe");
+                "Safe File Undo.App.exe");
             if (File.Exists(development))
             {
                 return development;

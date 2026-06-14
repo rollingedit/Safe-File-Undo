@@ -94,8 +94,8 @@ try {
 
     & $installScript -PackageRoot $packageRootPath -InstallRoot $InstallRoot -NoStartup
 
-    $installedExe = Join-Path $InstallRoot "SafeOps.exe"
-    $installedShellDll = Join-Path $InstallRoot "SafeOps.ShellExt.dll"
+    $installedExe = Join-Path $InstallRoot "Safe File Undo.exe"
+    $installedShellDll = Join-Path $InstallRoot "Safe File Undo.ShellExt.dll"
     if (-not (Test-Path $installedExe) -or -not (Test-Path $installedShellDll)) {
         throw "Live explorer install did not copy SafeOps binaries."
     }

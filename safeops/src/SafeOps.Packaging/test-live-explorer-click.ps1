@@ -145,7 +145,7 @@ $safeOpsVerb.DoIt()
 
 $deadline = (Get-Date).AddSeconds(30)
 while ((Get-Date) -lt $deadline) {
-    $safeOpsProcess = Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue
+    $safeOpsProcess = Get-Process "Safe File Undo","Safe File Undo.App","Safe File Undo.Desktop",SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue
     $afterManifests = @()
     if (Test-Path $ManifestRoot) {
         $afterManifests = @(Get-ChildItem -Path $ManifestRoot -Filter *.txt -File | Select-Object -ExpandProperty FullName)
@@ -174,7 +174,7 @@ throw "Safe File Undo shell verb did not launch SafeOps and consume the selectio
         }
     }
     finally {
-        Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+        Get-Process "Safe File Undo","Safe File Undo.App","Safe File Undo.Desktop",SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Stop-Process -Force
         Start-Process explorer.exe
     }
 
@@ -182,7 +182,7 @@ throw "Safe File Undo shell verb did not launch SafeOps and consume the selectio
     Write-Host "SafeOps live Explorer click test passed."
 }
 finally {
-    Get-Process SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Stop-Process -Force
+    Get-Process "Safe File Undo","Safe File Undo.App","Safe File Undo.Desktop",SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Stop-Process -Force
 
     if (Test-Path $testRoot) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force

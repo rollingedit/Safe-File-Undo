@@ -104,17 +104,17 @@ finally {
 }
 
 $requiredEntries = @(
-    "SafeOps-win-x64\SafeOps.exe",
-    "SafeOps-win-x64\SafeOps.Desktop.exe",
-    "SafeOps-win-x64\SafeOps.ShellExt.dll",
-    "SafeOps-win-x64\SafeOps.ico",
-    "SafeOps-win-x64\PACKAGE_MANIFEST.json",
-    "SafeOps-win-x64\RELEASE_NOTES.txt",
-    "SafeOps-win-x64\tools\install.ps1",
-    "SafeOps-win-x64\tools\uninstall.ps1",
-    "SafeOps-win-x64\docs\privacy.md",
+    "Safe File Undo-win-x64\Safe File Undo.exe",
+    "Safe File Undo-win-x64\Safe File Undo.Desktop.exe",
+    "Safe File Undo-win-x64\Safe File Undo.ShellExt.dll",
+    "Safe File Undo-win-x64\Safe File Undo.ico",
+    "Safe File Undo-win-x64\PACKAGE_MANIFEST.json",
+    "Safe File Undo-win-x64\RELEASE_NOTES.txt",
+    "Safe File Undo-win-x64\tools\install.ps1",
+    "Safe File Undo-win-x64\tools\uninstall.ps1",
+    "Safe File Undo-win-x64\docs\privacy.md",
     "SHA256SUMS.txt",
-    "SafeOps-win-x64-symbols.zip",
+    "Safe File Undo-win-x64-symbols.zip",
     "LOCAL_RELEASE_README.txt"
 )
 
@@ -128,13 +128,13 @@ try {
     New-Item -ItemType Directory -Path $extractRoot -Force | Out-Null
     [System.IO.Compression.ZipFile]::ExtractToDirectory($bundleFullPath, $extractRoot)
 
-    $extractedPackageRoot = Join-Path $extractRoot "SafeOps-win-x64"
+    $extractedPackageRoot = Join-Path $extractRoot "Safe File Undo-win-x64"
     $installScript = Join-Path $extractedPackageRoot "tools\install.ps1"
     $uninstallScript = Join-Path $extractedPackageRoot "tools\uninstall.ps1"
-    $safeOpsExe = Join-Path $installRoot "SafeOps.exe"
-    $safeOpsIcon = Join-Path $extractedPackageRoot "SafeOps.ico"
+    $safeOpsExe = Join-Path $installRoot "Safe File Undo.exe"
+    $safeOpsIcon = Join-Path $extractedPackageRoot "Safe File Undo.ico"
     if (-not (Test-Path -LiteralPath $safeOpsIcon)) {
-        throw "Extracted release package is missing SafeOps.ico"
+        throw "Extracted release package is missing Safe File Undo.ico"
     }
 
     & $installScript `
@@ -147,7 +147,7 @@ try {
         -AllowUnsigned
 
     if (-not (Test-Path -LiteralPath $safeOpsExe)) {
-        throw "Extracted release bundle installer did not copy SafeOps.exe to $installRoot"
+        throw "Extracted release bundle installer did not copy Safe File Undo.exe to $installRoot"
     }
 
     & $safeOpsExe --self-test-launch
@@ -190,7 +190,7 @@ try {
         throw "Safe File Undo Setup.exe failed with exit code $LASTEXITCODE."
     }
 
-    $setupInstalledExe = Join-Path $setupInstallRoot "SafeOps.exe"
+    $setupInstalledExe = Join-Path $setupInstallRoot "Safe File Undo.exe"
     if (-not (Test-Path -LiteralPath $setupInstalledExe)) {
         throw "Safe File Undo Setup.exe did not install the broker executable to $setupInstallRoot"
     }

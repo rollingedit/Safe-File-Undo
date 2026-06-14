@@ -585,7 +585,7 @@ function Assert-CtrlZDialogContract {
         throw "Safe File Undo Ctrl+Z dialog exposed blocked/unknown/debug text. Dialog text: $dialogText"
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($ForbiddenFullPath) -and $dialogText.Contains($ForbiddenFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+    if (-not [string]::IsNullOrWhiteSpace($ForbiddenFullPath) -and $dialogText.IndexOf($ForbiddenFullPath, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
         throw "Safe File Undo Ctrl+Z dialog primary text exposed a full path instead of a short path. Dialog text: $dialogText"
     }
 

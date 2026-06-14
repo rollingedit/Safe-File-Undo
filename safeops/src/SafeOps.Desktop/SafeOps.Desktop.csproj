@@ -15,7 +15,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
-    <ApplicationIcon>..\..\assets\SafeOps.ico</ApplicationIcon>
+    <ApplicationIcon>..\..\assets\Safe File Undo.ico</ApplicationIcon>
   </PropertyGroup>
 
 </Project>

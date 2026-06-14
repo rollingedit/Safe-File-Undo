@@ -42,7 +42,7 @@ internal static class WindowsApplicationRecovery
             {
                 string directory = Path.Combine(
                     Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "SafeOps",
+                    "Safe File Undo",
                     "Recovery");
                 Directory.CreateDirectory(directory);
                 File.WriteAllText(Path.Combine(directory, "last-callback.txt"), DateTimeOffset.UtcNow.ToString("O"));

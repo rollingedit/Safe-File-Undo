@@ -2942,7 +2942,7 @@ static string GetLocalAppDataRoot()
 
     return Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-        "SafeOps");
+        "Safe File Undo");
 }
 
 static void WriteHistory(ITransactionRepository transactions, TextWriter writer, int limit)

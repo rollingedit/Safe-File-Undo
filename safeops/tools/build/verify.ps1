@@ -218,6 +218,29 @@ function Assert-NoNormalShortcutGlobalHotkeys {
     }
 }
 
+function Assert-SharedDefaultAppDataRoot {
+    $appProgramPath = Join-Path $repoRoot "safeops\src\SafeOps.App\Program.cs"
+    $desktopWorkspacePath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOpsWorkspace.cs"
+    $appProgram = Get-Content -Raw -Path $appProgramPath
+    $desktopWorkspace = Get-Content -Raw -Path $desktopWorkspacePath
+
+    foreach ($content in @($appProgram, $desktopWorkspace)) {
+        if ($content.IndexOf('"Safe File Undo"', [StringComparison]::Ordinal) -lt 0) {
+            throw "Safe File Undo app and desktop must share the default app-data root name."
+        }
+    }
+
+    $getRootIndex = $appProgram.IndexOf("static string GetLocalAppDataRoot()", [StringComparison]::Ordinal)
+    if ($getRootIndex -lt 0) {
+        throw "Safe File Undo app default app-data root function was not found."
+    }
+
+    $getRootBody = $appProgram.Substring($getRootIndex, [Math]::Min(600, $appProgram.Length - $getRootIndex))
+    if ($getRootBody.IndexOf('"SafeOps"', [StringComparison]::Ordinal) -ge 0) {
+        throw "Safe File Undo broker must not write normal installed transactions to the legacy %LOCALAPPDATA%\\SafeOps root."
+    }
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Get-VsTool $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 $dumpbin = Get-ChildItem -Path (Join-Path $vsInstallationPath "VC\Tools\MSVC") -Recurse -Filter dumpbin.exe |
@@ -234,6 +257,7 @@ try {
     Assert-PlatformStack
     Assert-NoNormalOperationModalBlocks
     Assert-NoNormalShortcutGlobalHotkeys
+    Assert-SharedDefaultAppDataRoot
     Invoke-Native { & $dotnet build $solution }
     Invoke-Native { & $dotnet test $solution --no-build }
 

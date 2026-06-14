@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
-    [switch]$AllowForegroundAutomation
+    [switch]$AllowForegroundAutomation,
+    [switch]$UseDefaultAppData
 )
 
 $ErrorActionPreference = "Stop"
@@ -277,16 +278,23 @@ function Start-SafeOpsTray {
     param(
         [string]$Exe,
         [string]$AppDataRoot,
-        [string]$InstanceSuffix
+        [string]$InstanceSuffix,
+        [string]$TraceRoot
     )
 
     $start = [System.Diagnostics.ProcessStartInfo]::new($Exe)
     $start.Arguments = "--tray-ui"
     $start.UseShellExecute = $false
-    $start.Environment["SAFEOPS_APPDATA_ROOT"] = $AppDataRoot
-    $start.Environment["SAFEOPS_INSTANCE_SUFFIX"] = $InstanceSuffix
-    $start.Environment["SAFEOPS_OWNED_INPUT_TRACE"] = (Join-Path (Split-Path -Parent $AppDataRoot) "owned-input-trace.log")
-    $start.Environment["SAFEOPS_CTRLZ_TRACE"] = (Join-Path (Split-Path -Parent $AppDataRoot) "ctrlz-trace.log")
+    if (-not [string]::IsNullOrWhiteSpace($AppDataRoot)) {
+        $start.Environment["SAFEOPS_APPDATA_ROOT"] = $AppDataRoot
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($InstanceSuffix)) {
+        $start.Environment["SAFEOPS_INSTANCE_SUFFIX"] = $InstanceSuffix
+    }
+
+    $start.Environment["SAFEOPS_OWNED_INPUT_TRACE"] = (Join-Path $TraceRoot "owned-input-trace.log")
+    $start.Environment["SAFEOPS_CTRLZ_TRACE"] = (Join-Path $TraceRoot "ctrlz-trace.log")
     return [System.Diagnostics.Process]::Start($start)
 }
 
@@ -991,8 +999,13 @@ function Invoke-SafeOpsHistory {
     $start.UseShellExecute = $false
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
-    $start.Environment["SAFEOPS_APPDATA_ROOT"] = $AppDataRoot
-    $start.Environment["SAFEOPS_INSTANCE_SUFFIX"] = $InstanceSuffix
+    if (-not [string]::IsNullOrWhiteSpace($AppDataRoot)) {
+        $start.Environment["SAFEOPS_APPDATA_ROOT"] = $AppDataRoot
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($InstanceSuffix)) {
+        $start.Environment["SAFEOPS_INSTANCE_SUFFIX"] = $InstanceSuffix
+    }
     $process = [System.Diagnostics.Process]::Start($start)
     $output = $process.StandardOutput.ReadToEnd()
     $errorText = $process.StandardError.ReadToEnd()
@@ -1073,7 +1086,7 @@ function Stop-LiveTray {
 
 $testRootParent = Join-Path ([Environment]::GetFolderPath("CommonDocuments")) "SafeOpsLiveOwnedInput"
 $testRoot = Join-Path $testRootParent ([guid]::NewGuid().ToString("N"))
-$appDataRoot = Join-Path $testRoot "AppData"
+$appDataRoot = if ($UseDefaultAppData) { $null } else { Join-Path $testRoot "AppData" }
 $sourceRoot = Join-Path $testRoot "Source"
 $destinationRoot = Join-Path $testRoot "Destination"
 $contextDestinationRoot = Join-Path $testRoot "ContextDestination"
@@ -1106,7 +1119,7 @@ $renameSource = Join-Path $sourceRoot "rename-source.txt"
 $renameDestination = Join-Path $sourceRoot "renamed-by-safeops.txt"
 $inlineRenameSource = Join-Path $sourceRoot "inline-rename-source.txt"
 $inlineRenameDestination = Join-Path $sourceRoot "inline-renamed-by-safeops.txt"
-$instanceSuffix = ".LiveOwnedInput." + [guid]::NewGuid().ToString("N")
+$instanceSuffix = if ($UseDefaultAppData) { $null } else { ".LiveOwnedInput." + [guid]::NewGuid().ToString("N") }
 $logPath = Join-Path $testRoot "live-owned-input.log"
 $externalLogRoot = $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT
 $tracePath = Join-Path $testRoot "owned-input-trace.log"
@@ -1122,7 +1135,12 @@ function Write-LiveLog {
 }
 
 try {
-    New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot, $contextDestinationRoot, $dragSourceRoot, $dragDestinationRoot | Out-Null
+    $directories = @($sourceRoot, $destinationRoot, $contextDestinationRoot, $dragSourceRoot, $dragDestinationRoot)
+    if (-not [string]::IsNullOrWhiteSpace($appDataRoot)) {
+        $directories += $appDataRoot
+    }
+
+    New-Item -ItemType Directory -Path $directories | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
     Set-Content -LiteralPath $copySource -Value "Safe File Undo live owned input copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "Safe File Undo live owned input overwrite replacement"
@@ -1142,7 +1160,7 @@ try {
     Set-Content -LiteralPath $inlineRenameSource -Value "Safe File Undo live owned inline rename validation"
 
     Write-LiveLog "Starting Safe File Undo owned-input tray."
-    $tray = Start-SafeOpsTray -Exe $safeOpsDesktopExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
+    $tray = Start-SafeOpsTray -Exe $safeOpsDesktopExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix -TraceRoot $testRoot
     Start-Sleep -Seconds 2
     if ($tray.HasExited) {
         throw "Safe File Undo owned-input tray exited early with code $($tray.ExitCode)."

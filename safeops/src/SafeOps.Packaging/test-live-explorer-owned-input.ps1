@@ -539,6 +539,70 @@ function Get-DialogText {
     return ($values -join "`n")
 }
 
+function Get-DialogButtonNames {
+    param([System.Windows.Automation.AutomationElement]$Dialog)
+
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    $values = New-Object System.Collections.Generic.List[string]
+    foreach ($button in $buttons) {
+        if (-not [string]::IsNullOrWhiteSpace($button.Current.Name)) {
+            $values.Add($button.Current.Name)
+        }
+    }
+
+    return $values
+}
+
+function Assert-CtrlZDialogContract {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath
+    )
+
+    $dialogText = Get-DialogText -Dialog $Dialog
+    $buttonNames = Get-DialogButtonNames -Dialog $Dialog
+    $buttonText = ($buttonNames -join "`n")
+
+    if ($dialogText -notmatch [regex]::Escape($ExpectedTitle)) {
+        throw "Safe File Undo Ctrl+Z dialog title/content did not identify '$ExpectedTitle'. Dialog text: $dialogText"
+    }
+
+    if ($dialogText -notmatch [regex]::Escape("Action: $ExpectedAction")) {
+        throw "Safe File Undo Ctrl+Z dialog did not show exact action '$ExpectedAction'. Dialog text: $dialogText"
+    }
+
+    if ($dialogText -notmatch [regex]::Escape("Item: $ExpectedItem")) {
+        throw "Safe File Undo Ctrl+Z dialog did not show exact item '$ExpectedItem'. Dialog text: $dialogText"
+    }
+
+    if ($dialogText -match "Cannot undo exactly|Unknown|Transaction:|Payload") {
+        throw "Safe File Undo Ctrl+Z dialog exposed blocked/unknown/debug text. Dialog text: $dialogText"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ForbiddenFullPath) -and $dialogText.Contains($ForbiddenFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Safe File Undo Ctrl+Z dialog primary text exposed a full path instead of a short path. Dialog text: $dialogText"
+    }
+
+    if (-not ($buttonNames | Where-Object { $_ -eq "Approve Safe File Undo Ctrl+Z undo" -or $_ -eq "Approve" })) {
+        throw "Safe File Undo Ctrl+Z dialog did not contain an Approve button. Buttons: $buttonText"
+    }
+
+    if (-not ($buttonNames | Where-Object { $_ -eq "Reject Safe File Undo Ctrl+Z undo" -or $_ -eq "Reject" })) {
+        throw "Safe File Undo Ctrl+Z dialog did not contain a Reject button. Buttons: $buttonText"
+    }
+
+    $rect = $Dialog.Current.BoundingRectangle
+    if (-not $rect.IsEmpty -and $rect.Width -gt 360) {
+        throw "Safe File Undo Ctrl+Z dialog is too wide for the compact prompt contract. Width: $($rect.Width). Dialog text: $dialogText"
+    }
+}
+
 function Invoke-CtrlZReject {
     param([System.Windows.Automation.AutomationElement]$Dialog)
 
@@ -1287,10 +1351,12 @@ try {
         throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after owned Explorer operations."
     }
 
-    $ctrlZText = Get-DialogText -Dialog $ctrlZDialog
-    if ($ctrlZText -notmatch "Rename" -or $ctrlZText -notmatch [regex]::Escape((Split-Path -Leaf $inlineRenameDestination))) {
-        throw "Safe File Undo Ctrl+Z dialog did not identify the latest owned inline rename. Dialog text: $ctrlZText"
-    }
+    Assert-CtrlZDialogContract `
+        -Dialog $ctrlZDialog `
+        -ExpectedTitle "Undo rename?" `
+        -ExpectedAction "Rename back" `
+        -ExpectedItem (Split-Path -Leaf $inlineRenameDestination) `
+        -ForbiddenFullPath $inlineRenameDestination
 
     Invoke-CtrlZReject -Dialog $ctrlZDialog
 

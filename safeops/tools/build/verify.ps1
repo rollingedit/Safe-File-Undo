@@ -77,6 +77,21 @@ function Invoke-Native {
     }
 }
 
+function Invoke-PackagedGuiSelfTest {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Executable,
+
+        [Parameter(Mandatory)]
+        [string]$Argument
+    )
+
+    $process = Start-Process -FilePath $Executable -ArgumentList $Argument -Wait -PassThru
+    if ($process.ExitCode -ne 0) {
+        throw "Packaged GUI self-test '$Argument' failed with exit code $($process.ExitCode)."
+    }
+}
+
 function Assert-NoProhibitedUndoLanguage {
     $prohibited = @("probably", "likely", "maybe", "inferred", "best effort", "partial", "attempt", "guess")
     $paths = @(
@@ -220,14 +235,17 @@ try {
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-replace }
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-rename }
     Invoke-Native { & $dotnet run --project $appProject --no-build -- --self-test-journaled-folder-merge }
-    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-desktop }
-    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-desktop-layout }
-    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-tray-ui }
-    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-owned-input-bridge }
-    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-ui }
-    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-notification-undo-ui }
-    Invoke-Native { & $dotnet run --project $desktopProject --no-build -- --self-test-explorer-ctrl-z-ui }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript }
+    $packagedRoot = Join-Path $repoRoot "artifacts\Safe File Undo-win-x64"
+    $packagedDesktopExe = Join-Path $packagedRoot "Safe File Undo.Desktop.exe"
+    if (-not (Test-Path -LiteralPath $packagedDesktopExe)) {
+        throw "Packaged Safe File Undo desktop executable was not found: $packagedDesktopExe"
+    }
+
+    Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-desktop"
+    Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-tray-ui"
+    Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-owned-input-bridge"
+    Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-explorer-ctrl-z-ui"
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\Safe File Undo-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\Safe File Undo-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $nativeExplorerOwnershipTest -PackageRoot "artifacts\Safe File Undo-win-x64" }

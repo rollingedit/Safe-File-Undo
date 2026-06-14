@@ -29,6 +29,6 @@ Installer validation must prove:
 - Startup registration launches only the silent background/tray executable.
 - No main/status/history window appears after install.
 - Normal Explorer operations do not show Safe File Undo UI.
-- Explorer filesystem `Ctrl+Z` shows only the compact Safe File Undo approval/block dialog.
+- Explorer filesystem `Ctrl+Z` shows the compact `Approve` / `Reject` prompt only for an exact owned undo, silently no-ops when no Explorer file undo is active, and never shows a generic unknown/unavailable prompt.
 
 Do not run installer, shell registration, registry repair, Explorer restart, Windows Sandbox, or VM validation on the user's active machine without explicit approval for that exact step.

@@ -31,12 +31,21 @@ public partial class CtrlZUndoDialog : Window
         try
         {
             string visibleText = dialog.MessageText.Text;
+            bool fromPathShouldBeShortened = ShouldShortenPath(preview.FromPath);
+            bool toPathShouldBeShortened = ShouldShortenPath(preview.ToPath);
             return Math.Abs(dialog.Width - CompactWidth) < 0.1 &&
                 dialog.SizeToContent == SizeToContent.Height &&
                 dialog.ResizeMode == ResizeMode.NoResize &&
                 !dialog.DetailsExpander.IsExpanded &&
                 string.Equals(dialog.RejectButton.Content?.ToString(), "_Reject", StringComparison.Ordinal) &&
                 string.Equals(dialog.RunUndoButton.Content?.ToString(), "_Approve", StringComparison.Ordinal) &&
+                string.Equals(dialog.OperationText.Text, preview.Title, StringComparison.Ordinal) &&
+                visibleText.Contains($"Action: {preview.Action}", StringComparison.Ordinal) &&
+                visibleText.Contains($"Item: {preview.Item}", StringComparison.Ordinal) &&
+                PathLineIsValid(visibleText, "From:", preview.FromPath) &&
+                PathLineIsValid(visibleText, "To:", preview.ToPath) &&
+                (!fromPathShouldBeShortened || !visibleText.Contains(preview.FromPath!, StringComparison.Ordinal)) &&
+                (!toPathShouldBeShortened || !visibleText.Contains(preview.ToPath!, StringComparison.Ordinal)) &&
                 !visibleText.Contains(preview.TransactionId.ToString("D"), StringComparison.OrdinalIgnoreCase) &&
                 !visibleText.Contains("Transaction:", StringComparison.OrdinalIgnoreCase) &&
                 !visibleText.Contains("Payload", StringComparison.OrdinalIgnoreCase);
@@ -76,6 +85,30 @@ public partial class CtrlZUndoDialog : Window
         }
 
         return string.Join(Environment.NewLine, lines);
+    }
+
+    private static bool PathLineIsValid(string visibleText, string label, string? path)
+    {
+        bool hasLine = visibleText.Split(Environment.NewLine, StringSplitOptions.None)
+            .Any(line => line.StartsWith(label + " ", StringComparison.Ordinal));
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return !hasLine;
+        }
+
+        return visibleText.Contains($"{label} {ShortenPath(path)}", StringComparison.Ordinal);
+    }
+
+    private static bool ShouldShortenPath(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value) ||
+            !Path.IsPathFullyQualified(value))
+        {
+            return false;
+        }
+
+        char[] separators = ['\\', '/'];
+        return value.Split(separators, StringSplitOptions.RemoveEmptyEntries).Length > 4;
     }
 
     private static string ShortenPath(string value)

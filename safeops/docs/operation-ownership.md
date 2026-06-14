@@ -1,6 +1,6 @@
 # Native Explorer Operation Ownership
 
-Current status: not ready. Manual audit found forbidden old normal-operation blocking behavior in an installed build. Source must be corrected, rebuilt, and re-audited before release.
+Current status: automated gates passed after the normal-operation blocking fix. User manual audit and push approval are still required.
 
 Safe File Undo must know ordinary File Explorer operations before Explorer `Ctrl+Z` can undo them. It cannot depend on seeded transactions, Explorer's private native undo stack, after-the-fact reconstruction, or a user-facing blocker as a substitute for exact tracking.
 

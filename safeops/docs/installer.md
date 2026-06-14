@@ -16,9 +16,9 @@ Internal executable and package names are legacy implementation details until th
 
 ## Current Status
 
-Not ready. A manual audit found forbidden old normal-operation blocking behavior in an installed build after earlier automated gates. The installer must be rebuilt from corrected source and re-audited before release.
+Automated gates passed after the normal-operation blocking fix. User manual audit and push approval are still required.
 
-The next rebuilt artifact will be `artifacts\Safe File Undo Setup.exe`. It must be validated by gates that execute the setup EXE, verify it is self-contained, verify it has an icon, install to an isolated root, and then prove real installed Explorer behavior rather than only smoke tests.
+The current rebuilt artifact is `artifacts\Safe File Undo Setup.exe`. It was validated by gates that execute the setup EXE, verify it is self-contained, verify it has an icon, install to an isolated root, and prove real installed Explorer behavior in Windows Sandbox.
 
 ## Validation Rules
 

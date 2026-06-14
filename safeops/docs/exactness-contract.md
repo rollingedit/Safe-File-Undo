@@ -31,4 +31,4 @@ Seeded transactions are not enough. A valid acceptance test starts with ordinary
 
 ## Current Status
 
-Not ready. Manual audit found forbidden old normal-operation blocking behavior in an installed build. The source must be corrected, rebuilt, and manually re-audited before release.
+Automated gates passed after the normal-operation blocking fix, including consolidated Windows Sandbox live Explorer validation. User manual audit and push approval are still required.

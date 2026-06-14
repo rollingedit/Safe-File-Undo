@@ -15,7 +15,7 @@ The product goal is strict:
 - Safe File Undo must not affect `Ctrl+Z` in other apps, text fields, dialogs, terminals, browsers, editors, or non-filesystem Explorer UI.
 - Safe File Undo must never derive undo details from Explorer's private native undo stack or silently fall back to native Explorer file undo.
 
-Current release status: not ready. A manual audit found forbidden old normal-operation blocking behavior in an installed build. Source is being corrected and must be rebuilt and re-audited before release.
+Current release status: automated gates passed after the normal-operation blocking fix. User manual audit and push still require explicit approval.
 
 ## Non-Negotiable UX
 
@@ -37,7 +37,7 @@ The final app must behave like this:
 
 ## Development Status
 
-Public docs and source are being corrected after manual audit found old blocking behavior in installed builds. Do not treat older Sandbox proof as release readiness until the rebuilt installer passes manual audit of normal Explorer actions and Ctrl+Z prompts.
+Public docs and source have been corrected after manual audit found old blocking behavior in installed builds. The rebuilt installer passed focused package gates and consolidated Windows Sandbox live Explorer validation after the fix.
 
 Remaining release blockers:
 

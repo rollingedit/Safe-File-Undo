@@ -247,6 +247,7 @@ try {
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-single-instance")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-owned-explorer-operation")
+    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedDesktopExe -Arguments @("--self-test-tray-single-instance") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")

@@ -15,6 +15,7 @@ public sealed class SafeOpsWorkspace : IDisposable
     private readonly SqliteTransactionRepository _transactions;
     private readonly SqliteTransactionStepRepository _steps;
     private readonly SqlitePayloadRepository _payloads;
+    private readonly SqliteTransactionItemRepository _items;
     private readonly SqliteHealthEventRepository _healthEvents;
 
     private SafeOpsWorkspace(string root)
@@ -29,6 +30,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         _transactions = new SqliteTransactionRepository(_database);
         _steps = new SqliteTransactionStepRepository(_database);
         _payloads = new SqlitePayloadRepository(_database);
+        _items = new SqliteTransactionItemRepository(_database);
         _healthEvents = new SqliteHealthEventRepository(_database);
     }
 
@@ -67,6 +69,158 @@ public sealed class SafeOpsWorkspace : IDisposable
     public IReadOnlyList<TransactionRow> ListHistory(int limit)
     {
         return _transactions.ListRecent(limit).Select(TransactionRow.FromRecord).ToArray();
+    }
+
+    public Guid RecordObservedCopy(string sourcePath, string destinationPath)
+    {
+        return RecordObservedCopyLike(OperationType.Copy, "Copy", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+    }
+
+    public Guid RecordObservedMove(string sourcePath, string destinationPath)
+    {
+        return RecordObservedMoveLike(OperationType.Move, "Move", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+    }
+
+    public Guid RecordObservedRename(string sourcePath, string destinationPath)
+    {
+        return RecordObservedMoveLike(OperationType.Rename, "Rename", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+    }
+
+    private Guid RecordObservedCopyLike(
+        OperationType operationType,
+        string stepType,
+        string sourcePath,
+        string destinationPath,
+        bool destinationExistedBefore,
+        string? payloadPath)
+    {
+        string source = Path.GetFullPath(sourcePath);
+        string destination = Path.GetFullPath(destinationPath);
+        if ((!File.Exists(source) && !Directory.Exists(source)) ||
+            (!File.Exists(destination) && !Directory.Exists(destination)))
+        {
+            throw new InvalidOperationException("Observed copy requires an existing source and destination file.");
+        }
+
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Observed copy source and destination must be different.");
+        }
+
+        bool isDirectory = Directory.Exists(destination);
+        FileInfo? destinationInfo = isDirectory ? null : new FileInfo(destination);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid transactionId = Guid.NewGuid();
+        var transaction = new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            operationType,
+            SafeOps.Core.TransactionStatus.Completed,
+            SafeOps.Core.UndoStatus.Available,
+            $$"""{"text":"{{stepType}} {{EscapeJson(source)}} to {{EscapeJson(destination)}}"}""");
+        _transactions.Upsert(transaction);
+        _steps.Add(new TransactionStepRecord(
+            Guid.NewGuid(),
+            transactionId,
+            1,
+            stepType,
+            "Completed",
+            source,
+            destination,
+            payloadPath));
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            isDirectory ? "Directory" : "File",
+            source,
+            destination,
+            source,
+            destination,
+            payloadPath,
+            true,
+            destinationExistedBefore,
+            null,
+            destinationInfo?.Length,
+            null,
+            null,
+            destinationInfo is null ? null : new DateTimeOffset(destinationInfo.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+        return transactionId;
+    }
+
+    private Guid RecordObservedMoveLike(
+        OperationType operationType,
+        string stepType,
+        string sourcePath,
+        string destinationPath,
+        bool destinationExistedBefore,
+        string? payloadPath)
+    {
+        string source = Path.GetFullPath(sourcePath);
+        string destination = Path.GetFullPath(destinationPath);
+        if (!File.Exists(destination) && !Directory.Exists(destination))
+        {
+            throw new InvalidOperationException("Observed move requires an existing destination.");
+        }
+
+        if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException("Observed move source and destination must be different.");
+        }
+
+        bool isDirectory = Directory.Exists(destination);
+        FileInfo? destinationInfo = isDirectory ? null : new FileInfo(destination);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid transactionId = Guid.NewGuid();
+        var transaction = new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            operationType,
+            SafeOps.Core.TransactionStatus.Completed,
+            SafeOps.Core.UndoStatus.Available,
+            $$"""{"text":"{{stepType}} {{EscapeJson(source)}} to {{EscapeJson(destination)}}"}""");
+        _transactions.Upsert(transaction);
+        _steps.Add(new TransactionStepRecord(
+            Guid.NewGuid(),
+            transactionId,
+            1,
+            stepType,
+            "Completed",
+            source,
+            destination,
+            payloadPath));
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            isDirectory ? "Directory" : "File",
+            source,
+            destination,
+            source,
+            destination,
+            payloadPath,
+            true,
+            destinationExistedBefore,
+            null,
+            destinationInfo?.Length,
+            null,
+            null,
+            destinationInfo is null ? null : new DateTimeOffset(destinationInfo.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+        return transactionId;
     }
 
     public OwnedUndoPreview? FindMostRecentAvailableUndoPreview()
@@ -431,6 +585,11 @@ public sealed class SafeOpsWorkspace : IDisposable
         return value.Contains(' ', StringComparison.Ordinal) || value.Contains('"', StringComparison.Ordinal)
             ? "\"" + value.Replace("\"", "\\\"", StringComparison.Ordinal) + "\""
             : value;
+    }
+
+    private static string EscapeJson(string value)
+    {
+        return value.Replace("\\", "\\\\", StringComparison.Ordinal).Replace("\"", "\\\"", StringComparison.Ordinal);
     }
 }
 

@@ -12,12 +12,17 @@ $paths = @(
     (Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
     (Join-Path $RegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
     (Join-Path $RegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"),
+    (Join-Path $RegistryRoot "*\shell\SafeOps"),
+    (Join-Path $RegistryRoot "Directory\shell\SafeOps"),
+    (Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+    (Join-Path $RegistryRoot "*\shellex\CopyHookHandlers\SafeOps"),
+    (Join-Path $RegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
     (Join-Path $RegistryRoot "CLSID\$clsid")
 )
 
 foreach ($path in $paths) {
-    if (Test-Path $path) {
-        Remove-Item -Path $path -Recurse -Force
+    if (Test-Path -LiteralPath $path) {
+        Remove-Item -LiteralPath $path -Recurse -Force
     }
 }
 

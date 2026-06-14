@@ -64,6 +64,12 @@ public static class SafeOpsOwnedInputNative
     public static extern bool MoveWindow(IntPtr hWnd, int X, int Y, int nWidth, int nHeight, bool bRepaint);
 
     [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hWnd, uint Msg, IntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
     public static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
     [DllImport("kernel32.dll")]
@@ -86,6 +92,15 @@ public static class SafeOpsOwnedInputNative
 
     [DllImport("user32.dll")]
     public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint dwData, UIntPtr dwExtraInfo);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     public struct INPUT
@@ -319,6 +334,12 @@ function Wait-ForExplorerWindow {
             }
         }
 
+        $folderTitle = (Split-Path -Leaf $Folder) + " - File Explorer"
+        $titleWindow = Find-TopLevelWindowByTitle -Title $folderTitle
+        if ($titleWindow -ne [IntPtr]::Zero) {
+            return $titleWindow
+        }
+
         Start-Sleep -Milliseconds 250
     }
 
@@ -354,6 +375,12 @@ function Wait-ForExplorerSelection {
             }
         }
 
+        $folderTitle = (Split-Path -Leaf $folder) + " - File Explorer"
+        $titleWindow = Find-TopLevelWindowByTitle -Title $folderTitle
+        if ($titleWindow -ne [IntPtr]::Zero) {
+            return $titleWindow
+        }
+
         Start-Sleep -Milliseconds 250
     }
 
@@ -363,10 +390,10 @@ function Wait-ForExplorerSelection {
 function Assert-NoAutomaticSafeOpsWindow {
     param([string]$Context)
 
-    foreach ($title in @("Safe File Undo", "Safe File Undo Rename")) {
+    foreach ($title in @("Safe File Undo", "Safe File Undo Rename", "Item Not Found")) {
         $window = Wait-ForNamedWindow -Name $title -TimeoutSeconds 1
         if ($window -ne $null) {
-            throw "$Context opened unexpected Safe File Undo window '$title'. Normal Explorer operations must stay silent."
+            throw "$Context opened unexpected window '$title'. Normal Explorer operations must stay silent."
         }
     }
 }
@@ -852,7 +879,15 @@ function Wait-ForMenuItem {
             [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
             [System.Windows.Automation.ControlType]::Button))
-        $items = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
+        try {
+            $items = $root.FindAll([System.Windows.Automation.TreeScope]::Descendants, $itemCondition)
+        }
+        catch {
+            Write-LiveLog "Waiting for Explorer menu item '$Name' skipped transient automation failure: $($_.Exception.Message)"
+            Start-Sleep -Milliseconds 250
+            continue
+        }
+
         foreach ($item in $items) {
             $normalized = ($item.Current.Name -replace '&', '').Trim()
             if ($normalized -eq $Name) {
@@ -920,7 +955,15 @@ function Invoke-ExplorerCommandButton {
         [System.Windows.Automation.ControlType]::Button)
     $deadline = (Get-Date).AddSeconds(10)
     while ((Get-Date) -lt $deadline) {
-        $buttons = $windowElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+        try {
+            $buttons = $windowElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+        }
+        catch {
+            Write-LiveLog "Waiting for Explorer command button '$CommandName' skipped transient automation failure: $($_.Exception.Message)"
+            Start-Sleep -Milliseconds 250
+            continue
+        }
+
         foreach ($button in $buttons) {
             $normalized = ($button.Current.Name -replace '&', '').Trim()
             if ($normalized -eq $CommandName -and -not $button.Current.IsOffscreen) {
@@ -934,6 +977,52 @@ function Invoke-ExplorerCommandButton {
     }
 
     throw "Could not find visible Explorer command button '$CommandName'."
+}
+
+function Assert-ForegroundExplorerWindow {
+    param(
+        [IntPtr]$Window,
+        [string]$Context
+    )
+
+    $deadline = (Get-Date).AddSeconds(5)
+    while ((Get-Date) -lt $deadline) {
+        $foreground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+        if ($foreground -eq $Window -or
+            [SafeOpsOwnedInputNative]::GetAncestor($foreground, 2) -eq $Window -or
+            [SafeOpsOwnedInputNative]::GetAncestor($Window, 2) -eq $foreground) {
+            return
+        }
+
+        [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($Window)
+        Start-Sleep -Milliseconds 250
+    }
+
+    $actualForeground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+    throw "$Context did not make the intended Explorer window foreground. Expected=$Window Actual=$actualForeground"
+}
+
+function Focus-ExplorerFilePane {
+    param(
+        [IntPtr]$Window,
+        [string]$Context
+    )
+
+    $rect = [SafeOpsOwnedInputNative+RECT]::new()
+    if (-not [SafeOpsOwnedInputNative]::GetWindowRect($Window, [ref]$rect)) {
+        throw "$Context could not read Explorer window rectangle."
+    }
+
+    $width = $rect.Right - $rect.Left
+    $height = $rect.Bottom - $rect.Top
+    if ($width -lt 320 -or $height -lt 240) {
+        throw "$Context Explorer window is too small for reliable file-pane focus: ${width}x${height}."
+    }
+
+    $x = $rect.Left + [Math]::Min([Math]::Max([int]($width * 0.55), 220), $width - 80)
+    $y = $rect.Top + [Math]::Min([Math]::Max([int]($height * 0.55), 180), $height - 60)
+    [SafeOpsOwnedInputNative]::LeftClick($x, $y)
+    Start-Sleep -Milliseconds 250
 }
 
 function Focus-ExplorerSelection {
@@ -958,6 +1047,7 @@ function Focus-ExplorerSelection {
         throw "Could not focus Explorer window $window"
     }
 
+    Assert-ForegroundExplorerWindow -Window $window -Context "Focus selection $Path"
     Start-Sleep -Milliseconds 750
     return $window
 }
@@ -983,6 +1073,8 @@ function Focus-ExplorerFolder {
         throw "Could not focus Explorer window $window"
     }
 
+    Assert-ForegroundExplorerWindow -Window $window -Context "Focus folder $Folder"
+    Focus-ExplorerFilePane -Window $window -Context "Focus folder $Folder"
     Start-Sleep -Milliseconds 500
     return $window
 }
@@ -1050,7 +1142,7 @@ function Invoke-SafeOpsHistoryWithRetry {
     throw $lastError
 }
 
-function Wait-ForOwnedInputHook {
+function Wait-ForExplorerOperationTracking {
     param(
         [string]$TracePath,
         [int]$TimeoutSeconds = 20
@@ -1059,14 +1151,14 @@ function Wait-ForOwnedInputHook {
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
         if ((Test-Path -LiteralPath $TracePath) -and
-            ((Get-Content -LiteralPath $TracePath -ErrorAction SilentlyContinue) -match "registered")) {
+            ((Get-Content -LiteralPath $TracePath -ErrorAction SilentlyContinue) -match "registered|native watcher root=")) {
             return
         }
 
         Start-Sleep -Milliseconds 250
     }
 
-    throw "Safe File Undo owned-input hook did not register before live Explorer validation."
+    throw "Safe File Undo Explorer operation tracking did not start before live Explorer validation."
 }
 
 function Stop-LiveTray {
@@ -1082,6 +1174,38 @@ function Stop-LiveTray {
 
         $Process.WaitForExit(5000)
     }
+}
+
+function Close-TestExplorerWindows {
+    param([string]$Root)
+
+    try {
+        $rootFullPath = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+        $shell = New-Object -ComObject Shell.Application
+        foreach ($window in @($shell.Windows())) {
+            try {
+                $folder = [System.IO.Path]::GetFullPath([string]$window.Document.Folder.Self.Path).TrimEnd('\')
+                if ($folder.Equals($rootFullPath, [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $folder.StartsWith($rootFullPath + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $window.Quit()
+                }
+            }
+            catch {
+            }
+        }
+    }
+    catch {
+    }
+
+    [void][SafeOpsOwnedInputNative]::EnumWindows([SafeOpsOwnedInputNative+EnumWindowsProc]{
+        param([IntPtr]$hWnd, [IntPtr]$lParam)
+
+        if ([SafeOpsOwnedInputNative]::IsWindowVisible($hWnd) -and ((Get-WindowText -Window $hWnd) -eq "Item Not Found" -or (Get-WindowText -Window $hWnd) -eq "Replace or Skip Files")) {
+            [void][SafeOpsOwnedInputNative]::PostMessage($hWnd, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)
+        }
+
+        return $true
+    }, [IntPtr]::Zero)
 }
 
 $testRootParent = Join-Path ([Environment]::GetFolderPath("CommonDocuments")) "SafeOpsLiveOwnedInput"
@@ -1165,7 +1289,7 @@ try {
     if ($tray.HasExited) {
         throw "Safe File Undo owned-input tray exited early with code $($tray.ExitCode)."
     }
-    Wait-ForOwnedInputHook -TracePath $tracePath
+    Wait-ForExplorerOperationTracking -TracePath $tracePath
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership."
     Focus-ExplorerSelection -Path $copySource | Out-Null
@@ -1515,6 +1639,8 @@ catch {
 }
 finally {
     Stop-LiveTray -Process $tray
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 500
 
     if (-not [string]::IsNullOrWhiteSpace($externalLogRoot)) {
         try {

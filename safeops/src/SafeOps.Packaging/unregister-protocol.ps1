@@ -11,8 +11,8 @@ $protocolRoots = @(
 )
 
 foreach ($protocolRoot in $protocolRoots) {
-    if (Test-Path $protocolRoot) {
-        Remove-Item -Path $protocolRoot -Recurse -Force
+    if (Test-Path -LiteralPath $protocolRoot) {
+        Remove-Item -LiteralPath $protocolRoot -Recurse -Force
     }
 }
 

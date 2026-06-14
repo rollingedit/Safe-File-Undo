@@ -187,6 +187,10 @@ function Assert-NoNormalOperationModalBlocks {
         "MessageBoxW",
         "No file changes were made",
         "requires exactly one selected",
+        "Cannot undo exactly",
+        "does not know",
+        "could not identify",
+        "unknown operation",
         "blocked Explorer",
         "blocked this Explorer action"
     )
@@ -214,6 +218,66 @@ function Assert-NoNormalShortcutGlobalHotkeys {
     foreach ($text in $forbidden) {
         if ($bridge.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
             throw "Normal Explorer shortcuts must not be owned through global registered hotkeys because that can silently swallow user input. Found '$text' in $bridgePath."
+        }
+    }
+}
+
+function Assert-ShellOperationOwnershipContract {
+    $shellPath = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\ShellCommand.cpp"
+    $shell = Get-Content -Raw -Path $shellPath
+
+    foreach ($required in @(
+        "RunSafeOpsOperation",
+        "WaitForSingleObject",
+        "GetExitCodeProcess",
+        "return IDYES;",
+        "return IDCANCEL;"
+    )) {
+        if ($shell.IndexOf($required, [StringComparison]::Ordinal) -lt 0) {
+            throw "Safe File Undo shell operation ownership contract is missing '$required' in $shellPath."
+        }
+    }
+
+    $copyCallbackIndex = $shell.IndexOf("CopyCallback(", [StringComparison]::Ordinal)
+    if ($copyCallbackIndex -lt 0) {
+        throw "Safe File Undo shell extension must implement ICopyHookW::CopyCallback."
+    }
+
+    $failedLaunchIndex = $shell.IndexOf("if (FAILED(launchResult) || exitCode != 0)", $copyCallbackIndex, [StringComparison]::Ordinal)
+    $allowAfterFailureIndex = -1
+    if ($failedLaunchIndex -ge 0) {
+        $allowAfterFailureIndex = $shell.IndexOf("return IDYES;", $failedLaunchIndex, [StringComparison]::Ordinal)
+    }
+
+    $cancelAfterSuccessIndex = -1
+    if ($allowAfterFailureIndex -ge 0) {
+        $cancelAfterSuccessIndex = $shell.IndexOf("return IDCANCEL;", $allowAfterFailureIndex, [StringComparison]::Ordinal)
+    }
+    if ($failedLaunchIndex -lt 0 -or $allowAfterFailureIndex -lt 0 -or $cancelAfterSuccessIndex -lt 0) {
+        throw "Safe File Undo shell hook must allow Explorer on ownership failure and only cancel Explorer after successful safe ownership."
+    }
+}
+
+function Assert-InstalledTrayTracksNativeExplorerOperationsWithoutAsyncSwallow {
+    $trayPath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\TrayStatusController.cs"
+    $bridgePath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"
+    $watcherPath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerNativeOperationWatcher.cs"
+    $tray = Get-Content -Raw -Path $trayPath
+    $bridge = Get-Content -Raw -Path $bridgePath
+    $watcher = Get-Content -Raw -Path $watcherPath
+
+    if ($tray.IndexOf("bool enableOwnedInputBridge = false", [StringComparison]::Ordinal) -lt 0) {
+        throw "Installed Safe File Undo tray must not enable the unsafe normal-input hook by default."
+    }
+
+    if ($tray.IndexOf("bool enableNativeOperationWatcher = false", [StringComparison]::Ordinal) -lt 0 -or
+        $watcher.IndexOf("FileSystemWatcher", [StringComparison]::Ordinal) -lt 0) {
+        throw "Installed Safe File Undo tray must not enable the passive filesystem watcher by default until duplicate shell-owned records are prevented."
+    }
+
+    foreach ($forbidden in @("TryDispatchOwnedKeyboardInput", "ReplayKeyboardInput(input)", "await Task.Delay(50)")) {
+        if ($bridge.IndexOf($forbidden, [StringComparison]::Ordinal) -ge 0) {
+            throw "Explorer operation tracking must not use the old async swallow/replay keyboard path. Found '$forbidden' in $bridgePath."
         }
     }
 }
@@ -257,6 +321,8 @@ try {
     Assert-PlatformStack
     Assert-NoNormalOperationModalBlocks
     Assert-NoNormalShortcutGlobalHotkeys
+    Assert-ShellOperationOwnershipContract
+    Assert-InstalledTrayTracksNativeExplorerOperationsWithoutAsyncSwallow
     Assert-SharedDefaultAppDataRoot
     Invoke-Native { & $dotnet build $solution }
     Invoke-Native { & $dotnet test $solution --no-build }

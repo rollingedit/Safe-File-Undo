@@ -77,8 +77,8 @@ std::wstring CreateManifestPath()
         return L"";
     }
 
-    directory += L"\\SafeOps\\ExplorerManifests";
-    if (!CreateDirectoryW((GetLocalAppDataPath() + L"\\SafeOps").c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
+    directory += L"\\Safe File Undo\\ExplorerManifests";
+    if (!CreateDirectoryW((GetLocalAppDataPath() + L"\\Safe File Undo").c_str(), nullptr) && GetLastError() != ERROR_ALREADY_EXISTS)
     {
         return L"";
     }
@@ -258,8 +258,9 @@ HRESULT LaunchSafeOps(const std::wstring& manifestPath)
     return S_OK;
 }
 
-HRESULT LaunchSafeOpsOperation(const std::wstring& manifestPath)
+HRESULT RunSafeOpsOperation(const std::wstring& manifestPath, DWORD& exitCode)
 {
+    exitCode = 1;
     std::wstring executablePath = ResolveSafeOpsExecutable();
     if (executablePath.empty())
     {
@@ -268,14 +269,42 @@ HRESULT LaunchSafeOpsOperation(const std::wstring& manifestPath)
     }
 
     std::wstring parameters = L"--own-explorer-operation --manifest " + QuoteArgument(manifestPath);
-    HINSTANCE result = ShellExecuteW(nullptr, L"open", executablePath.c_str(), parameters.c_str(), nullptr, SW_SHOWNORMAL);
-    if (reinterpret_cast<INT_PTR>(result) <= 32)
+    SHELLEXECUTEINFOW executeInfo{};
+    executeInfo.cbSize = sizeof(executeInfo);
+    executeInfo.fMask = SEE_MASK_NOCLOSEPROCESS;
+    executeInfo.lpVerb = L"open";
+    executeInfo.lpFile = executablePath.c_str();
+    executeInfo.lpParameters = parameters.c_str();
+    executeInfo.nShow = SW_HIDE;
+
+    if (!ShellExecuteExW(&executeInfo))
     {
+        DWORD error = GetLastError();
         DeleteFileW(manifestPath.c_str());
-        return HRESULT_FROM_WIN32(static_cast<DWORD>(reinterpret_cast<INT_PTR>(result)));
+        return HRESULT_FROM_WIN32(error);
     }
 
-    return S_OK;
+    if (executeInfo.hProcess == nullptr)
+    {
+        return E_FAIL;
+    }
+
+    DWORD waitResult = WaitForSingleObject(executeInfo.hProcess, 30000);
+    if (waitResult != WAIT_OBJECT_0)
+    {
+        CloseHandle(executeInfo.hProcess);
+        return HRESULT_FROM_WIN32(waitResult == WAIT_TIMEOUT ? ERROR_TIMEOUT : GetLastError());
+    }
+
+    if (!GetExitCodeProcess(executeInfo.hProcess, &exitCode))
+    {
+        DWORD error = GetLastError();
+        CloseHandle(executeInfo.hProcess);
+        return HRESULT_FROM_WIN32(error);
+    }
+
+    CloseHandle(executeInfo.hProcess);
+    return exitCode == 0 ? S_OK : E_FAIL;
 }
 
 HRESULT WriteOperationManifest(UINT operation, LPCWSTR source, LPCWSTR destination, std::wstring& manifestPath)
@@ -462,8 +491,9 @@ public:
             return IDYES;
         }
 
-        HRESULT launchResult = LaunchSafeOpsOperation(manifestPath);
-        if (FAILED(launchResult))
+        DWORD exitCode = 1;
+        HRESULT launchResult = RunSafeOpsOperation(manifestPath, exitCode);
+        if (FAILED(launchResult) || exitCode != 0)
         {
             return IDYES;
         }

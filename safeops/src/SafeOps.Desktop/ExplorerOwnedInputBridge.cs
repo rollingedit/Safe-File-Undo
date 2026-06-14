@@ -177,7 +177,15 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
-        if (!ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused())
+        if (input is ExplorerOwnedInput.Copy or ExplorerOwnedInput.Cut)
+        {
+            Trace($"keyboard normal-shortcut pass-through input={input}");
+            ScheduleNativeClipboardCapture(move: input == ExplorerOwnedInput.Cut);
+            return CallNextHookEx(_keyboardHook, code, wParam, lParam);
+        }
+
+        IntPtr focusedExplorer = ExplorerCtrlZBridge.GetFocusedExplorerRootWindow();
+        if (focusedExplorer == IntPtr.Zero)
         {
             Trace($"keyboard ignored input={input} reason=not-file-explorer");
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
@@ -189,7 +197,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             {
                 try
                 {
-                    CacheRenameSelection(ExplorerContext.TryReadFocused());
+                    CacheRenameSelection(ExplorerContext.TryReadFocused(focusedExplorer));
                 }
                 catch (Exception ex) when (IsRecoverableBridgeException(ex))
                 {
@@ -201,51 +209,47 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
-            Trace($"keyboard busy input={input}");
+            Trace($"keyboard busy pass-through input={input}");
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
-        if (!TryDispatchOwnedKeyboardInput(input))
+        bool handled = false;
+        try
+        {
+            handled = TryHandleOwnedInputSynchronously(input, focusedExplorer);
+        }
+        catch (Exception ex) when (IsRecoverableBridgeException(ex))
+        {
+            ShowBridgeFailure(ex);
+        }
+        finally
         {
             Interlocked.Exchange(ref _busy, 0);
+        }
+
+        if (!handled)
+        {
+            Trace($"keyboard pass-through input={input}");
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
+        Trace($"keyboard owned input={input}");
         return 1;
     }
 
-    private bool TryDispatchOwnedKeyboardInput(ExplorerOwnedInput input)
+    private bool TryHandleOwnedInputSynchronously(ExplorerOwnedInput input, IntPtr focusedExplorer)
     {
         System.Windows.Threading.Dispatcher? dispatcher = System.Windows.Application.Current?.Dispatcher;
-        if (dispatcher is null)
+        if (dispatcher is null || dispatcher.CheckAccess())
         {
-            return false;
+            return TryHandleOwnedInput(input, focusedExplorer);
         }
 
-        dispatcher.BeginInvoke(async () =>
-        {
-            bool handled = false;
-            try
-            {
-                await Task.Delay(50);
-                handled = TryHandleOwnedInput(input);
-            }
-            catch (Exception ex) when (IsRecoverableBridgeException(ex))
-            {
-                ShowBridgeFailure(ex);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _busy, 0);
-            }
-
-            if (!handled)
-            {
-                ReplayKeyboardInput(input);
-            }
-        });
-
-        return true;
+        return dispatcher.Invoke(
+            () => TryHandleOwnedInput(input, focusedExplorer),
+            System.Windows.Threading.DispatcherPriority.Send,
+            CancellationToken.None,
+            TimeSpan.FromMilliseconds(300));
     }
 
     private IntPtr MouseHookCallback(int code, IntPtr wParam, IntPtr lParam)
@@ -500,6 +504,17 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private bool TryHandleOwnedInput(ExplorerOwnedInput input, ExplorerContext? context = null)
     {
         context ??= ExplorerContext.TryReadFocused();
+        return TryHandleOwnedInputWithContext(input, context);
+    }
+
+    private bool TryHandleOwnedInput(ExplorerOwnedInput input, IntPtr focusedExplorer)
+    {
+        ExplorerContext? context = ExplorerContext.TryReadFocused(focusedExplorer);
+        return TryHandleOwnedInputWithContext(input, context);
+    }
+
+    private bool TryHandleOwnedInputWithContext(ExplorerOwnedInput input, ExplorerContext? context)
+    {
         if (context is null)
         {
             Trace($"owned-input context unavailable input={input}");
@@ -844,6 +859,50 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         return true;
     }
 
+    private void ScheduleNativeClipboardCapture(bool move)
+    {
+        System.Windows.Application.Current.Dispatcher.BeginInvoke(async () =>
+        {
+            for (int retry = 0; retry < 30; retry++)
+            {
+                await Task.Delay(100).ConfigureAwait(true);
+                try
+                {
+                    if (!WpfClipboard.ContainsFileDropList())
+                    {
+                        continue;
+                    }
+
+                    StringCollection dropList = WpfClipboard.GetFileDropList();
+                    string[] selected = dropList.Cast<string>()
+                        .Where(path => File.Exists(path) || Directory.Exists(path))
+                        .Distinct(StringComparer.OrdinalIgnoreCase)
+                        .ToArray();
+                    if (selected.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    var paths = new StringCollection();
+                    paths.AddRange(selected);
+                    var data = new System.Windows.DataObject();
+                    data.SetFileDropList(paths);
+                    data.SetData(SafeOpsDropEffectFormat, move ? "move" : "copy");
+                    data.SetData("Preferred DropEffect", new MemoryStream(BitConverter.GetBytes(move ? 2 : 1)));
+                    WpfClipboard.SetDataObject(data, copy: true);
+                    Trace($"native clipboard marked move={move} paths={selected.Length}");
+                    return;
+                }
+                catch (Exception ex) when (ex is ExternalException or COMException or InvalidOperationException)
+                {
+                    Trace($"native clipboard mark retry {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+
+            Trace($"native clipboard mark unavailable move={move}");
+        });
+    }
+
     private bool TryHandlePaste(ExplorerContext context)
     {
         if (string.IsNullOrWhiteSpace(context.FolderPath) ||
@@ -870,7 +929,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         foreach (string source in sources)
         {
             string destination = Path.Combine(context.FolderPath, Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
-            BrokerResult result = _workspace.RunBroker(move ? ["--safe-move", source, destination] : ["--safe-copy", source, destination]);
+            BrokerResult result = RunOwnedPasteBroker(source, destination, move);
             if (result.ExitCode != 0)
             {
                 ShowResult($"Safe File Undo could not {verb} {ShortPath(source)}.", result);
@@ -879,6 +938,16 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         }
 
         return true;
+    }
+
+    private BrokerResult RunOwnedPasteBroker(string source, string destination, bool move)
+    {
+        if (!move && File.Exists(source) && File.Exists(destination))
+        {
+            return _workspace.RunBroker(["--safe-replace", source, destination]);
+        }
+
+        return _workspace.RunBroker(move ? ["--safe-move", source, destination] : ["--safe-copy", source, destination]);
     }
 
     private bool TryHandleDelete(ExplorerContext context)
@@ -978,7 +1047,15 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             object? safeOpsEffect = WpfClipboard.GetData(SafeOpsDropEffectFormat);
             if (safeOpsEffect is string effectText)
             {
-                return string.Equals(effectText, "move", StringComparison.OrdinalIgnoreCase);
+                if (string.Equals(effectText, "move", StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                if (string.Equals(effectText, "copy", StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
             }
 
             object? data = WpfClipboard.GetData("Preferred DropEffect");
@@ -1290,6 +1367,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             or IOException
             or UnauthorizedAccessException
             or InvalidOperationException
+            or MissingMemberException
             or RuntimeBinderException
             or Win32Exception;
     }
@@ -1370,6 +1448,11 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         public static ExplorerContext? TryReadFocused()
         {
             IntPtr focusedExplorer = ExplorerCtrlZBridge.GetFocusedExplorerRootWindow();
+            return TryReadFocused(focusedExplorer);
+        }
+
+        public static ExplorerContext? TryReadFocused(IntPtr focusedExplorer)
+        {
             if (focusedExplorer == IntPtr.Zero)
             {
                 Trace("context unavailable reason=no-focused-root");
@@ -1385,29 +1468,10 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 return null;
             }
 
-            try
+            ExplorerContext? shellContext = TryReadShellContextOnSta(focusedExplorer, "focused");
+            if (shellContext is not null)
             {
-                dynamic shell = Activator.CreateInstance(shellType)!;
-                foreach (dynamic window in shell.Windows())
-                {
-                    ExplorerContext? context = TryReadShellWindowContext(window, focusedExplorer, "focused");
-                    if (context is not null)
-                    {
-                        return context;
-                    }
-                }
-            }
-            catch (COMException ex)
-            {
-                Trace($"context unavailable reason=com-exception hresult=0x{ex.HResult:X8} message={ex.Message}");
-            }
-            catch (RuntimeBinderException ex)
-            {
-                Trace($"context unavailable reason=runtime-binder message={ex.Message}");
-            }
-            catch (InvalidCastException ex)
-            {
-                Trace($"context unavailable reason=invalid-cast message={ex.Message}");
+                return shellContext;
             }
 
             Trace("context unavailable reason=no-shell-window-match");
@@ -1438,33 +1502,73 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 return null;
             }
 
-            try
+            ExplorerContext? shellContext = TryReadShellContextOnSta(root, "point");
+            if (shellContext is not null)
             {
-                dynamic shell = Activator.CreateInstance(shellType)!;
-                foreach (dynamic windowItem in shell.Windows())
-                {
-                    ExplorerContext? context = TryReadShellWindowContext(windowItem, root, "point");
-                    if (context is not null)
-                    {
-                        return context;
-                    }
-                }
-            }
-            catch (COMException ex)
-            {
-                Trace($"context unavailable reason=com-exception hresult=0x{ex.HResult:X8} message={ex.Message}");
-            }
-            catch (RuntimeBinderException ex)
-            {
-                Trace($"context unavailable reason=runtime-binder message={ex.Message}");
-            }
-            catch (InvalidCastException ex)
-            {
-                Trace($"context unavailable reason=invalid-cast message={ex.Message}");
+                return shellContext;
             }
 
             Trace("context unavailable reason=no-point-shell-window-match");
             return null;
+        }
+
+        private static ExplorerContext? TryReadShellContextOnSta(IntPtr expectedExplorer, string scope)
+        {
+            ExplorerContext? result = null;
+            Exception? failure = null;
+            using var completed = new ManualResetEventSlim(initialState: false);
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+                    if (shellType is null)
+                    {
+                        Trace("context unavailable reason=no-shell-application");
+                        return;
+                    }
+
+                    dynamic shell = Activator.CreateInstance(shellType)!;
+                    foreach (dynamic window in shell.Windows())
+                    {
+                        ExplorerContext? context = TryReadShellWindowContext(window, expectedExplorer, scope);
+                        if (context is not null)
+                        {
+                            result = context;
+                            return;
+                        }
+                    }
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    failure = ex;
+                }
+                finally
+                {
+                    completed.Set();
+                }
+            });
+
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.IsBackground = true;
+            thread.Start();
+
+            if (!completed.Wait(TimeSpan.FromMilliseconds(300)))
+            {
+                Trace($"context unavailable reason=shell-sta-timeout scope={scope}");
+                return null;
+            }
+
+            if (failure is COMException comException)
+            {
+                Trace($"context unavailable reason=com-exception hresult=0x{comException.HResult:X8} message={comException.Message}");
+            }
+            else if (failure is not null)
+            {
+                Trace($"context unavailable reason={failure.GetType().Name} message={failure.Message}");
+            }
+
+            return result;
         }
 
         private static ExplorerContext? TryReadShellWindowContext(dynamic window, IntPtr expectedExplorer, string scope)
@@ -1548,7 +1652,50 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return true;
         }
 
-        return IsChild(shellWindow, focusedExplorer) || IsChild(focusedExplorer, shellWindow);
+        if (IsChild(shellWindow, focusedExplorer) || IsChild(focusedExplorer, shellWindow))
+        {
+            return true;
+        }
+
+        _ = GetWindowThreadProcessId(shellWindow, out uint shellProcessId);
+        _ = GetWindowThreadProcessId(focusedExplorer, out uint focusedProcessId);
+        if (shellProcessId == 0 || shellProcessId != focusedProcessId)
+        {
+            Trace($"context hwnd mismatch reason=process shellPid={shellProcessId} focusedPid={focusedProcessId}");
+            return false;
+        }
+
+        string shellClass = GetWindowClassName(shellWindow);
+        string focusedClass = GetWindowClassName(focusedExplorer);
+        if (!string.Equals(shellClass, "CabinetWClass", StringComparison.Ordinal) ||
+            !string.Equals(focusedClass, "CabinetWClass", StringComparison.Ordinal))
+        {
+            Trace($"context hwnd mismatch reason=class shellClass={shellClass} focusedClass={focusedClass}");
+            return false;
+        }
+
+        if (!GetWindowRect(shellWindow, out RECT shellRect) || !GetWindowRect(focusedExplorer, out RECT focusedRect))
+        {
+            Trace("context hwnd mismatch reason=rect-unavailable");
+            return false;
+        }
+
+        bool overlap = RectsOverlap(shellRect, focusedRect);
+        if (!overlap)
+        {
+            Trace($"context hwnd mismatch reason=rect shell={shellRect.Left},{shellRect.Top},{shellRect.Right},{shellRect.Bottom} focused={focusedRect.Left},{focusedRect.Top},{focusedRect.Right},{focusedRect.Bottom}");
+        }
+
+        return overlap;
+    }
+
+    private static bool RectsOverlap(RECT first, RECT second)
+    {
+        int left = Math.Max(first.Left, second.Left);
+        int top = Math.Max(first.Top, second.Top);
+        int right = Math.Min(first.Right, second.Right);
+        int bottom = Math.Min(first.Bottom, second.Bottom);
+        return right > left && bottom > top;
     }
 
     private delegate IntPtr LowLevelHookProc(int code, IntPtr wParam, IntPtr lParam);

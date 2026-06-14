@@ -1,4 +1,6 @@
 using System.IO;
+using System.Security.Principal;
+using System.Threading;
 using System.Windows;
 
 namespace SafeOps.Desktop;
@@ -6,8 +8,10 @@ namespace SafeOps.Desktop;
 public partial class App : System.Windows.Application
 {
     private const string AppDataRootEnvironmentVariable = "SAFEOPS_APPDATA_ROOT";
+    private const string InstanceSuffixEnvironmentVariable = "SAFEOPS_INSTANCE_SUFFIX";
 
     private TrayStatusController? _tray;
+    private Mutex? _trayMutex;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -110,8 +114,24 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args is ["--self-test-tray-single-instance"])
+        {
+            string suffix = ".TraySingleInstance." + Guid.NewGuid().ToString("N");
+            Environment.SetEnvironmentVariable(InstanceSuffixEnvironmentVariable, suffix, EnvironmentVariableTarget.Process);
+            using Mutex firstMutex = CreateTrayMutex(out bool firstCreated);
+            using Mutex secondMutex = CreateTrayMutex(out bool secondCreated);
+            Shutdown(firstCreated && !secondCreated ? 0 : 1);
+            return;
+        }
+
         if (e.Args is ["--tray-ui"])
         {
+            if (!TryAcquireTrayMutex())
+            {
+                Shutdown(0);
+                return;
+            }
+
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _tray = new TrayStatusController(SafeOpsWorkspace.OpenDefault());
             return;
@@ -119,6 +139,12 @@ public partial class App : System.Windows.Application
 
         if (e.Args is ["--owned-input-tray-ui"])
         {
+            if (!TryAcquireTrayMutex())
+            {
+                Shutdown(0);
+                return;
+            }
+
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _tray = new TrayStatusController(
                 SafeOpsWorkspace.OpenDefault(),
@@ -127,8 +153,34 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (!TryAcquireTrayMutex())
+        {
+            Shutdown(0);
+            return;
+        }
+
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
         _tray = new TrayStatusController(SafeOpsWorkspace.OpenDefault());
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        _tray?.Dispose();
+        _trayMutex?.Dispose();
+        base.OnExit(e);
+    }
+
+    private bool TryAcquireTrayMutex()
+    {
+        _trayMutex = CreateTrayMutex(out bool createdNew);
+        return createdNew;
+    }
+
+    private static Mutex CreateTrayMutex(out bool createdNew)
+    {
+        string sid = WindowsIdentity.GetCurrent().User?.Value ?? Environment.UserName;
+        string suffix = Environment.GetEnvironmentVariable(InstanceSuffixEnvironmentVariable) ?? "";
+        return new Mutex(initiallyOwned: true, $"SafeFileUndo.Desktop.{sid}{suffix}", out createdNew);
     }
 
     private Task RunExplorerCtrlZUiSelfTestAsync()

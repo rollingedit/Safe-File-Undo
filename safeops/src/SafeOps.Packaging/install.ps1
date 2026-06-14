@@ -304,6 +304,62 @@ function Invoke-ExistingUninstall {
     }
 }
 
+function Remove-LegacySafeOpsState {
+    param(
+        [Parameter(Mandatory)]
+        [string]$ClassesRoot,
+
+        [Parameter(Mandatory)]
+        [string]$RunRoot,
+
+        [Parameter(Mandatory)]
+        [string]$ProgramsRoot,
+
+        [Parameter(Mandatory)]
+        [string]$CurrentInstallRoot
+    )
+
+    Get-AppxPackage SafeOps | Remove-AppxPackage -ErrorAction SilentlyContinue
+
+    foreach ($path in @(
+        (Join-Path $ClassesRoot "*\shell\SafeOps"),
+        (Join-Path $ClassesRoot "Directory\shell\SafeOps"),
+        (Join-Path $ClassesRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $ClassesRoot "*\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $ClassesRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $ClassesRoot "safeops")
+    )) {
+        if (Test-Path -LiteralPath $path) {
+            Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    if (Test-Path -LiteralPath $RunRoot) {
+        Remove-ItemProperty -Path $RunRoot -Name "SafeOps" -ErrorAction SilentlyContinue
+    }
+
+    foreach ($shortcut in @(
+        (Join-Path $ProgramsRoot "SafeOps.lnk"),
+        (Join-Path $ProgramsRoot "Safe File Undo.lnk")
+    )) {
+        if (Test-Path -LiteralPath $shortcut) {
+            Remove-Item -LiteralPath $shortcut -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $legacyManifestRoot = Join-Path $env:LOCALAPPDATA "SafeOps\ExplorerManifests"
+    if (Test-Path -LiteralPath $legacyManifestRoot) {
+        Remove-Item -LiteralPath $legacyManifestRoot -Recurse -Force -ErrorAction SilentlyContinue
+    }
+
+    $legacyInstallRoot = Join-Path $env:LOCALAPPDATA "Programs\SafeOps"
+    if ((Test-Path -LiteralPath $legacyInstallRoot) -and
+        -not ([System.IO.Path]::GetFullPath($legacyInstallRoot).Equals([System.IO.Path]::GetFullPath($CurrentInstallRoot), [StringComparison]::OrdinalIgnoreCase))) {
+        Stop-InstalledSafeOpsProcesses -Root $legacyInstallRoot
+        [void](Remove-SafeOpsPathWithRetry -Path $legacyInstallRoot -Attempts 3 -DelayMilliseconds 250)
+    }
+}
+
 function New-SafeOpsShortcut {
     param(
         [Parameter(Mandatory)]
@@ -355,6 +411,13 @@ Test-PackageChecksums -Root $packageRootPath
 if (-not $AllowUnsigned) {
     Test-PackageSignatures -Root $packageRootPath
 }
+
+Write-Host "Cleaning previous Safe File Undo registrations..."
+Remove-LegacySafeOpsState `
+    -ClassesRoot $RegistryRoot `
+    -RunRoot $StartupRegistryRoot `
+    -ProgramsRoot $StartMenuProgramsRoot `
+    -CurrentInstallRoot $InstallRoot
 
 $existingExe = Join-Path $InstallRoot "Safe File Undo.exe"
 if (Test-Path $existingExe) {

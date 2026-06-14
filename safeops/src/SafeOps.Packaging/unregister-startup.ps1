@@ -5,8 +5,9 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-if (Test-Path $RegistryRoot) {
-    Remove-ItemProperty -Path $RegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue
+if (Test-Path -LiteralPath $RegistryRoot) {
+    Remove-ItemProperty -LiteralPath $RegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue
+    Remove-ItemProperty -LiteralPath $RegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue
 }
 
 Write-Host "Safe File Undo startup registration removed."

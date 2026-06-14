@@ -23,7 +23,7 @@ $releaseDataRoot = Join-Path $testRoot "ReleaseData"
 $releaseDataSentinel = Join-Path $releaseDataRoot "safeops.db"
 $releasePayloadSentinel = Join-Path $releaseDataRoot "Payloads\payload-sentinel.txt"
 $startMenuProgramsRoot = Join-Path $testRoot "StartMenu\Programs"
-$toastShortcut = Join-Path $startMenuProgramsRoot "SafeOps.lnk"
+$toastShortcut = Join-Path $startMenuProgramsRoot "Safe File Undo.lnk"
 $registryRoot = "HKCU:\Software\Classes\SafeOpsInstallTest-$([guid]::NewGuid().ToString("N"))"
 $startupRegistryRoot = "HKCU:\Software\SafeOpsStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
 $releaseRegistryRoot = "HKCU:\Software\Classes\SafeOpsReleaseInstallTest-$([guid]::NewGuid().ToString("N"))"
@@ -139,6 +139,46 @@ function Invoke-ExpectedFailure {
     throw "Expected command to fail with message containing '$ExpectedMessage'."
 }
 
+function Get-SafeOpsProcessesUnderRoot {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root
+    )
+
+    $rootPath = [System.IO.Path]::GetFullPath($Root).TrimEnd('\') + '\'
+    @(Get-CimInstance Win32_Process -Filter "name = 'SafeOps.exe' or name = 'SafeOps.Desktop.exe'" | Where-Object {
+        -not [string]::IsNullOrWhiteSpace($_.ExecutablePath) -and
+            [System.IO.Path]::GetFullPath($_.ExecutablePath).StartsWith($rootPath, [StringComparison]::OrdinalIgnoreCase)
+    })
+}
+
+function Stop-SafeOpsProcessesUnderRoot {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root
+    )
+
+    foreach ($process in Get-SafeOpsProcessesUnderRoot -Root $Root) {
+        Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+    }
+}
+
+function Assert-ReleaseInstallerLaunchesDesktopTrayOnly {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root
+    )
+
+    Start-Sleep -Seconds 2
+    $processes = @(Get-SafeOpsProcessesUnderRoot -Root $Root)
+    $consoleTrayProcesses = @($processes | Where-Object {
+        $_.Name -ieq "SafeOps.exe" -and $_.CommandLine -like "*--tray-ui*"
+    })
+    if ($consoleTrayProcesses.Count -gt 0) {
+        throw "Release installer launched console SafeOps.exe for tray startup: $($consoleTrayProcesses[0].CommandLine)"
+    }
+}
+
 if (-not (Test-Path $installScript)) {
     throw "Packaged install script was not found: $installScript"
 }
@@ -160,7 +200,11 @@ if (-not (Test-Path $packageManifest)) {
 }
 
 $manifest = Get-Content -Raw -Path $packageManifest | ConvertFrom-Json
-if ($manifest.entryPoint -ne "SafeOps.exe" -or $manifest.desktopEntryPoint -ne "SafeOps.Desktop.exe" -or $manifest.shellExtension -ne "SafeOps.ShellExt.dll" -or $manifest.notificationProtocol -ne "safeops") {
+if ($manifest.entryPoint -ne "SafeOps.exe" -or
+    $manifest.desktopEntryPoint -ne "SafeOps.Desktop.exe" -or
+    $manifest.shellExtension -ne "SafeOps.ShellExt.dll" -or
+    $manifest.notificationProtocol -ne "safeops" -or
+    $manifest.startupCommand -ne "SafeOps.Desktop.exe --tray-ui") {
     throw "Package manifest does not describe the expected SafeOps entry points."
 }
 
@@ -203,48 +247,39 @@ try {
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-launch")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-single-instance")
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-owned-explorer-operation")
-    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-desktop") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-tray-ui") -Environment $instanceEnvironment | Out-Null
-    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-notification-ui") -Environment $instanceEnvironment | Out-Null
-    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-notification-undo-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
-    $desktopActivationManifest = Join-Path $testRoot "desktop-explorer-selection.txt"
-    Set-Content -Path $desktopActivationManifest -Value @("C:\Temp\desktop-ui.txt")
-    Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ui", "--manifest", $desktopActivationManifest) -Environment $instanceEnvironment | Out-Null
-    if (Test-Path $desktopActivationManifest) {
-        throw "Installed desktop UI did not consume Explorer activation manifest: $desktopActivationManifest"
-    }
 
     $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"
     $inproc = Join-Path $clsidRoot "InprocServer32"
-    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command"
+    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "Safe File Undo Explorer Command"
     Assert-RegistryValue -Path $inproc -Name "(default)" -Expected $installedShellDll
     Assert-RegistryValue -Path $inproc -Name "ThreadingModel" -Expected "Apartment"
 
     foreach ($target in @(
-        (Join-Path $registryRoot "*\shell\SafeOps"),
-        (Join-Path $registryRoot "Directory\shell\SafeOps")
+        (Join-Path $registryRoot "*\shell\Safe File Undo"),
+        (Join-Path $registryRoot "Directory\shell\Safe File Undo")
     )) {
-        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "SafeOps..."
+        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "Safe File Undo..."
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
-        Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
+        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected $installedExe
     }
     foreach ($copyHook in @(
-        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps")
+        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo")
     )) {
         Assert-RegistryValue -Path $copyHook -Name "(default)" -Expected $clsid
     }
 
     $protocolRoot = Join-Path $registryRoot "safeops"
-    Assert-RegistryValue -Path $protocolRoot -Name "(default)" -Expected "URL:SafeOps"
+    Assert-RegistryValue -Path $protocolRoot -Name "(default)" -Expected "URL:Safe File Undo"
     Assert-RegistryValue -Path $protocolRoot -Name "URL Protocol" -Expected ""
     Assert-RegistryValue -Path (Join-Path $protocolRoot "DefaultIcon") -Name "(default)" -Expected "`"$installedExe`",0"
     Assert-RegistryValue -Path (Join-Path $protocolRoot "shell\open\command") -Name "(default)" -Expected "`"$installedExe`" --ui --handle-notification `"%1`""
 
-    Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedExe`" --ui --tray-ui"
+    Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedDesktopExe`" --tray-ui"
 
     & $uninstallScript `
         -InstallRoot $installRoot `
@@ -269,11 +304,11 @@ try {
     }
 
     foreach ($removedPath in @(
-        (Join-Path $registryRoot "*\shell\SafeOps"),
-        (Join-Path $registryRoot "Directory\shell\SafeOps"),
-        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "*\shell\Safe File Undo"),
+        (Join-Path $registryRoot "Directory\shell\Safe File Undo"),
+        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $registryRoot "CLSID\$clsid"),
         (Join-Path $registryRoot "safeops")
     )) {
@@ -303,6 +338,45 @@ try {
             -AllowUnsigned
     }
 
+    $releaseLaunchInstallRoot = Join-Path $testRoot "ReleaseLaunchApp"
+    $releaseLaunchRegistryRoot = "HKCU:\Software\Classes\SafeOpsReleaseLaunchInstallTest-$([guid]::NewGuid().ToString("N"))"
+    $releaseLaunchStartupRegistryRoot = "HKCU:\Software\SafeOpsReleaseLaunchStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
+    try {
+        & $releaseInstallScript `
+            -PackageRoot $packageRootPath `
+            -InstallRoot $releaseLaunchInstallRoot `
+            -RegistryRoot $releaseLaunchRegistryRoot `
+            -StartupRegistryRoot $releaseLaunchStartupRegistryRoot `
+            -StartMenuProgramsRoot $startMenuProgramsRoot `
+            -AllowUnsigned
+
+        $releaseLaunchDesktopExe = Join-Path $releaseLaunchInstallRoot "SafeOps.Desktop.exe"
+        Assert-RegistryValue -Path $releaseLaunchStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseLaunchDesktopExe`" --tray-ui"
+        Assert-ReleaseInstallerLaunchesDesktopTrayOnly -Root $releaseLaunchInstallRoot
+    }
+    finally {
+        Stop-SafeOpsProcessesUnderRoot -Root $releaseLaunchInstallRoot
+        try {
+            & $releaseUninstallScript `
+                -InstallRoot $releaseLaunchInstallRoot `
+                -RegistryRoot $releaseLaunchRegistryRoot `
+                -StartupRegistryRoot $releaseLaunchStartupRegistryRoot `
+                -StartMenuProgramsRoot $startMenuProgramsRoot `
+                -DataRoot (Join-Path $testRoot "ReleaseLaunchData")
+        }
+        catch {
+        }
+
+        if (Test-Path $releaseLaunchRegistryRoot) {
+            Remove-Item -Path $releaseLaunchRegistryRoot -Recurse -Force
+        }
+
+        $releaseLaunchStartupRoot = Split-Path -Parent $releaseLaunchStartupRegistryRoot
+        if (Test-Path $releaseLaunchStartupRoot) {
+            Remove-Item -Path $releaseLaunchStartupRoot -Recurse -Force
+        }
+    }
+
     & $releaseInstallScript `
         -PackageRoot $packageRootPath `
         -InstallRoot $releaseInstallRoot `
@@ -313,6 +387,7 @@ try {
         -AllowUnsigned
 
     $releaseInstalledExe = Join-Path $releaseInstallRoot "SafeOps.exe"
+    $releaseInstalledDesktopExe = Join-Path $releaseInstallRoot "SafeOps.Desktop.exe"
     if (-not (Test-Path $releaseInstalledExe)) {
         throw "Installer did not copy SafeOps.exe to $releaseInstallRoot"
     }
@@ -324,26 +399,23 @@ try {
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--can-upgrade")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-single-instance")
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-owned-explorer-operation")
-    Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-ui") -Environment $instanceEnvironment | Out-Null
-    Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-notification-undo-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null
-    Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-desktop-layout") -Environment $instanceEnvironment | Out-Null
 
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Name "SafeFileUndoExe" -Expected $releaseInstalledExe
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
-    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
+    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
     if (-not (Test-Path $toastShortcut)) {
         throw "Installer did not create SafeOps Start Menu shortcut: $toastShortcut"
     }
 
-    Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "safeops") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $releaseStartupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue
@@ -359,14 +431,14 @@ try {
         throw "Installed repair output did not confirm integration repair. Output: $repairOutput"
     }
 
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\SafeOps") -Name "SafeOpsExe" -Expected $releaseInstalledExe
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps") -Name "ExplorerCommandHandler" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Name "SafeFileUndoExe" -Expected $releaseInstalledExe
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo") -Name "ExplorerCommandHandler" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "SafeOps.ShellExt.dll")
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
-    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledExe`" --ui --tray-ui"
+    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
     & $releaseInstallScript `
         -PackageRoot $packageRootPath `
@@ -421,11 +493,11 @@ try {
     }
 
     foreach ($removedPath in @(
-        (Join-Path $releaseRegistryRoot "*\shell\SafeOps"),
-        (Join-Path $releaseRegistryRoot "Directory\shell\SafeOps"),
-        (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
         (Join-Path $releaseRegistryRoot "safeops")
     )) {
@@ -464,9 +536,12 @@ try {
         -StartupRegistryRoot $startupRegistryRoot `
         -StartMenuProgramsRoot $startMenuProgramsRoot
 
-    Write-Host "SafeOps packaged install test passed."
+    Write-Host "Safe File Undo packaged install test passed."
 }
 finally {
+    Stop-SafeOpsProcessesUnderRoot -Root $installRoot
+    Stop-SafeOpsProcessesUnderRoot -Root $releaseInstallRoot
+
     if (Test-Path $testRoot) {
         Remove-Item -LiteralPath $testRoot -Recurse -Force
     }

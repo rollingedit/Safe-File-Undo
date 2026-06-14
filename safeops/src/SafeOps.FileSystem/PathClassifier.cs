@@ -11,7 +11,7 @@ public static class PathClassifier
             return new PathSupportResult(
                 PathSupportStatus.UnsupportedVirtualOrRelativePath,
                 path,
-                "SafeOps requires a fully qualified local filesystem path for exact undo.");
+                "Safe File Undo requires a fully qualified local filesystem path for exact undo.");
         }
 
         if (path.StartsWith(@"\\", StringComparison.Ordinal) ||
@@ -71,7 +71,7 @@ public static class PathClassifier
             return new PathSupportResult(
                 PathSupportStatus.UnsupportedVirtualOrRelativePath,
                 path,
-                "SafeOps could not identify a local volume for this path.");
+                "Safe File Undo could not identify a local volume for this path.");
         }
 
         return new PathSupportResult(PathSupportStatus.SupportedExact, path, null);

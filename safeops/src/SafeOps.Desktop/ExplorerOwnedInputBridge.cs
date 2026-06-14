@@ -5,10 +5,8 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Automation;
-using System.Windows.Controls;
 using Microsoft.CSharp.RuntimeBinder;
 using WpfClipboard = System.Windows.Clipboard;
-using WpfMessageBox = System.Windows.MessageBox;
 
 namespace SafeOps.Desktop;
 
@@ -31,9 +29,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private const ushort VirtualKeyDelete = 0x2E;
     private const ushort VirtualKeyF2 = 0x71;
     private const ushort VirtualKeyReturn = 0x0D;
+    private const ushort VirtualKeyShift = 0x10;
 
     private readonly SafeOpsWorkspace _workspace;
-    private readonly Func<MainWindow> _openWindow;
     private readonly LowLevelHookProc _keyboardCallback;
     private readonly LowLevelHookProc _mouseCallback;
     private IntPtr _keyboardHook;
@@ -45,10 +43,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private int _busy;
     private bool _disposed;
 
-    public ExplorerOwnedInputBridge(SafeOpsWorkspace workspace, Func<MainWindow> openWindow)
+    public ExplorerOwnedInputBridge(SafeOpsWorkspace workspace)
     {
         _workspace = workspace;
-        _openWindow = openWindow;
         _keyboardCallback = KeyboardHookCallback;
         _mouseCallback = MouseHookCallback;
         using Process currentProcess = Process.GetCurrentProcess();
@@ -57,7 +54,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         _keyboardHook = SetWindowsHookEx(WhKeyboardLl, _keyboardCallback, module, 0);
         if (_keyboardHook == IntPtr.Zero)
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "SafeOps could not install the Explorer operation ownership hook.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not install the Explorer operation ownership hook.");
         }
 
         _mouseHook = SetWindowsHookEx(WhMouseLl, _mouseCallback, module, 0);
@@ -65,7 +62,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         {
             UnhookWindowsHookEx(_keyboardHook);
             _keyboardHook = IntPtr.Zero;
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "SafeOps could not install the Explorer context-menu ownership hook.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not install the Explorer context-menu ownership hook.");
         }
 
         Trace("registered");
@@ -154,6 +151,22 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
+        if (input == ExplorerOwnedInput.Rename)
+        {
+            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    CacheRenameSelection(ExplorerContext.TryReadFocused());
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    Trace($"rename cache unavailable {ex.GetType().Name}: {ex.Message}");
+                }
+            });
+            return CallNextHookEx(_keyboardHook, code, wParam, lParam);
+        }
+
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
             Trace($"keyboard busy input={input}");
@@ -233,6 +246,22 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             }
 
             ExplorerContextMenuCommand command = TryReadExplorerCommandAtPoint(mouseDown.Point);
+            if (command == ExplorerContextMenuCommand.Rename)
+            {
+                System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+                {
+                    try
+                    {
+                        CacheRenameSelection(ExplorerContext.TryReadFocused());
+                    }
+                    catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                    {
+                        Trace($"context rename cache unavailable {ex.GetType().Name}: {ex.Message}");
+                    }
+                });
+                return CallNextHookEx(_mouseHook, code, wParam, lParam);
+            }
+
             if (command != ExplorerContextMenuCommand.None &&
                 Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
             {
@@ -257,7 +286,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
             if (TryClaimSlowClickRename(mouseDown.Point))
             {
-                return 1;
+                return CallNextHookEx(_mouseHook, code, wParam, lParam);
             }
 
             _dragCandidate = null;
@@ -338,6 +367,22 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         MOUSEHOOKSTRUCT hook = Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam);
         ExplorerContextMenuCommand menuCommand = TryReadExplorerCommandAtPoint(hook.Point);
+        if (menuCommand == ExplorerContextMenuCommand.Rename)
+        {
+            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            {
+                try
+                {
+                    CacheRenameSelection(_contextMenuContext ?? ExplorerContext.TryReadFocused());
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    Trace($"menu rename cache unavailable {ex.GetType().Name}: {ex.Message}");
+                }
+            });
+            return CallNextHookEx(_mouseHook, code, wParam, lParam);
+        }
+
         if (menuCommand == ExplorerContextMenuCommand.None ||
             Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
@@ -390,29 +435,8 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         }
 
         _slowClickCandidate = null;
-        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
-        {
-            Trace("slow-click rename skipped reason=busy");
-            return true;
-        }
-
-        System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
-        {
-            try
-            {
-                Trace($"slow-click rename path={path}");
-                TryHandleRename(candidate.Context);
-            }
-            catch (Exception ex) when (IsRecoverableBridgeException(ex))
-            {
-                ShowBridgeFailure(ex);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _busy, 0);
-            }
-        });
-
+        _lastSingleSelectionPath = path;
+        Trace($"slow-click rename cached path={path}");
         return true;
     }
 
@@ -422,7 +446,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         if (context is null)
         {
             Trace($"owned-input context unavailable input={input}");
-            ShowUnavailable("SafeOps could not read the focused File Explorer selection.");
+            ShowUnavailable("Safe File Undo could not read the focused File Explorer selection.");
             return false;
         }
 
@@ -434,7 +458,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             ExplorerOwnedInput.Cut => TrySetClipboard(context, move: true),
             ExplorerOwnedInput.Paste => TryHandlePaste(context),
             ExplorerOwnedInput.Delete => TryHandleDelete(context),
-            ExplorerOwnedInput.Rename => TryHandleRename(context),
+            ExplorerOwnedInput.Rename => CacheRenameSelection(context),
             _ => false
         };
     }
@@ -443,7 +467,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     {
         if (context is null)
         {
-            ShowUnavailable("SafeOps could not read the File Explorer context-menu selection.");
+            ShowUnavailable("Safe File Undo could not read the File Explorer context-menu selection.");
             return false;
         }
 
@@ -453,7 +477,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             ExplorerContextMenuCommand.Cut => TrySetClipboard(context, move: true),
             ExplorerContextMenuCommand.Paste => TryHandlePaste(context),
             ExplorerContextMenuCommand.Delete => TryHandleDelete(context),
-            ExplorerContextMenuCommand.Rename => TryHandleRename(context),
+            ExplorerContextMenuCommand.Rename => CacheRenameSelection(context),
             _ => false
         };
     }
@@ -464,7 +488,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         Trace($"drag drop handle selected={selected.Length} release={releasePoint.X},{releasePoint.Y}");
         if (selected.Length == 0)
         {
-            ShowUnavailable("SafeOps cannot prove the exact dragged file or folder.");
+            ShowUnavailable("Safe File Undo cannot prove the exact dragged file or folder.");
             return false;
         }
 
@@ -472,7 +496,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         Trace($"drag drop destination={destinationFolder ?? "<null>"}");
         if (string.IsNullOrWhiteSpace(destinationFolder) || !Directory.Exists(destinationFolder))
         {
-            ShowUnavailable("SafeOps blocked Explorer drag/drop because the exact destination folder was unavailable.");
+            ShowUnavailable("Safe File Undo blocked Explorer drag/drop because the exact destination folder was unavailable.");
             return false;
         }
 
@@ -481,30 +505,18 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return true;
         }
 
-        MessageBoxResult choice = WpfMessageBox.Show(
-            BuildSummary("Run this drag/drop through SafeOps?", selected, destinationFolder) + "\n\nYes: Move safely\nNo: Copy safely\nCancel: Block",
-            "SafeOps",
-            MessageBoxButton.YesNoCancel,
-            MessageBoxImage.Question,
-            MessageBoxResult.Cancel);
-        if (choice == MessageBoxResult.Cancel)
-        {
-            return true;
-        }
-
-        bool move = choice == MessageBoxResult.Yes;
+        bool move = ShouldMoveForDrop(selected, destinationFolder);
         foreach (string source in selected)
         {
             string destination = Path.Combine(destinationFolder, Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
             BrokerResult result = _workspace.RunBroker(move ? ["--safe-move", source, destination] : ["--safe-copy", source, destination]);
             if (result.ExitCode != 0)
             {
-                ShowResult($"SafeOps could not {(move ? "move" : "copy")} {ShortPath(source)}.", result);
+                ShowResult($"Safe File Undo could not {(move ? "move" : "copy")} {ShortPath(source)}.", result);
                 return true;
             }
         }
 
-        ShowHistory();
         return true;
     }
 
@@ -720,8 +732,8 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         if (selected.Length == 0)
         {
             ShowUnavailable(move
-                ? "SafeOps cannot prove the exact selected file or folder to cut."
-                : "SafeOps cannot prove the exact selected file or folder to copy.");
+                ? "Safe File Undo cannot prove the exact selected file or folder to cut."
+                : "Safe File Undo cannot prove the exact selected file or folder to copy.");
             return false;
         }
 
@@ -742,7 +754,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             !WpfClipboard.ContainsFileDropList())
         {
             Trace($"paste unavailable folder={context.FolderPath} containsFileDrop={WpfClipboard.ContainsFileDropList()}");
-            ShowUnavailable("SafeOps cannot prove an exact paste operation from the current clipboard and Explorer folder.");
+            ShowUnavailable("Safe File Undo cannot prove an exact paste operation from the current clipboard and Explorer folder.");
             return false;
         }
 
@@ -751,31 +763,24 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         Trace($"paste sources={sources.Length} destination={context.FolderPath}");
         if (sources.Length == 0)
         {
-            ShowUnavailable("SafeOps cannot prove exact source files for this paste.");
+            ShowUnavailable("Safe File Undo cannot prove exact source files for this paste.");
             return false;
         }
 
         bool move = ClipboardPrefersMove();
         string verb = move ? "move" : "copy";
         Trace($"paste effect={(move ? "move" : "copy")}");
-        string summary = BuildSummary($"{(move ? "Move" : "Copy")} with SafeOps?", sources, context.FolderPath);
-        if (!Confirm(summary))
-        {
-            return true;
-        }
-
         foreach (string source in sources)
         {
             string destination = Path.Combine(context.FolderPath, Path.GetFileName(source.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
             BrokerResult result = _workspace.RunBroker(move ? ["--safe-move", source, destination] : ["--safe-copy", source, destination]);
             if (result.ExitCode != 0)
             {
-                ShowResult($"SafeOps could not {verb} {ShortPath(source)}.", result);
+                ShowResult($"Safe File Undo could not {verb} {ShortPath(source)}.", result);
                 return true;
             }
         }
 
-        ShowHistory();
         return true;
     }
 
@@ -784,13 +789,8 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         string[] selected = context.SelectedPaths.Where(path => File.Exists(path) || Directory.Exists(path)).ToArray();
         if (selected.Length == 0)
         {
-            ShowUnavailable("SafeOps cannot prove the exact selected file or folder to delete.");
+            ShowUnavailable("Safe File Undo cannot prove the exact selected file or folder to delete.");
             return false;
-        }
-
-        if (!Confirm(BuildSummary("Delete with SafeOps?", selected, null)))
-        {
-            return true;
         }
 
         foreach (string path in selected)
@@ -798,39 +798,25 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             BrokerResult result = _workspace.RunBroker(["--safe-delete", path]);
             if (result.ExitCode != 0)
             {
-                ShowResult($"SafeOps could not delete {ShortPath(path)}.", result);
+                ShowResult($"Safe File Undo could not delete {ShortPath(path)}.", result);
                 return true;
             }
         }
 
-        ShowHistory();
         return true;
     }
 
-    private bool TryHandleRename(ExplorerContext context)
+    private bool CacheRenameSelection(ExplorerContext? context)
     {
-        string? path = context.SelectedPaths.SingleOrDefault(candidate => File.Exists(candidate) || Directory.Exists(candidate));
+        string? path = context?.SelectedPaths.SingleOrDefault(candidate => File.Exists(candidate) || Directory.Exists(candidate));
         if (string.IsNullOrWhiteSpace(path))
         {
-            ShowUnavailable("SafeOps rename requires exactly one selected file or folder.");
+            ShowUnavailable("Safe File Undo rename requires exactly one selected file or folder before rename starts.");
             return false;
         }
 
-        string? newName = RenamePrompt.Show(path);
-        if (string.IsNullOrWhiteSpace(newName) ||
-            string.Equals(newName, Path.GetFileName(path), StringComparison.Ordinal))
-        {
-            return true;
-        }
-
-        BrokerResult result = _workspace.RunBroker(["--safe-rename", path, newName]);
-        if (result.ExitCode != 0)
-        {
-            ShowResult($"SafeOps could not rename {ShortPath(path)}.", result);
-            return true;
-        }
-
-        ShowHistory();
+        _lastSingleSelectionPath = path;
+        Trace($"rename cached path={path}");
         return true;
     }
 
@@ -839,7 +825,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         string? path = _lastSingleSelectionPath;
         if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
         {
-            ShowUnavailable("SafeOps blocked Explorer inline rename because the original selected file or folder was unavailable.");
+            ShowUnavailable("Safe File Undo blocked Explorer inline rename because the original selected file or folder was unavailable.");
             return false;
         }
 
@@ -853,11 +839,10 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         BrokerResult result = _workspace.RunBroker(["--safe-rename", path, newName]);
         if (result.ExitCode != 0)
         {
-            ShowResult($"SafeOps could not rename {ShortPath(path)}.", result);
+            ShowResult($"Safe File Undo could not rename {ShortPath(path)}.", result);
             return true;
         }
 
-        ShowHistory();
         return true;
     }
 
@@ -923,53 +908,20 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         return !string.IsNullOrWhiteSpace(editedName);
     }
 
-    private static string BuildSummary(string title, IReadOnlyList<string> paths, string? destination)
-    {
-        string itemText = paths.Count == 1 ? ShortPath(paths[0]) : $"{paths.Count} items";
-        string text = destination is null
-            ? $"{title}\n\n{itemText}"
-            : $"{title}\n\n{itemText}\nTo: {ShortPath(destination)}";
-
-        if (paths.Count > 1)
-        {
-            text += "\n\nFirst: " + ShortPath(paths[0]);
-        }
-
-        return text;
-    }
-
-    private static bool Confirm(string message)
-    {
-        return WpfMessageBox.Show(
-            message,
-            "SafeOps",
-            MessageBoxButton.OKCancel,
-            MessageBoxImage.Question,
-            MessageBoxResult.Cancel) == MessageBoxResult.OK;
-    }
-
     private void ShowResult(string message, BrokerResult result)
     {
         string details = string.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error;
-        WpfMessageBox.Show(
-            $"{message}\n\n{details.Trim()}",
-            "SafeOps",
-            MessageBoxButton.OK,
-            MessageBoxImage.Error);
+        Trace($"operation failed message={message} details={details.Trim()}");
     }
 
     private static void ShowUnavailable(string reason)
     {
-        WpfMessageBox.Show(
-            "SafeOps blocked this Explorer operation because exact ownership was unavailable.\n\n" + reason,
-            "SafeOps",
-            MessageBoxButton.OK,
-            MessageBoxImage.Warning);
+        Trace($"operation blocked reason={reason}");
     }
 
     private static void ShowBridgeFailure(Exception exception)
     {
-        ShowUnavailable("SafeOps hit an internal ownership error before the Explorer operation could run: " + exception.Message);
+        ShowUnavailable("Safe File Undo hit an internal ownership error before the Explorer operation could run: " + exception.Message);
     }
 
     private static bool IsRecoverableBridgeException(Exception exception)
@@ -1001,12 +953,23 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         }
     }
 
-    private void ShowHistory()
+    private static bool ShouldMoveForDrop(IReadOnlyList<string> sources, string destinationFolder)
     {
-        MainWindow window = _openWindow();
-        window.Show();
-        window.WindowState = WindowState.Normal;
-        window.Activate();
+        if ((GetKeyState(VirtualKeyControl) & 0x8000) != 0)
+        {
+            return false;
+        }
+
+        if ((GetKeyState(VirtualKeyShift) & 0x8000) != 0)
+        {
+            return true;
+        }
+
+        string destinationRoot = Path.GetPathRoot(Path.GetFullPath(destinationFolder)) ?? "";
+        return sources.All(source => string.Equals(
+            Path.GetPathRoot(Path.GetFullPath(source)) ?? "",
+            destinationRoot,
+            StringComparison.OrdinalIgnoreCase));
     }
 
     private static string ShortPath(string path)
@@ -1217,43 +1180,6 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         return IsChild(shellWindow, focusedExplorer) || IsChild(focusedExplorer, shellWindow);
     }
 
-    private sealed class RenamePrompt : Window
-    {
-        private readonly System.Windows.Controls.TextBox _textBox;
-
-        private RenamePrompt(string path)
-        {
-            Title = "SafeOps Rename";
-            Width = 360;
-            Height = 150;
-            ResizeMode = ResizeMode.NoResize;
-            WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            var panel = new StackPanel { Margin = new Thickness(16) };
-            panel.Children.Add(new TextBlock { Text = $"Rename {ShortPath(path)}", Margin = new Thickness(0, 0, 0, 8) });
-            _textBox = new System.Windows.Controls.TextBox { Text = Path.GetFileName(path), Margin = new Thickness(0, 0, 0, 12) };
-            panel.Children.Add(_textBox);
-            var buttons = new StackPanel
-            {
-                Orientation = System.Windows.Controls.Orientation.Horizontal,
-                HorizontalAlignment = System.Windows.HorizontalAlignment.Right
-            };
-            var ok = new System.Windows.Controls.Button { Content = "Rename", MinWidth = 84, Margin = new Thickness(0, 0, 8, 0), IsDefault = true };
-            var cancel = new System.Windows.Controls.Button { Content = "Cancel", MinWidth = 84, IsCancel = true };
-            ok.Click += (_, _) => DialogResult = true;
-            buttons.Children.Add(ok);
-            buttons.Children.Add(cancel);
-            panel.Children.Add(buttons);
-            Content = panel;
-        }
-
-        public static string? Show(string path)
-        {
-            var prompt = new RenamePrompt(path);
-            bool? result = prompt.ShowDialog();
-            return result == true ? prompt._textBox.Text.Trim() : null;
-        }
-    }
-
     private delegate IntPtr LowLevelHookProc(int code, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1316,6 +1242,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    private static extern short GetKeyState(int virtualKey);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);

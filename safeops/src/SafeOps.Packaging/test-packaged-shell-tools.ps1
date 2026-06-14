@@ -53,34 +53,34 @@ try {
 
     $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"
     $inproc = Join-Path $clsidRoot "InprocServer32"
-    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command"
+    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "Safe File Undo Explorer Command"
     Assert-RegistryValue -Path $inproc -Name "(default)" -Expected $shellDll
     Assert-RegistryValue -Path $inproc -Name "ThreadingModel" -Expected "Apartment"
 
     foreach ($target in @(
-        (Join-Path $registryRoot "*\shell\SafeOps"),
-        (Join-Path $registryRoot "Directory\shell\SafeOps")
+        (Join-Path $registryRoot "*\shell\Safe File Undo"),
+        (Join-Path $registryRoot "Directory\shell\Safe File Undo")
     )) {
-        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "SafeOps..."
+        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "Safe File Undo..."
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
-        Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected "SafeOps.exe"
+        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected "SafeOps.exe"
     }
 
     foreach ($copyHook in @(
-        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps")
+        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo")
     )) {
         Assert-RegistryValue -Path $copyHook -Name "(default)" -Expected $clsid
     }
 
     & $unregisterScript -RegistryRoot $registryRoot
     foreach ($removedPath in @(
-        (Join-Path $registryRoot "*\shell\SafeOps"),
-        (Join-Path $registryRoot "Directory\shell\SafeOps"),
-        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\SafeOps"),
-        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"),
+        (Join-Path $registryRoot "*\shell\Safe File Undo"),
+        (Join-Path $registryRoot "Directory\shell\Safe File Undo"),
+        (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $registryRoot "CLSID\$clsid")
     )) {
         if (Test-Path $removedPath) {
@@ -88,7 +88,7 @@ try {
         }
     }
 
-    Write-Host "SafeOps packaged shell tools test passed."
+    Write-Host "Safe File Undo packaged shell tools test passed."
 }
 finally {
     if (Test-Path $registryRoot) {

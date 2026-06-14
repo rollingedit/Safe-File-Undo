@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$PackageRoot = "",
-    [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "SafeOps\App"),
+    [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "Safe File Undo\App"),
     [string]$RegistryRoot = "HKCU:\Software\Classes",
     [string]$StartupRegistryRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
     [switch]$NoStartup
@@ -32,21 +32,22 @@ New-Item -ItemType Directory -Path $InstallRoot -Force | Out-Null
 Copy-Item -Path (Join-Path $packageRootPath "*") -Destination $InstallRoot -Recurse -Force
 
 $installedExe = Join-Path $InstallRoot "SafeOps.exe"
+$installedDesktopExe = Join-Path $InstallRoot "SafeOps.Desktop.exe"
 $installedShellDll = Join-Path $InstallRoot "SafeOps.ShellExt.dll"
 & (Join-Path $PSScriptRoot "repair-shell-registration.ps1") `
-    -SafeOpsExe $installedExe `
+    -SafeFileUndoExe $installedExe `
     -ShellDll $installedShellDll `
     -RegistryRoot $RegistryRoot
 
 & (Join-Path $PSScriptRoot "register-protocol.ps1") `
-    -SafeOpsExe $installedExe `
+    -SafeFileUndoExe $installedExe `
     -RegistryRoot $RegistryRoot
 
 if (-not $NoStartup) {
     & (Join-Path $PSScriptRoot "register-startup.ps1") `
-        -SafeOpsExe $installedExe `
+        -SafeFileUndoExe $installedDesktopExe `
         -RegistryRoot $StartupRegistryRoot
 }
 
-Write-Host "SafeOps developer package installed."
+Write-Host "Safe File Undo developer package installed."
 Write-Host "InstallRoot: $InstallRoot"

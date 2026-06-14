@@ -21,7 +21,7 @@ public sealed class WindowsToastNotificationService
         string fullExecutablePath = Path.GetFullPath(executablePath);
         if (!File.Exists(fullExecutablePath))
         {
-            throw new FileNotFoundException("SafeOps executable was not found.", fullExecutablePath);
+            throw new FileNotFoundException("Safe File Undo executable was not found.", fullExecutablePath);
         }
 
         string shortcutPath = WindowsToastShortcut.Ensure(AppUserModelId, fullExecutablePath);
@@ -96,14 +96,14 @@ internal static class WindowsToastShortcut
     private static string EnsureOnce(string appUserModelId, string executablePath)
     {
         string programs = Environment.GetFolderPath(Environment.SpecialFolder.StartMenu);
-        string shortcutPath = Path.Combine(programs, "Programs", "SafeOps.lnk");
+        string shortcutPath = Path.Combine(programs, "Programs", "Safe File Undo.lnk");
         Directory.CreateDirectory(Path.GetDirectoryName(shortcutPath)!);
 
         object shellLink = new ShellLink();
         IShellLinkW link = (IShellLinkW)shellLink;
         link.SetPath(executablePath);
         link.SetArguments(string.Empty);
-        link.SetDescription("SafeOps");
+        link.SetDescription("Safe File Undo");
         link.SetWorkingDirectory(Path.GetDirectoryName(executablePath) ?? string.Empty);
         link.SetIconLocation(executablePath, 0);
 

@@ -17,11 +17,11 @@ $backupRoot = Join-Path $env:TEMP "SafeOpsLiveExplorerBackup-$([guid]::NewGuid()
 $manifest = Join-Path $env:TEMP "SafeOpsLiveExplorerManifest-$([guid]::NewGuid().ToString("N")).txt"
 
 $registryKeys = @(
-    @{ Provider = "HKCU:\Software\Classes\*\shell\SafeOps"; Reg = "HKCU\Software\Classes\*\shell\SafeOps"; Name = "star-shell" },
-    @{ Provider = "HKCU:\Software\Classes\Directory\shell\SafeOps"; Reg = "HKCU\Software\Classes\Directory\shell\SafeOps"; Name = "directory-shell" },
-    @{ Provider = "HKCU:\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps"; Reg = "HKCU\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps"; Name = "directory-copyhook" },
-    @{ Provider = "HKCU:\Software\Classes\*\shellex\CopyHookHandlers\SafeOps"; Reg = "HKCU\Software\Classes\*\shellex\CopyHookHandlers\SafeOps"; Name = "star-copyhook" },
-    @{ Provider = "HKCU:\Software\Classes\AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"; Reg = "HKCU\Software\Classes\AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"; Name = "allfilesystemobjects-copyhook" },
+    @{ Provider = "HKCU:\Software\Classes\*\shell\Safe File Undo"; Reg = "HKCU\Software\Classes\*\shell\Safe File Undo"; Name = "star-shell" },
+    @{ Provider = "HKCU:\Software\Classes\Directory\shell\Safe File Undo"; Reg = "HKCU\Software\Classes\Directory\shell\Safe File Undo"; Name = "directory-shell" },
+    @{ Provider = "HKCU:\Software\Classes\Directory\shellex\CopyHookHandlers\Safe File Undo"; Reg = "HKCU\Software\Classes\Directory\shellex\CopyHookHandlers\Safe File Undo"; Name = "directory-copyhook" },
+    @{ Provider = "HKCU:\Software\Classes\*\shellex\CopyHookHandlers\Safe File Undo"; Reg = "HKCU\Software\Classes\*\shellex\CopyHookHandlers\Safe File Undo"; Name = "star-copyhook" },
+    @{ Provider = "HKCU:\Software\Classes\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"; Reg = "HKCU\Software\Classes\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"; Name = "allfilesystemobjects-copyhook" },
     @{ Provider = "HKCU:\Software\Classes\CLSID\$clsid"; Reg = "HKCU\Software\Classes\CLSID\$clsid"; Name = "clsid" },
     @{ Provider = "HKCU:\Software\Classes\safeops"; Reg = "HKCU\Software\Classes\safeops"; Name = "protocol" }
 )
@@ -101,19 +101,19 @@ try {
     }
 
     $clsidRoot = "HKCU:\Software\Classes\CLSID\$clsid"
-    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command"
+    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "Safe File Undo Explorer Command"
     Assert-RegistryValue -Path (Join-Path $clsidRoot "InprocServer32") -Name "(default)" -Expected $installedShellDll
     foreach ($target in @(
-        "HKCU:\Software\Classes\*\shell\SafeOps",
-        "HKCU:\Software\Classes\Directory\shell\SafeOps"
+        "HKCU:\Software\Classes\*\shell\Safe File Undo",
+        "HKCU:\Software\Classes\Directory\shell\Safe File Undo"
     )) {
-        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "SafeOps..."
+        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "Safe File Undo..."
         Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
-        Assert-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $installedExe
+        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected $installedExe
     }
-    Assert-RegistryValue -Path "HKCU:\Software\Classes\Directory\shellex\CopyHookHandlers\SafeOps" -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path "HKCU:\Software\Classes\*\shellex\CopyHookHandlers\SafeOps" -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path "HKCU:\Software\Classes\AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps" -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path "HKCU:\Software\Classes\Directory\shellex\CopyHookHandlers\Safe File Undo" -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path "HKCU:\Software\Classes\*\shellex\CopyHookHandlers\Safe File Undo" -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path "HKCU:\Software\Classes\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo" -Name "(default)" -Expected $clsid
 
     Set-Content -Path $manifest -Value @("C:\Temp\safeops-live-explorer.txt")
     & $installedExe --ui --self-test-explorer-ui --manifest $manifest

@@ -51,7 +51,7 @@ public sealed class SafeReplaceOperationRunner
         {
             transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.NonReversible, _timeProvider.GetUtcNow());
             _transactions.Upsert(transaction);
-            throw new InvalidOperationException("SafeOps cannot preserve the existing destination because the payload quota would be exceeded.");
+            throw new InvalidOperationException("Safe File Undo cannot preserve the existing destination because the payload quota would be exceeded.");
         }
 
         Guid preserveStepId = Guid.NewGuid();

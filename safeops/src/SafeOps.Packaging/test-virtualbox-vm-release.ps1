@@ -196,7 +196,7 @@ $installRoot = Join-Path $env:LOCALAPPDATA "SafeOps\App"
 $resultPath = Join-Path $root "safeops-vbox-result.txt"
 
 try {
-    "SafeOps VirtualBox release validation started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
+    "Safe File Undo VirtualBox release validation started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
 
     if (-not (Test-Path -LiteralPath $bundle)) {
         throw "Release bundle was not copied into guest: $bundle"
@@ -228,7 +228,7 @@ try {
     $safeOpsExe = Join-Path $installRoot "SafeOps.exe"
     & $safeOpsExe --self-test-launch
     if ($LASTEXITCODE -ne 0) {
-        throw "SafeOps launch smoke failed inside guest with exit code $LASTEXITCODE."
+        throw "Safe File Undo launch smoke failed inside guest with exit code $LASTEXITCODE."
     }
 
     & $safeOpsExe --ui --self-test-desktop-layout
@@ -270,10 +270,10 @@ catch {
     $result = Get-Content -Path $hostResultPath -Raw
     Write-Host $result
     if ($guestRun.ExitCode -ne 0 -or $result -notmatch "(?m)^PASS$") {
-        throw "SafeOps VirtualBox release validation failed. Result log: $hostResultPath"
+        throw "Safe File Undo VirtualBox release validation failed. Result log: $hostResultPath"
     }
 
-    Write-Host "SafeOps VirtualBox release validation passed."
+    Write-Host "Safe File Undo VirtualBox release validation passed."
     Write-Host "VM: $VmName"
     Write-Host "Result log: $hostResultPath"
 }

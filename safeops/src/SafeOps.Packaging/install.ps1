@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$PackageRoot = "",
-    [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "Programs\SafeOps"),
+    [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA "Programs\Safe File Undo"),
     [string]$RegistryRoot = "HKCU:\Software\Classes",
     [string]$StartupRegistryRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run",
     [string]$StartMenuProgramsRoot = (Join-Path ([Environment]::GetFolderPath("StartMenu")) "Programs"),
@@ -24,7 +24,7 @@ function Test-PackageSignatures {
     foreach ($target in $targets) {
         $signature = Get-AuthenticodeSignature -LiteralPath $target.FullName
         if ($signature.Status -ne "Valid") {
-            throw "SafeOps installer requires signed binaries. Unsigned file: $($target.FullName)"
+            throw "Safe File Undo installer requires signed binaries. Unsigned file: $($target.FullName)"
         }
     }
 }
@@ -164,12 +164,12 @@ function Test-PackageChecksums {
 function Invoke-UpgradeGuard {
     param(
         [Parameter(Mandatory)]
-        [string]$SafeOpsExe
+        [string]$SafeFileUndoExe
     )
 
-    & $SafeOpsExe --can-upgrade
+    & $SafeFileUndoExe --can-upgrade
     if ($LASTEXITCODE -ne 0) {
-        throw "SafeOps has active transactions. Close SafeOps after the active operation completes, then run the installer again."
+        throw "Safe File Undo has active transactions. Close Safe File Undo after the active operation completes, then run the installer again."
     }
 }
 
@@ -210,20 +210,20 @@ function Stop-InstalledSafeOpsProcesses {
 function New-SafeOpsShortcut {
     param(
         [Parameter(Mandatory)]
-        [string]$SafeOpsExe,
+        [string]$SafeOpsDesktopExe,
 
         [Parameter(Mandatory)]
         [string]$ProgramsRoot
     )
 
     New-Item -ItemType Directory -Path $ProgramsRoot -Force | Out-Null
-    $shortcutPath = Join-Path $ProgramsRoot "SafeOps.lnk"
+    $shortcutPath = Join-Path $ProgramsRoot "Safe File Undo.lnk"
     $shell = New-Object -ComObject WScript.Shell
     $shortcut = $shell.CreateShortcut($shortcutPath)
-    $shortcut.TargetPath = $SafeOpsExe
-    $shortcut.Arguments = "--ui"
-    $shortcut.WorkingDirectory = Split-Path -Parent $SafeOpsExe
-    $shortcut.IconLocation = "$SafeOpsExe,0"
+    $shortcut.TargetPath = $SafeOpsDesktopExe
+    $shortcut.Arguments = "--tray-ui"
+    $shortcut.WorkingDirectory = Split-Path -Parent $SafeOpsDesktopExe
+    $shortcut.IconLocation = "$SafeOpsDesktopExe,0"
     $shortcut.Save()
 }
 
@@ -235,7 +235,7 @@ function Assert-SparsePackageTrusted {
 
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ($signature.Status -ne "Valid") {
-        throw "Sparse package registration requires a trusted signed MSIX. Use SafeOpsSetup.exe without --register-sparse-package for the no-paid-signing install path. MSIX signature status: $($signature.Status)."
+        throw "Sparse package registration requires a trusted signed MSIX. Use SafeFileUndoSetup.exe without --register-sparse-package for the no-paid-signing install path. MSIX signature status: $($signature.Status)."
     }
 }
 
@@ -249,7 +249,7 @@ $desktopExe = Join-Path $packageRootPath "SafeOps.Desktop.exe"
 $shellDll = Join-Path $packageRootPath "SafeOps.ShellExt.dll"
 foreach ($required in @($safeOpsExe, $desktopExe, $shellDll)) {
     if (-not (Test-Path $required)) {
-        throw "Required SafeOps package file was not found: $required"
+        throw "Required Safe File Undo package file was not found: $required"
     }
 }
 
@@ -261,7 +261,7 @@ if (-not $AllowUnsigned) {
 
 $existingExe = Join-Path $InstallRoot "SafeOps.exe"
 if (Test-Path $existingExe) {
-    Invoke-UpgradeGuard -SafeOpsExe $existingExe
+    Invoke-UpgradeGuard -SafeFileUndoExe $existingExe
     Stop-InstalledSafeOpsProcesses -Root $InstallRoot
 }
 
@@ -296,30 +296,31 @@ catch {
 }
 
 $installedExe = Join-Path $InstallRoot "SafeOps.exe"
+$installedDesktopExe = Join-Path $InstallRoot "SafeOps.Desktop.exe"
 $installedShellDll = Join-Path $InstallRoot "SafeOps.ShellExt.dll"
 $installedTools = Join-Path $InstallRoot "tools"
 
 & (Join-Path $installedTools "repair-shell-registration.ps1") `
-    -SafeOpsExe $installedExe `
+    -SafeFileUndoExe $installedExe `
     -ShellDll $installedShellDll `
     -RegistryRoot $RegistryRoot
 
 & (Join-Path $installedTools "register-protocol.ps1") `
-    -SafeOpsExe $installedExe `
+    -SafeFileUndoExe $installedExe `
     -RegistryRoot $RegistryRoot
 
 if (-not $NoStartup) {
     & (Join-Path $installedTools "register-startup.ps1") `
-        -SafeOpsExe $installedExe `
+        -SafeFileUndoExe $installedDesktopExe `
         -RegistryRoot $StartupRegistryRoot
 }
 
-New-SafeOpsShortcut -SafeOpsExe $installedExe -ProgramsRoot $StartMenuProgramsRoot
+New-SafeOpsShortcut -SafeOpsDesktopExe $installedDesktopExe -ProgramsRoot $StartMenuProgramsRoot
 
 if ($RegisterSparsePackage) {
     $sparsePackage = Join-Path $InstallRoot "SafeOps.Sparse.msix"
     if (-not (Test-Path $sparsePackage)) {
-        throw "SafeOps sparse package was not found: $sparsePackage"
+        throw "Safe File Undo sparse package was not found: $sparsePackage"
     }
 
     Assert-SparsePackageTrusted -Path $sparsePackage
@@ -327,7 +328,7 @@ if ($RegisterSparsePackage) {
 }
 
 $receipt = [ordered]@{
-    name = "SafeOps"
+    name = "Safe File Undo"
     installRoot = $InstallRoot
     installedAtUtc = (Get-Date).ToUniversalTime().ToString("O")
     startupRegistered = -not $NoStartup
@@ -339,9 +340,9 @@ if (Test-Path $backupRoot) {
 }
 
 if (-not $NoLaunch) {
-    Start-Process -FilePath $installedExe -ArgumentList @("--ui", "--tray-ui") -WorkingDirectory $InstallRoot
-    Write-Host "SafeOps tray started."
+    Start-Process -FilePath $installedDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $InstallRoot
+    Write-Host "Safe File Undo tray started."
 }
 
-Write-Host "SafeOps installed."
+Write-Host "Safe File Undo installed."
 Write-Host "InstallRoot: $InstallRoot"

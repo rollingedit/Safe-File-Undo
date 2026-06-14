@@ -1,23 +1,36 @@
 [CmdletBinding()]
 param(
-    [string]$SafeOpsExe = "",
+    [string]$SafeFileUndoExe = "",
     [string]$RegistryRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 )
 
 $ErrorActionPreference = "Stop"
 
-if ([string]::IsNullOrWhiteSpace($SafeOpsExe)) {
-    $SafeOpsExe = Join-Path (Split-Path -Parent $PSScriptRoot) "SafeOps.exe"
+if ([string]::IsNullOrWhiteSpace($SafeFileUndoExe)) {
+    $packageRoot = Split-Path -Parent $PSScriptRoot
+    $desktopExe = Join-Path $packageRoot "SafeOps.Desktop.exe"
+    if (Test-Path $desktopExe) {
+        $SafeFileUndoExe = $desktopExe
+    }
+    else {
+        $SafeFileUndoExe = Join-Path $packageRoot "SafeOps.exe"
+    }
 }
 
-if (-not (Test-Path $SafeOpsExe)) {
-    throw "SafeOps.exe was not found: $SafeOpsExe"
+if (-not (Test-Path $SafeFileUndoExe)) {
+    throw "Safe File Undo startup executable was not found: $SafeFileUndoExe"
 }
 
-$safeOpsExePath = (Resolve-Path $SafeOpsExe).Path
-$startupCommand = "`"$safeOpsExePath`" --ui --tray-ui"
+$safeOpsExePath = (Resolve-Path $SafeFileUndoExe).Path
+$startupLeaf = Split-Path -Leaf $safeOpsExePath
+if ($startupLeaf -ieq "SafeOps.Desktop.exe") {
+    $startupCommand = "`"$safeOpsExePath`" --tray-ui"
+}
+else {
+    $startupCommand = "`"$safeOpsExePath`" --ui --tray-ui"
+}
 
 New-Item -ItemType Directory -Path $RegistryRoot -Force | Out-Null
-New-ItemProperty -Path $RegistryRoot -Name "SafeOps" -Value $startupCommand -PropertyType String -Force | Out-Null
+New-ItemProperty -Path $RegistryRoot -Name "Safe File Undo" -Value $startupCommand -PropertyType String -Force | Out-Null
 
-Write-Host "SafeOps startup registration updated."
+Write-Host "Safe File Undo startup registration updated."

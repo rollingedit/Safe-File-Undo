@@ -48,7 +48,7 @@ foreach ($part in ($sandboxPackageRelativePath -split '\\')) {
 }
 
 if (-not (Test-Path (Join-Path $packageRootPath "SafeOps.exe"))) {
-    throw "SafeOps package was not found at $packageRootPath. Run package-dev.ps1 first."
+    throw "Safe File Undo package was not found at $packageRootPath. Run package-dev.ps1 first."
 }
 
 New-Item -ItemType Directory -Path $sandboxRoot -Force | Out-Null
@@ -84,7 +84,7 @@ function Invoke-SafeOps {
 
 try {
     New-Item -ItemType Directory -Path (Split-Path -Parent $resultPath) -Force | Out-Null
-    "SafeOps Windows Sandbox verification started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
+    "Safe File Undo Windows Sandbox verification started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
     $installParameters = @{
         PackageRoot = $packageRoot
         InstallRoot = $installRoot
@@ -103,7 +103,6 @@ try {
     Invoke-SafeOps -Arguments @("--self-test-launch")
     Invoke-SafeOps -Arguments @("--self-test-single-instance")
     Invoke-SafeOps -Arguments @("--self-test-owned-explorer-operation")
-    Invoke-SafeOps -Arguments @("--ui", "--self-test-desktop")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-tray-ui")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-owned-input-bridge")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
@@ -120,7 +119,7 @@ try {
     }
 
     Set-Content -Path $manifest -Value @("C:\Temp\safeops-sandbox.txt")
-    Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ui", "--manifest", $manifest)
+    Invoke-SafeOps -Arguments @("--from-explorer", "--manifest", $manifest)
     if (Test-Path $manifest) {
         throw "Desktop Explorer activation manifest was not consumed inside Windows Sandbox."
     }

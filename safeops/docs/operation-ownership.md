@@ -1,30 +1,33 @@
 # Native Explorer Operation Ownership
 
-Current status: blocked.
+Current status: not ready.
 
-The existing Ctrl+Z prompt path is useful only after SafeOps already owns a transaction. The missing product layer is ownership of ordinary Explorer operations before they complete.
+Safe File Undo must own ordinary File Explorer operations before they mutate files. It cannot depend on seeded transactions, Explorer's private native undo stack, or after-the-fact guessing.
 
-Required live coverage:
+## Required Live Coverage
 
-- Ordinary Explorer copy creates an exact SafeOps transaction.
-- Ordinary Explorer move creates an exact SafeOps transaction.
-- Ordinary Explorer rename creates an exact SafeOps transaction.
-- Ordinary Explorer delete creates an exact SafeOps transaction.
-- Ordinary Explorer replace or overwrite creates an exact SafeOps transaction.
-- Explorer-focused Ctrl+Z shows the exact action and affected file/folder names for that transaction.
+Release validation must prove ordinary Explorer user actions:
 
-Current implemented subpath:
+- Copy creates an exact Safe File Undo transaction.
+- Move creates an exact Safe File Undo transaction.
+- Delete creates an exact Safe File Undo transaction.
+- Rename creates an exact Safe File Undo transaction without showing a normal-operation rename prompt.
+- Replace or overwrite creates an exact Safe File Undo transaction.
+- Folder operations create exact Safe File Undo transactions.
+- Explorer filesystem `Ctrl+Z` always interjects through Safe File Undo.
+- Explorer filesystem `Ctrl+Z` shows compact `Approve` / `Reject` only when exact undo exists.
+- Explorer filesystem `Ctrl+Z` blocks clearly when exact undo is unavailable.
+- `Ctrl+Z` outside Explorer filesystem context is not affected.
 
-- `SafeOps.ShellExt` now exposes `ICopyHookW` on the existing shell COM object.
-- Installer and repair scripts register copy-hook keys under `Directory`, `*`, and `AllFilesystemObjects` so live validation can prove which Explorer file paths actually invoke `ICopyHookW`.
-- The hook writes an operation manifest, launches `SafeOps.exe --own-explorer-operation --manifest <path>`, and returns `IDCANCEL` when the handoff succeeds so Explorer does not perform the folder operation.
-- `SafeOps.App --self-test-owned-explorer-operation` proves manifest-driven folder copy, move, rename, and delete create SafeOps transactions through the existing runners.
+## Noncompliant Behavior
 
-Reason this is not enough:
+These are release blockers:
 
-- Shell copy hooks are an approve/veto extension point for folder operations.
-- They do not perform the operation and are not told whether the operation succeeded.
-- They do not cover the file-level requirement by themselves.
-- Live Explorer validation still needs to prove the registered copy hook cancels Explorer and hands off the folder operation on the real desktop.
+- Normal Explorer operations open a main window, history window, status window, progress window, rename prompt, or confirmation prompt.
+- Explorer filesystem `Ctrl+Z` falls through to native Explorer file undo.
+- A prompt uses vague language, long raw paths, transaction ids, payload paths, or step logs in the primary view.
+- A test passes by creating a transaction directly instead of starting from a real Explorer operation.
 
-Release validation must keep failing until a complete ownership path replaces the pass-through behavior and live Explorer acceptance starts from normal Explorer actions instead of seeded SafeOps transactions.
+## Implementation Rule
+
+If exact source, destination, operation kind, and affected item cannot be proven before mutation, the operation must be blocked before mutation. For Explorer filesystem `Ctrl+Z`, if exact undo cannot be proven, the undo must be blocked clearly.

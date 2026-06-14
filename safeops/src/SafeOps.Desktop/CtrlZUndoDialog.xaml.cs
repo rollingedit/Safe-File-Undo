@@ -1,5 +1,7 @@
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
+using System.Windows.Interop;
 
 namespace SafeOps.Desktop;
 
@@ -8,19 +10,35 @@ public partial class CtrlZUndoDialog : Window
     public CtrlZUndoDialog(OwnedUndoPreview preview)
     {
         InitializeComponent();
-        OperationText.Text = GetDialogTitle(preview);
-        MessageText.Text = CompactVisibleMessage(preview.Message);
+        OperationText.Text = preview.Title;
+        MessageText.Text = BuildVisibleText(preview);
         DetailsText.Text = preview.Details;
     }
 
-    public static bool Confirm(Window owner, OwnedUndoPreview preview)
+    private CtrlZUndoDialog()
     {
-        var dialog = new CtrlZUndoDialog(preview)
-        {
-            Owner = owner
-        };
+        InitializeComponent();
+        OperationText.Text = "Cannot undo exactly";
+        MessageText.Text = "Safe File Undo does not know the exact Explorer undo for this window.\nNo file changes were made.";
+        DetailsExpander.Visibility = Visibility.Collapsed;
+        RunUndoButton.Visibility = Visibility.Collapsed;
+        RejectButton.Content = "_OK";
+        RejectButton.IsDefault = true;
+    }
+
+    public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview)
+    {
+        var dialog = new CtrlZUndoDialog(preview);
+        ConfigureOwnerAndPosition(dialog, ownerWindow);
 
         return dialog.ShowDialog() == true;
+    }
+
+    public static void ShowUnavailable(IntPtr ownerWindow)
+    {
+        var dialog = new CtrlZUndoDialog();
+        ConfigureOwnerAndPosition(dialog, ownerWindow);
+        dialog.ShowDialog();
     }
 
     private void RejectButton_Click(object sender, RoutedEventArgs e)
@@ -33,40 +51,25 @@ public partial class CtrlZUndoDialog : Window
         DialogResult = true;
     }
 
-    private static string GetDialogTitle(OwnedUndoPreview preview)
+    private static string BuildVisibleText(OwnedUndoPreview preview)
     {
-        int separator = preview.Message.IndexOf(':', StringComparison.Ordinal);
-        string title = separator > 0 ? preview.Message[..separator] : $"Undo Safe {preview.Operation}";
-        return title.EndsWith("?", StringComparison.Ordinal) ? title : $"{title}?";
-    }
-
-    private static string CompactVisibleMessage(string message)
-    {
-        var builder = new System.Text.StringBuilder(message.Length);
-        int index = 0;
-        while (index < message.Length)
+        var lines = new List<string>
         {
-            int start = message.IndexOf('"', index);
-            if (start < 0)
-            {
-                builder.Append(message[index..]);
-                break;
-            }
+            $"Action: {preview.Action}",
+            $"Item: {preview.Item}"
+        };
 
-            int end = message.IndexOf('"', start + 1);
-            if (end < 0)
-            {
-                builder.Append(message[index..]);
-                break;
-            }
-
-            builder.Append(message[index..(start + 1)]);
-            builder.Append(ShortenPath(message[(start + 1)..end]));
-            builder.Append('"');
-            index = end + 1;
+        if (!string.IsNullOrWhiteSpace(preview.FromPath))
+        {
+            lines.Add($"From: {ShortenPath(preview.FromPath)}");
         }
 
-        return builder.ToString();
+        if (!string.IsNullOrWhiteSpace(preview.ToPath))
+        {
+            lines.Add($"To: {ShortenPath(preview.ToPath)}");
+        }
+
+        return string.Join(Environment.NewLine, lines);
     }
 
     private static string ShortenPath(string value)
@@ -86,4 +89,47 @@ public partial class CtrlZUndoDialog : Window
         string separator = value.Contains('\\', StringComparison.Ordinal) ? "\\" : "/";
         return "..." + separator + string.Join(separator, parts.TakeLast(3));
     }
+
+    private static void ConfigureOwnerAndPosition(Window dialog, IntPtr ownerWindow)
+    {
+        if (ownerWindow == IntPtr.Zero)
+        {
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            return;
+        }
+
+        var helper = new WindowInteropHelper(dialog)
+        {
+            Owner = ownerWindow
+        };
+        dialog.SourceInitialized += (_, _) =>
+        {
+            dialog.UpdateLayout();
+            CenterOverWindow(dialog, ownerWindow);
+        };
+    }
+
+    private static void CenterOverWindow(Window dialog, IntPtr ownerWindow)
+    {
+        if (!GetWindowRect(ownerWindow, out RECT ownerRect))
+        {
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            return;
+        }
+
+        dialog.Left = ownerRect.Left + ((ownerRect.Right - ownerRect.Left) - dialog.ActualWidth) / 2;
+        dialog.Top = ownerRect.Top + ((ownerRect.Bottom - ownerRect.Top) - dialog.ActualHeight) / 2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 }

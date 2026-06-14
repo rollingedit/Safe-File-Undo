@@ -21,8 +21,8 @@ $testFile = Join-Path $testRoot "selected-file.txt"
 $manifestRoot = Join-Path $env:LOCALAPPDATA "SafeOps\ExplorerManifests"
 
 $registryKeys = @(
-    @{ Provider = "HKCU:\Software\Classes\*\shell\SafeOps"; Reg = "HKCU\Software\Classes\*\shell\SafeOps"; Name = "star-shell" },
-    @{ Provider = "HKCU:\Software\Classes\Directory\shell\SafeOps"; Reg = "HKCU\Software\Classes\Directory\shell\SafeOps"; Name = "directory-shell" },
+    @{ Provider = "HKCU:\Software\Classes\*\shell\Safe File Undo"; Reg = "HKCU\Software\Classes\*\shell\Safe File Undo"; Name = "star-shell" },
+    @{ Provider = "HKCU:\Software\Classes\Directory\shell\Safe File Undo"; Reg = "HKCU\Software\Classes\Directory\shell\Safe File Undo"; Name = "directory-shell" },
     @{ Provider = "HKCU:\Software\Classes\CLSID\$clsid"; Reg = "HKCU\Software\Classes\CLSID\$clsid"; Name = "clsid" },
     @{ Provider = "HKCU:\Software\Classes\safeops"; Reg = "HKCU\Software\Classes\safeops"; Name = "protocol" }
 )
@@ -138,7 +138,7 @@ $safeOpsVerb = $verbs |
 
 if (-not $safeOpsVerb) {
     $verbNames = ($verbs | ForEach-Object { "[$($_.Name)]" }) -join ", "
-    throw "SafeOps shell verb was not exposed. Verbs: $verbNames"
+    throw "Safe File Undo shell verb was not exposed. Verbs: $verbNames"
 }
 
 $safeOpsVerb.DoIt()
@@ -159,7 +159,7 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
 }
 
-throw "SafeOps shell verb did not launch SafeOps and consume the selection manifest."
+throw "Safe File Undo shell verb did not launch SafeOps and consume the selection manifest."
 '@
 
     try {

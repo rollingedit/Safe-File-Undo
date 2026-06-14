@@ -452,14 +452,14 @@ function Wait-ForSafeOpsCtrlZDialog {
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
-        $automationWindow = Wait-ForAutomationWindow -Name "SafeOps Ctrl+Z" -TimeoutSeconds 1
+        $automationWindow = Wait-ForAutomationWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds 1
         if ($null -ne $automationWindow) {
             return $automationWindow
         }
 
         $win32Window = Find-TopLevelWindow -Predicate {
             param([IntPtr]$window)
-            return (Get-WindowText $window) -eq "SafeOps Ctrl+Z"
+            return (Get-WindowText $window) -eq "Safe File Undo Ctrl+Z"
         }
         if ($win32Window -ne [IntPtr]::Zero) {
             $element = [System.Windows.Automation.AutomationElement]::FromHandle($win32Window)
@@ -570,13 +570,13 @@ try {
 
     Invoke-SafeOpsWithEnvironment -Arguments @("--safe-copy", $source, $destination) -AppDataRoot $testRoot | Out-Null
     if (-not (Test-Path -LiteralPath $destination)) {
-        throw "SafeOps setup transaction did not create destination: $destination"
+        throw "Safe File Undo setup transaction did not create destination: $destination"
     }
 
     $trayProcess = Start-SafeOpsTray -AppDataRoot $testRoot -TracePath $tracePath
     $desktopProcess = Wait-ForSafeOpsDesktopProcess -TimeoutSeconds 15
     if ($null -eq $desktopProcess) {
-        throw "SafeOps tray UI did not start SafeOps.Desktop.exe."
+        throw "Safe File Undo tray UI did not start SafeOps.Desktop.exe."
     }
 
     Start-Process explorer.exe -ArgumentList "`"$dataRoot`""
@@ -594,7 +594,7 @@ try {
         $traceText = if (Test-Path -LiteralPath $tracePath) { Get-Content -Raw -LiteralPath $tracePath } else { "<no ctrl-z trace>" }
         Write-Host $traceText
         Write-Host (Get-VisibleWindowDump)
-        throw "Actual Explorer Ctrl+Z did not show the SafeOps Ctrl+Z confirmation dialog."
+        throw "Actual Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z confirmation dialog."
     }
 
     $dialogWindow = [IntPtr]$dialogElement.Current.NativeWindowHandle
@@ -606,7 +606,7 @@ try {
         $destinationName
     )) {
         if ($dialogText.IndexOf($expected, [StringComparison]::OrdinalIgnoreCase) -lt 0) {
-            throw "SafeOps Ctrl+Z dialog did not include expected text '$expected'. Dialog text: $dialogText"
+            throw "Safe File Undo Ctrl+Z dialog did not include expected text '$expected'. Dialog text: $dialogText"
         }
     }
 
@@ -615,7 +615,7 @@ try {
     $dialogWindow = [IntPtr]::Zero
     Start-Sleep -Milliseconds 500
     if (-not (Test-Path -LiteralPath $destination)) {
-        throw "SafeOps Ctrl+Z validation dialog should have been cancelled, but destination was removed: $destination"
+        throw "Safe File Undo Ctrl+Z validation dialog should have been cancelled, but destination was removed: $destination"
     }
 
     Write-Host "SafeOps live Explorer Ctrl+Z validation passed."

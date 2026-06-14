@@ -1,0 +1,13 @@
+namespace SafeOps.Desktop;
+
+public sealed record OwnedUndoPreview(
+    Guid TransactionId,
+    string Operation,
+    string Summary,
+    string Message,
+    string Title,
+    string Action,
+    string Item,
+    string? FromPath,
+    string? ToPath,
+    string Details);

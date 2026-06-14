@@ -1,27 +1,70 @@
 using System.Diagnostics;
+using System.ComponentModel;
 using System.IO.Compression;
 using System.Reflection;
+using System.Windows.Forms;
 
-const string payloadResourceName = "SafeOpsPayload.zip";
+const string PayloadResourceName = "SafeOpsPayload.zip";
 
+SetupOptions options;
 try
 {
-    SetupOptions options = SetupOptions.Parse(args);
-    if (options.ShowHelp)
+    options = SetupOptions.Parse(args);
+}
+catch (Exception ex)
+{
+    MessageBox.Show("Safe File Undo setup failed: " + ex.Message, "Safe File Undo Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    return 1;
+}
+
+if (options.ShowHelp)
+{
+    if (options.Quiet)
     {
-        Console.WriteLine(SetupOptions.HelpText);
         return 0;
     }
 
+    MessageBox.Show(SetupOptions.HelpText, "Safe File Undo Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    return 0;
+}
+
+if (options.Quiet)
+{
+    try
+    {
+        return await RunSetupAsync(options, NullProgressReporter.Instance);
+    }
+    catch
+    {
+        return 1;
+    }
+}
+
+ApplicationConfiguration.Initialize();
+using var form = new SetupProgressForm();
+form.Shown += async (_, _) =>
+{
+    try
+    {
+        form.ExitCode = await RunSetupAsync(options, form);
+        form.MarkComplete("Safe File Undo installed.");
+    }
+    catch (Exception ex)
+    {
+        form.ExitCode = 1;
+        form.MarkFailed("Safe File Undo setup failed: " + ex.Message);
+    }
+};
+
+Application.Run(form);
+return form.ExitCode;
+
+static async Task<int> RunSetupAsync(SetupOptions options, ISetupProgress progress)
+{
     string tempRoot = Path.Combine(Path.GetTempPath(), "SafeOpsSetup-" + Guid.NewGuid().ToString("N"));
     try
     {
-        if (!options.Quiet)
-        {
-            Console.WriteLine("SafeOps setup started.");
-            Console.WriteLine("Extracting bundled package...");
-        }
-
+        progress.Report(10, "Extracting Safe File Undo package...");
         Directory.CreateDirectory(tempRoot);
         string bundlePath = Path.Combine(tempRoot, "SafeOpsPayload.zip");
         ExtractEmbeddedPayload(bundlePath);
@@ -31,12 +74,12 @@ try
             .EnumerateDirectories(tempRoot, "SafeOps-win-x64", SearchOption.AllDirectories)
             .OrderBy(path => path.Length)
             .FirstOrDefault()
-            ?? throw new InvalidOperationException("SafeOps setup payload did not contain SafeOps-win-x64.");
+            ?? throw new InvalidOperationException("Safe File Undo setup payload did not contain the packaged app.");
 
         string installScript = Path.Combine(packageRoot, "tools", "install.ps1");
         if (!File.Exists(installScript))
         {
-            throw new FileNotFoundException("SafeOps install script was not found in the setup payload.", installScript);
+            throw new FileNotFoundException("Safe File Undo install script was not found in the setup payload.", installScript);
         }
 
         List<string> installArguments =
@@ -52,22 +95,25 @@ try
         ];
         options.AppendInstallArguments(installArguments);
 
-        if (!options.Quiet)
+        progress.Report(45, "Installing Safe File Undo...");
+        int exitCode = await RunPowerShellAsync(installArguments, line =>
         {
-            Console.WriteLine("Installing SafeOps...");
-        }
+            if (line.Contains("Safe File Undo tray started.", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(85, "Starting Safe File Undo tray...");
+            }
+            else if (line.Contains("Safe File Undo installed.", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(95, "Finishing install...");
+            }
+        });
 
-        int exitCode = RunPowerShell(installArguments, options.Quiet);
         if (exitCode != 0)
         {
-            return exitCode;
+            throw new InvalidOperationException("The Safe File Undo install script failed with exit code " + exitCode + ".");
         }
 
-        if (!options.Quiet)
-        {
-            Console.WriteLine("SafeOps installed.");
-        }
-
+        progress.Report(100, "Safe File Undo installed.");
         return 0;
     }
     finally
@@ -78,56 +124,133 @@ try
         }
     }
 }
-catch (Exception ex)
-{
-    Console.Error.WriteLine("SafeOps setup failed: " + ex.Message);
-    return 1;
-}
 
 static void ExtractEmbeddedPayload(string destination)
 {
-    using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(payloadResourceName);
+    using Stream? stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResourceName);
     if (stream is null)
     {
-        throw new InvalidOperationException("SafeOps setup was built without an embedded payload.");
+        throw new InvalidOperationException("Safe File Undo setup was built without an embedded payload.");
     }
 
     using FileStream output = File.Create(destination);
     stream.CopyTo(output);
 }
 
-static int RunPowerShell(IReadOnlyList<string> arguments, bool quiet)
+static async Task<int> RunPowerShellAsync(IReadOnlyList<string> arguments, Action<string> onOutput)
 {
     var startInfo = new ProcessStartInfo("powershell.exe")
     {
         UseShellExecute = false,
-        CreateNoWindow = quiet
+        CreateNoWindow = true,
+        RedirectStandardOutput = true,
+        RedirectStandardError = true
     };
-
-    if (quiet)
-    {
-        startInfo.RedirectStandardOutput = true;
-        startInfo.RedirectStandardError = true;
-    }
 
     startInfo.AddArguments(arguments);
     using Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start PowerShell.");
+    Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+    Task<string> errorTask = process.StandardError.ReadToEndAsync();
+    await process.WaitForExitAsync();
 
-    string output = quiet ? process.StandardOutput.ReadToEnd() : string.Empty;
-    string error = quiet ? process.StandardError.ReadToEnd() : string.Empty;
-    process.WaitForExit();
-
-    if (quiet && !string.IsNullOrWhiteSpace(output))
+    string output = await outputTask;
+    foreach (string line in output.Split([Environment.NewLine], StringSplitOptions.RemoveEmptyEntries))
     {
-        Console.Write(output);
+        onOutput(line);
     }
 
+    string error = await errorTask;
     if (!string.IsNullOrWhiteSpace(error))
     {
-        Console.Error.Write(error);
+        throw new InvalidOperationException(error.Trim());
     }
 
     return process.ExitCode;
+}
+
+internal interface ISetupProgress
+{
+    void Report(int percent, string message);
+}
+
+internal sealed class NullProgressReporter : ISetupProgress
+{
+    public static readonly NullProgressReporter Instance = new();
+
+    private NullProgressReporter()
+    {
+    }
+
+    public void Report(int percent, string message)
+    {
+    }
+}
+
+internal sealed class SetupProgressForm : Form, ISetupProgress
+{
+    private readonly Label _title = new();
+    private readonly Label _message = new();
+    private readonly ProgressBar _progress = new();
+    private readonly Button _close = new();
+
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public int ExitCode { get; set; }
+
+    public SetupProgressForm()
+    {
+        Text = "Safe File Undo Setup";
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ClientSize = new System.Drawing.Size(360, 146);
+
+        _title.Text = "Installing Safe File Undo";
+        _title.Font = new System.Drawing.Font(Font, System.Drawing.FontStyle.Bold);
+        _title.SetBounds(16, 16, 320, 24);
+
+        _message.Text = "Starting setup...";
+        _message.SetBounds(16, 50, 320, 20);
+
+        _progress.Minimum = 0;
+        _progress.Maximum = 100;
+        _progress.Value = 0;
+        _progress.SetBounds(16, 78, 328, 20);
+
+        _close.Text = "Close";
+        _close.Enabled = false;
+        _close.SetBounds(258, 110, 86, 26);
+        _close.Click += (_, _) => Close();
+
+        Controls.AddRange([_title, _message, _progress, _close]);
+    }
+
+    public void Report(int percent, string message)
+    {
+        if (InvokeRequired)
+        {
+            BeginInvoke(() => Report(percent, message));
+            return;
+        }
+
+        _progress.Value = Math.Clamp(percent, _progress.Minimum, _progress.Maximum);
+        _message.Text = message;
+    }
+
+    public void MarkComplete(string message)
+    {
+        Report(100, message);
+        _title.Text = "Safe File Undo installed";
+        _close.Enabled = true;
+    }
+
+    public void MarkFailed(string message)
+    {
+        Report(0, message);
+        _title.Text = "Install failed";
+        _close.Enabled = true;
+    }
 }
 
 internal sealed record SetupOptions(
@@ -142,7 +265,7 @@ internal sealed record SetupOptions(
     bool RegisterSparsePackage)
 {
     public const string HelpText = """
-        SafeOpsSetup.exe [options]
+        Safe File Undo Setup.exe [options]
 
         Options:
           --quiet

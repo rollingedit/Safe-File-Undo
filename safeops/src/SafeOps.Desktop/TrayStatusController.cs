@@ -9,7 +9,6 @@ public sealed class TrayStatusController : IDisposable
 {
     private const string CtrlZTracePathEnvironmentVariable = "SAFEOPS_CTRLZ_TRACE";
     private readonly SafeOpsWorkspace _workspace;
-    private readonly Func<MainWindow> _openWindow;
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly ExplorerCtrlZBridge? _ctrlZBridge;
     private readonly ExplorerOwnedInputBridge? _ownedInputBridge;
@@ -17,33 +16,29 @@ public sealed class TrayStatusController : IDisposable
 
     public TrayStatusController(
         SafeOpsWorkspace workspace,
-        Func<MainWindow> openWindow,
         bool enableCtrlZBridge = true,
         bool enableOwnedInputBridge = true)
     {
         _workspace = workspace;
-        _openWindow = openWindow;
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Open SafeOps", null, (_, _) => OpenSafeOps());
         menu.Items.Add("Run Health Check", null, (_, _) => RunHealthCheck());
         menu.Items.Add("Exit", null, (_, _) => Exit());
 
         _notifyIcon = new Forms.NotifyIcon
         {
             Icon = LoadSafeOpsIcon(),
-            Text = "SafeOps",
+            Text = "Safe File Undo",
             ContextMenuStrip = menu,
             Visible = true
         };
-        _notifyIcon.DoubleClick += (_, _) => OpenSafeOps();
         if (enableCtrlZBridge)
         {
-            _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
+            _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo, ShowUnavailableUndo);
         }
 
         if (enableOwnedInputBridge)
         {
-            _ownedInputBridge = new ExplorerOwnedInputBridge(_workspace, _openWindow);
+            _ownedInputBridge = new ExplorerOwnedInputBridge(_workspace);
         }
     }
 
@@ -52,7 +47,7 @@ public sealed class TrayStatusController : IDisposable
         IReadOnlyList<SafeOps.Core.HealthCheckResult> results = _workspace.RunHealth();
         bool failed = results.Any(result => result.Status == SafeOps.Core.HealthCheckStatus.Failed);
         bool warning = results.Any(result => result.Status == SafeOps.Core.HealthCheckStatus.Warning);
-        _notifyIcon.BalloonTipTitle = "SafeOps";
+        _notifyIcon.BalloonTipTitle = "Safe File Undo";
         _notifyIcon.BalloonTipText = failed
             ? "Health check failed."
             : warning
@@ -76,29 +71,38 @@ public sealed class TrayStatusController : IDisposable
         _disposed = true;
     }
 
-    private void OpenSafeOps()
-    {
-        System.Windows.Application.Current.Dispatcher.Invoke(() =>
-        {
-            MainWindow window = _openWindow();
-            window.Show();
-            window.WindowState = WindowState.Normal;
-            window.Activate();
-        });
-    }
-
     private void ShowOwnedUndo(OwnedUndoPreview preview)
     {
         TraceCtrlZ("tray-show-owned-undo");
         System.Windows.Application.Current.Dispatcher.Invoke(() =>
         {
             TraceCtrlZ("tray-dispatch-start");
-            MainWindow window = _openWindow();
-            window.Show();
-            window.WindowState = WindowState.Normal;
-            window.Activate();
-            _ = window.RunExplorerCtrlZUndoAsync(preview, requireConfirmation: true);
+            bool confirmed = CtrlZUndoDialog.Confirm(ExplorerCtrlZBridge.GetFocusedExplorerRootWindow(), preview);
+            TraceCtrlZ($"ctrl-z-dialog-result={confirmed}");
+            if (confirmed)
+            {
+                BrokerResult result = _workspace.RunBroker(["--undo", preview.TransactionId.ToString("D")]);
+                if (result.ExitCode != 0)
+                {
+                    System.Windows.MessageBox.Show(
+                        string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim(),
+                        "Safe File Undo Ctrl+Z",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Error);
+                }
+            }
+
             TraceCtrlZ("tray-dispatch-end");
+        });
+    }
+
+    private void ShowUnavailableUndo()
+    {
+        TraceCtrlZ("tray-show-unavailable-undo");
+        System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        {
+            CtrlZUndoDialog.ShowUnavailable(ExplorerCtrlZBridge.GetFocusedExplorerRootWindow());
+            TraceCtrlZ("tray-unavailable-dialog-closed");
         });
     }
 

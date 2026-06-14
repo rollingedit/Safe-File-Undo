@@ -13,7 +13,7 @@ public sealed class SafeOpsNotificationFactoryTests
 
         NotificationRequest request = factory.OperationCompleted(transaction);
 
-        Assert.Equal("SafeOps operation completed", request.Title);
+        Assert.Equal("Safe File Undo operation completed", request.Title);
         Assert.Contains("Undo: Available.", request.Body);
         Assert.Collection(
             request.Actions,

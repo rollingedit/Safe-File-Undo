@@ -27,7 +27,7 @@ public sealed class SafeOpsNotificationFactory
         }
 
         return new NotificationRequest(
-            "SafeOps operation completed",
+            "Safe File Undo operation completed",
             $"{transaction.OperationType} finished. Undo: {transaction.UndoStatus}.",
             actions);
     }

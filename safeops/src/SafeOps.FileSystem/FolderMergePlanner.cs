@@ -17,7 +17,7 @@ public sealed class FolderMergePlanner
 
         if (string.IsNullOrWhiteSpace(destinationDirectory) || !Path.IsPathFullyQualified(destinationDirectory))
         {
-            throw new NotSupportedException("SafeOps requires a fully qualified destination directory for exact folder merge.");
+            throw new NotSupportedException("Safe File Undo requires a fully qualified destination directory for exact folder merge.");
         }
 
         if (Directory.Exists(destinationDirectory))

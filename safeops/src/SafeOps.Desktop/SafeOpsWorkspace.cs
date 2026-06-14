@@ -48,7 +48,7 @@ public sealed class SafeOpsWorkspace : IDisposable
 
         string root = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "SafeOps");
+            "Safe File Undo");
         return new SafeOpsWorkspace(root);
     }
 
@@ -156,30 +156,30 @@ public sealed class SafeOpsWorkspace : IDisposable
             return null;
         }
 
-        string? message = transaction.OperationType switch
+        UndoPromptText? prompt = transaction.OperationType switch
         {
-            OperationType.Delete => BuildDeleteUndo(completedSteps),
-            OperationType.Move => BuildSinglePathUndo(
+            OperationType.Delete => BuildDeleteUndoPrompt(completedSteps),
+            OperationType.Move => BuildSinglePathUndoPrompt(
                 completedSteps,
                 "Move",
-                "Undo Safe Move",
-                "move back",
+                "Undo move?",
+                "Move back",
                 fromStep => fromStep.ToPath,
                 toStep => toStep.FromPath),
-            OperationType.Rename => BuildSinglePathUndo(
+            OperationType.Rename => BuildSinglePathUndoPrompt(
                 completedSteps,
                 "Rename",
-                "Undo Safe Rename",
-                "rename back",
+                "Undo rename?",
+                "Rename back",
                 fromStep => fromStep.ToPath,
                 toStep => toStep.FromPath),
-            OperationType.Copy => BuildCopyUndo(completedSteps),
-            OperationType.Replace => BuildReplaceUndo(completedSteps),
-            OperationType.FolderMerge => BuildFolderMergeUndo(completedSteps),
+            OperationType.Copy => BuildCopyUndoPrompt(completedSteps),
+            OperationType.Replace => BuildReplaceUndoPrompt(completedSteps),
+            OperationType.FolderMerge => BuildFolderMergeUndoPrompt(completedSteps),
             _ => null
         };
 
-        if (string.IsNullOrWhiteSpace(message))
+        if (prompt is null)
         {
             return null;
         }
@@ -194,15 +194,20 @@ public sealed class SafeOpsWorkspace : IDisposable
             transaction.Id,
             transaction.OperationType.ToString(),
             TransactionRow.SummaryText(transaction.Summary),
-            message,
+            prompt.Message,
+            prompt.Title,
+            prompt.Action,
+            prompt.Item,
+            prompt.FromPath,
+            prompt.ToPath,
             details);
     }
 
-    private static string? BuildSinglePathUndo(
+    private static UndoPromptText? BuildSinglePathUndoPrompt(
         IReadOnlyList<TransactionStepRecord> steps,
         string stepType,
         string title,
-        string verb,
+        string action,
         Func<TransactionStepRecord, string?> sourcePath,
         Func<TransactionStepRecord, string?> targetPath)
     {
@@ -219,10 +224,16 @@ public sealed class SafeOpsWorkspace : IDisposable
             return null;
         }
 
-        return $"{title}: {verb} \"{Path.GetFileName(source)}\" from \"{source}\" to \"{target}\".";
+        return new UndoPromptText(
+            title,
+            action,
+            Path.GetFileName(source),
+            source,
+            target,
+            $"{action} \"{Path.GetFileName(source)}\" from \"{source}\" to \"{target}\".");
     }
 
-    private static string? BuildDeleteUndo(IReadOnlyList<TransactionStepRecord> steps)
+    private static UndoPromptText? BuildDeleteUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
         TransactionStepRecord? step = steps.FirstOrDefault(candidate => string.Equals(candidate.StepType, "MoveToPayload", StringComparison.Ordinal));
         if (step is null || string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.PayloadPath))
@@ -230,10 +241,16 @@ public sealed class SafeOpsWorkspace : IDisposable
             return null;
         }
 
-        return $"Undo Safe Delete: restore \"{Path.GetFileName(step.FromPath)}\" from SafeOps storage to \"{step.FromPath}\".";
+        return new UndoPromptText(
+            "Undo delete?",
+            "Restore deleted item",
+            Path.GetFileName(step.FromPath),
+            null,
+            step.FromPath,
+            $"Restore \"{Path.GetFileName(step.FromPath)}\" to \"{step.FromPath}\".");
     }
 
-    private static string? BuildCopyUndo(IReadOnlyList<TransactionStepRecord> steps)
+    private static UndoPromptText? BuildCopyUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
         TransactionStepRecord? copyStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal));
         if (copyStep is null || string.IsNullOrWhiteSpace(copyStep.ToPath))
@@ -242,12 +259,21 @@ public sealed class SafeOpsWorkspace : IDisposable
         }
 
         TransactionStepRecord? preserveStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "PreserveDestination", StringComparison.Ordinal));
-        return preserveStep is not null && !string.IsNullOrWhiteSpace(preserveStep.FromPath)
-            ? $"Undo Safe Copy: remove copied \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\" and restore the previous destination from SafeOps storage to \"{preserveStep.FromPath}\"."
-            : $"Undo Safe Copy: remove copied \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\".";
+        string action = preserveStep is not null && !string.IsNullOrWhiteSpace(preserveStep.FromPath)
+            ? "Remove copy and restore previous item"
+            : "Remove copy";
+        return new UndoPromptText(
+            "Undo copy?",
+            action,
+            Path.GetFileName(copyStep.ToPath),
+            null,
+            copyStep.ToPath,
+            preserveStep is not null && !string.IsNullOrWhiteSpace(preserveStep.FromPath)
+                ? $"{action} \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\"."
+                : $"{action} \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\".");
     }
 
-    private static string? BuildReplaceUndo(IReadOnlyList<TransactionStepRecord> steps)
+    private static UndoPromptText? BuildReplaceUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
         TransactionStepRecord? replaceStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Replace", StringComparison.Ordinal));
         TransactionStepRecord? preserveStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "PreserveDestination", StringComparison.Ordinal));
@@ -259,10 +285,16 @@ public sealed class SafeOpsWorkspace : IDisposable
             return null;
         }
 
-        return $"Undo Safe Replace: restore the previous \"{Path.GetFileName(preserveStep.FromPath)}\" from SafeOps storage to \"{replaceStep.ToPath}\".";
+        return new UndoPromptText(
+            "Undo replace?",
+            "Restore replaced item",
+            Path.GetFileName(preserveStep.FromPath),
+            null,
+            replaceStep.ToPath,
+            $"Restore previous \"{Path.GetFileName(preserveStep.FromPath)}\" to \"{replaceStep.ToPath}\".");
     }
 
-    private static string? BuildFolderMergeUndo(IReadOnlyList<TransactionStepRecord> steps)
+    private static UndoPromptText? BuildFolderMergeUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
         TransactionStepRecord[] mergeSteps = steps
             .Where(step => step.StepType.StartsWith("FolderMerge:", StringComparison.Ordinal))
@@ -273,9 +305,22 @@ public sealed class SafeOpsWorkspace : IDisposable
             return null;
         }
 
-        string sample = FormatStep(mergeSteps[0]);
-        return $"Undo Safe Folder Merge: reverse {mergeSteps.Length} recorded folder item change(s). First change: {sample}";
+        return new UndoPromptText(
+            "Undo folder merge?",
+            $"Reverse {mergeSteps.Length} folder change(s)",
+            Path.GetFileName(mergeSteps[0].ToPath ?? mergeSteps[0].FromPath ?? "folder"),
+            mergeSteps[0].FromPath,
+            mergeSteps[0].ToPath,
+            $"Reverse {mergeSteps.Length} recorded folder item change(s).");
     }
+
+    private sealed record UndoPromptText(
+        string Title,
+        string Action,
+        string Item,
+        string? FromPath,
+        string? ToPath,
+        string Message);
 
     private static string FormatStep(TransactionStepRecord step)
     {
@@ -293,7 +338,7 @@ public sealed class SafeOpsWorkspace : IDisposable
 
         if (!string.IsNullOrWhiteSpace(step.PayloadPath))
         {
-            builder.Append(" using SafeOps storage");
+            builder.Append(" using Safe File Undo storage");
         }
 
         return builder.ToString();
@@ -317,7 +362,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         string? broker = FindBroker();
         if (broker is null)
         {
-            return new BrokerResult(1, "", "SafeOps broker executable was not found next to the desktop app.");
+            return new BrokerResult(1, "", "Safe File Undo broker executable was not found next to the desktop app.");
         }
 
         string argumentText = string.Join(" ", arguments.Select(QuoteArgument));
@@ -328,14 +373,14 @@ public sealed class SafeOpsWorkspace : IDisposable
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
-        }) ?? throw new InvalidOperationException("Failed to start SafeOps broker.");
+        }) ?? throw new InvalidOperationException("Failed to start Safe File Undo broker.");
 
         string output = process.StandardOutput.ReadToEnd();
         string error = process.StandardError.ReadToEnd();
         if (!process.WaitForExit(TimeSpan.FromMinutes(5)))
         {
             process.Kill(entireProcessTree: true);
-            return new BrokerResult(1, output, "SafeOps broker command timed out.");
+            return new BrokerResult(1, output, "Safe File Undo broker command timed out.");
         }
 
         return new BrokerResult(process.ExitCode, output, error);

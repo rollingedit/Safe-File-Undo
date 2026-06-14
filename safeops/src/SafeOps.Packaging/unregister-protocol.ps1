@@ -10,4 +10,4 @@ if (Test-Path $protocolRoot) {
     Remove-Item -Path $protocolRoot -Recurse -Force
 }
 
-Write-Host "SafeOps protocol registration removed."
+Write-Host "Safe File Undo protocol registration removed."

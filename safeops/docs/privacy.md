@@ -1,6 +1,6 @@
 # Privacy
 
-SafeOps is designed for local operation by default.
+Safe File Undo is designed for local operation by default.
 
 - No telemetry by default.
 - No account requirement.

@@ -173,7 +173,7 @@ if ($PSCmdlet.ShouldProcess($VmName, "Prepare unattended Windows 11 install from
     Invoke-VBoxManage -Arguments $arguments | Out-Host
 }
 
-Write-Host "SafeOps VirtualBox unattended Windows 11 install prepared."
+Write-Host "Safe File Undo VirtualBox unattended Windows 11 install prepared."
 Write-Host "VM: $VmName"
 Write-Host "ISO: $resolvedIso"
 Write-Host "Guest user: $GuestUser"

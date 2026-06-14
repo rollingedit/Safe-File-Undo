@@ -84,7 +84,7 @@ if ($PSCmdlet.ShouldProcess($VmName, "Configure Windows 11 VM readiness settings
     ) | Out-Null
 }
 
-Write-Host "SafeOps VirtualBox Windows 11 readiness settings configured."
+Write-Host "Safe File Undo VirtualBox Windows 11 readiness settings configured."
 Write-Host "VM: $VmName"
 Write-Host "Memory: $MemoryMB MB"
 Write-Host "CPUs: $CPUs"

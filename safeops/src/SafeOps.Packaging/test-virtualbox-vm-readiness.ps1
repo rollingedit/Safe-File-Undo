@@ -128,7 +128,7 @@ else {
     Write-Host "VM DVD attachment: $dvdAttachment"
 }
 
-Write-Host "SafeOps VirtualBox readiness preflight passed."
+Write-Host "Safe File Undo VirtualBox readiness preflight passed."
 Write-Host "VM: $VmName"
 Write-Host "State: $vmState"
 Write-Host "OS type: $ostype"

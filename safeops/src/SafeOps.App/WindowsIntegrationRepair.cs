@@ -16,7 +16,7 @@ internal static class WindowsIntegrationRepair
         string? processPath = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(processPath))
         {
-            return new RepairResult("Integration", false, "SafeOps executable path is unavailable.");
+            return new RepairResult("Integration", false, "Safe File Undo executable path is unavailable.");
         }
 
         string installRoot = Path.GetDirectoryName(processPath) ?? "";
@@ -51,16 +51,16 @@ internal static class WindowsIntegrationRepair
         string shellDllPath = Path.GetFullPath(shellDll);
         if (!File.Exists(safeOpsExePath))
         {
-            throw new FileNotFoundException("SafeOps executable was not found.", safeOpsExePath);
+            throw new FileNotFoundException("Safe File Undo executable was not found.", safeOpsExePath);
         }
 
         if (!File.Exists(shellDllPath))
         {
-            throw new FileNotFoundException("SafeOps shell extension DLL was not found.", shellDllPath);
+            throw new FileNotFoundException("Safe File Undo shell extension DLL was not found.", shellDllPath);
         }
 
         using RegistryKey classesRoot = Registry.CurrentUser.CreateSubKey(classesRootSubKey, writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open the current-user Classes registry root.");
+            ?? throw new InvalidOperationException("Safe File Undo could not open the current-user Classes registry root.");
         RepairShell(classesRoot, safeOpsExePath, shellDllPath);
         RepairProtocol(classesRoot, safeOpsExePath);
         RepairStartup(safeOpsExePath, startupRootSubKey);
@@ -70,32 +70,32 @@ internal static class WindowsIntegrationRepair
     private static void RepairShell(RegistryKey classesRoot, string safeOpsExe, string shellDll)
     {
         using RegistryKey clsidRoot = classesRoot.CreateSubKey($@"CLSID\{ShellClsid}", writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open shell CLSID registry key.");
-        clsidRoot.SetValue("", "SafeOps Explorer Command", RegistryValueKind.String);
+            ?? throw new InvalidOperationException("Safe File Undo could not open shell CLSID registry key.");
+        clsidRoot.SetValue("", "Safe File Undo Explorer Command", RegistryValueKind.String);
 
         using RegistryKey inproc = clsidRoot.CreateSubKey("InprocServer32", writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open shell InprocServer32 registry key.");
+            ?? throw new InvalidOperationException("Safe File Undo could not open shell InprocServer32 registry key.");
         inproc.SetValue("", shellDll, RegistryValueKind.String);
         inproc.SetValue("ThreadingModel", "Apartment", RegistryValueKind.String);
 
-        foreach (string target in new[] { @"*\shell\SafeOps", @"Directory\shell\SafeOps" })
+        foreach (string target in new[] { @"*\shell\Safe File Undo", @"Directory\shell\Safe File Undo" })
         {
             using RegistryKey command = classesRoot.CreateSubKey(target, writable: true)
-                ?? throw new InvalidOperationException("SafeOps could not open Explorer command registry key.");
-            command.SetValue("MUIVerb", "SafeOps...", RegistryValueKind.String);
+                ?? throw new InvalidOperationException("Safe File Undo could not open Explorer command registry key.");
+            command.SetValue("MUIVerb", "Safe File Undo...", RegistryValueKind.String);
             command.SetValue("ExplorerCommandHandler", ShellClsid, RegistryValueKind.String);
-            command.SetValue("SafeOpsExe", safeOpsExe, RegistryValueKind.String);
+            command.SetValue("SafeFileUndoExe", safeOpsExe, RegistryValueKind.String);
         }
 
         foreach (string copyHookTarget in new[]
         {
-            @"Directory\shellex\CopyHookHandlers\SafeOps",
-            @"*\shellex\CopyHookHandlers\SafeOps",
-            @"AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps"
+            @"Directory\shellex\CopyHookHandlers\Safe File Undo",
+            @"*\shellex\CopyHookHandlers\Safe File Undo",
+            @"AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"
         })
         {
             using RegistryKey copyHook = classesRoot.CreateSubKey(copyHookTarget, writable: true)
-                ?? throw new InvalidOperationException("SafeOps could not open Explorer copy hook registry key.");
+                ?? throw new InvalidOperationException("Safe File Undo could not open Explorer copy hook registry key.");
             copyHook.SetValue("", ShellClsid, RegistryValueKind.String);
         }
     }
@@ -104,16 +104,16 @@ internal static class WindowsIntegrationRepair
     private static void RepairProtocol(RegistryKey classesRoot, string safeOpsExe)
     {
         using RegistryKey protocolRoot = classesRoot.CreateSubKey("safeops", writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open protocol registry key.");
-        protocolRoot.SetValue("", "URL:SafeOps", RegistryValueKind.String);
+            ?? throw new InvalidOperationException("Safe File Undo could not open protocol registry key.");
+        protocolRoot.SetValue("", "URL:Safe File Undo", RegistryValueKind.String);
         protocolRoot.SetValue("URL Protocol", "", RegistryValueKind.String);
 
         using RegistryKey defaultIcon = protocolRoot.CreateSubKey("DefaultIcon", writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open protocol icon registry key.");
+            ?? throw new InvalidOperationException("Safe File Undo could not open protocol icon registry key.");
         defaultIcon.SetValue("", $"\"{safeOpsExe}\",0", RegistryValueKind.String);
 
         using RegistryKey command = protocolRoot.CreateSubKey(@"shell\open\command", writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open protocol command registry key.");
+            ?? throw new InvalidOperationException("Safe File Undo could not open protocol command registry key.");
         command.SetValue("", $"\"{safeOpsExe}\" --ui --handle-notification \"%1\"", RegistryValueKind.String);
     }
 
@@ -121,7 +121,11 @@ internal static class WindowsIntegrationRepair
     private static void RepairStartup(string safeOpsExe, string startupRootSubKey)
     {
         using RegistryKey startupRoot = Registry.CurrentUser.CreateSubKey(startupRootSubKey, writable: true)
-            ?? throw new InvalidOperationException("SafeOps could not open startup registry key.");
-        startupRoot.SetValue("SafeOps", $"\"{safeOpsExe}\" --ui --tray-ui", RegistryValueKind.String);
+            ?? throw new InvalidOperationException("Safe File Undo could not open startup registry key.");
+        string installRoot = Path.GetDirectoryName(safeOpsExe) ?? "";
+        string desktopExe = Path.Combine(installRoot, "SafeOps.Desktop.exe");
+        string startupExe = File.Exists(desktopExe) ? desktopExe : safeOpsExe;
+        string startupArguments = File.Exists(desktopExe) ? "--tray-ui" : "--ui --tray-ui";
+        startupRoot.SetValue("Safe File Undo", $"\"{startupExe}\" {startupArguments}", RegistryValueKind.String);
     }
 }

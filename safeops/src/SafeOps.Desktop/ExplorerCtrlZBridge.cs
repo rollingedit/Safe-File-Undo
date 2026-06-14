@@ -9,6 +9,7 @@ namespace SafeOps.Desktop;
 internal enum ExplorerCtrlZAction
 {
     ForwardNativeCtrlZ,
+    BlockUnavailable,
     ShowSafeOpsUndo
 }
 
@@ -16,9 +17,14 @@ internal static class ExplorerCtrlZDecision
 {
     public static ExplorerCtrlZAction Decide(bool isFileExplorerWindowFocused, bool hasOwnedUndo)
     {
-        return isFileExplorerWindowFocused && hasOwnedUndo
+        if (!isFileExplorerWindowFocused)
+        {
+            return ExplorerCtrlZAction.ForwardNativeCtrlZ;
+        }
+
+        return hasOwnedUndo
             ? ExplorerCtrlZAction.ShowSafeOpsUndo
-            : ExplorerCtrlZAction.ForwardNativeCtrlZ;
+            : ExplorerCtrlZAction.BlockUnavailable;
     }
 }
 
@@ -47,19 +53,21 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     private readonly SafeOpsWorkspace _workspace;
     private readonly Action<OwnedUndoPreview> _showOwnedUndo;
+    private readonly Action _showUnavailable;
     private readonly HotKeyWindow _window;
     private bool _registered;
     private bool _disposed;
 
-    public ExplorerCtrlZBridge(SafeOpsWorkspace workspace, Action<OwnedUndoPreview> showOwnedUndo)
+    public ExplorerCtrlZBridge(SafeOpsWorkspace workspace, Action<OwnedUndoPreview> showOwnedUndo, Action showUnavailable)
     {
         _workspace = workspace;
         _showOwnedUndo = showOwnedUndo;
+        _showUnavailable = showUnavailable;
         _window = new HotKeyWindow(this);
         _registered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
         if (!_registered)
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "SafeOps could not register Explorer Ctrl+Z interception.");
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not register Explorer Ctrl+Z interception.");
         }
 
         Trace("registered");
@@ -101,6 +109,12 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return;
         }
 
+        if (action == ExplorerCtrlZAction.BlockUnavailable)
+        {
+            _showUnavailable();
+            return;
+        }
+
         if (forwardNativeCtrlZ)
         {
             ForwardCtrlZ();
@@ -128,7 +142,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
             if (sent != inputs.Length)
             {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "SafeOps could not forward Ctrl+Z.");
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not forward Ctrl+Z.");
             }
         }
         finally
@@ -138,7 +152,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
                 _registered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
                 if (!_registered)
                 {
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "SafeOps could not restore Explorer Ctrl+Z interception.");
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not restore Explorer Ctrl+Z interception.");
                 }
             }
         }

@@ -105,7 +105,7 @@ $manifest = @"
       <Extensions>
         <com:Extension Category="windows.comServer">
           <com:ComServer>
-            <com:SurrogateServer DisplayName="SafeOps Explorer Command">
+            <com:SurrogateServer DisplayName="Safe File Undo Explorer Command">
               <com:Class Id="$clsid" Path="SafeOps.ShellExt.dll" ThreadingModel="STA" />
             </com:SurrogateServer>
           </com:ComServer>

@@ -110,7 +110,7 @@ $updatedInfo = @(Invoke-VBoxManage -Arguments @("showvminfo", $VmName, "--machin
 $attachmentKey = '"' + $StorageController + '-' + $Port + '-' + $Device + '"'
 $dvdAttachment = ($updatedInfo | Where-Object { $_ -like "$attachmentKey=*" } | Select-Object -First 1) -replace ('^' + [regex]::Escape($attachmentKey) + '="(.+)"$'), '$1'
 
-Write-Host "SafeOps VirtualBox install media configured."
+Write-Host "Safe File Undo VirtualBox install media configured."
 Write-Host "VM: $VmName"
 Write-Host "Attachment: $target"
 Write-Host "ISO: $dvdAttachment"

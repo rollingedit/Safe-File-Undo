@@ -30,6 +30,7 @@ if (-not (Test-Path -LiteralPath $safeOpsDesktopExe)) {
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
+Add-Type -AssemblyName System.Windows.Forms
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -344,83 +345,27 @@ function Wait-ForExplorerSelection {
     return [IntPtr]::Zero
 }
 
-function Wait-ForSafeOpsPrompt {
-    param([int]$TimeoutSeconds = 15)
+function Assert-NoAutomaticSafeOpsWindow {
+    param([string]$Context)
 
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
-    while ((Get-Date) -lt $deadline) {
-        $root = [System.Windows.Automation.AutomationElement]::RootElement
-        $condition = [System.Windows.Automation.PropertyCondition]::new(
-            [System.Windows.Automation.AutomationElement]::NameProperty,
-            "SafeOps")
-        $window = $root.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-        if ($window -ne $null -and (Test-SafeOpsPromptWindow -Dialog $window)) {
-            return $window
+    foreach ($title in @("Safe File Undo", "Safe File Undo Rename")) {
+        $window = Wait-ForNamedWindow -Name $title -TimeoutSeconds 1
+        if ($window -ne $null) {
+            throw "$Context opened unexpected SafeOps window '$title'. Normal Explorer operations must stay silent."
         }
-
-        Start-Sleep -Milliseconds 250
     }
-
-    return $null
 }
 
-function Test-SafeOpsPromptWindow {
-    param([System.Windows.Automation.AutomationElement]$Dialog)
+function Rename-ExplorerInlineSelection {
+    param(
+        [string]$NewName
+    )
 
-    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Button)
-    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
-    foreach ($button in $buttons) {
-        if ($button.Current.AutomationId -in @("1", "6") -or $button.Current.Name -in @("OK", "Yes")) {
-            return $true
-        }
-    }
-
-    return $false
-}
-
-function Invoke-DialogOk {
-    param([System.Windows.Automation.AutomationElement]$Dialog)
-
-    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Button)
-    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
-    $buttonNames = @()
-    foreach ($button in $buttons) {
-        $buttonNames += "$($button.Current.Name)/$($button.Current.AutomationId)"
-    }
-
-    Write-LiveLog "SafeOps prompt buttons: $($buttonNames -join ', ')"
-    foreach ($button in $buttons) {
-        if ($button.Current.AutomationId -in @("1", "6")) {
-            Write-LiveLog "Invoking SafeOps prompt button by id: $($button.Current.Name)/$($button.Current.AutomationId)"
-            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-            $pattern.Invoke()
-            return
-        }
-    }
-
-    foreach ($button in $buttons) {
-        if ($button.Current.Name -in @("OK", "Yes", "Delete", "Move", "Copy", "Rename")) {
-            Write-LiveLog "Invoking SafeOps prompt button by name: $($button.Current.Name)/$($button.Current.AutomationId)"
-            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-            $pattern.Invoke()
-            return
-        }
-    }
-
-    foreach ($button in $buttons) {
-        if ($button.Current.Name -notin @("Cancel", "No")) {
-            Write-LiveLog "Invoking SafeOps prompt fallback button: $($button.Current.Name)/$($button.Current.AutomationId)"
-            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-            $pattern.Invoke()
-            return
-        }
-    }
-
-    throw "SafeOps prompt did not contain an affirmative button. Buttons: $($buttonNames -join ', ')"
+    [System.Windows.Forms.SendKeys]::SendWait("^a")
+    Start-Sleep -Milliseconds 150
+    [System.Windows.Forms.SendKeys]::SendWait($NewName)
+    Start-Sleep -Milliseconds 150
+    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
 }
 
 function Wait-ForNamedWindow {
@@ -454,38 +399,6 @@ function Wait-ForNamedWindow {
     return $null
 }
 
-function Invoke-RenameDialog {
-    param(
-        [System.Windows.Automation.AutomationElement]$Dialog,
-        [string]$NewName
-    )
-
-    $editCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Edit)
-    $edit = $Dialog.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $editCondition)
-    if ($edit -eq $null) {
-        throw "SafeOps rename dialog did not contain a text box."
-    }
-
-    $valuePattern = $edit.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern)
-    $valuePattern.SetValue($NewName)
-
-    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Button)
-    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
-    foreach ($button in $buttons) {
-        if ($button.Current.Name -eq "Rename") {
-            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
-            $pattern.Invoke()
-            return
-        }
-    }
-
-    throw "SafeOps rename dialog did not contain a Rename button."
-}
-
 function Get-DialogText {
     param([System.Windows.Automation.AutomationElement]$Dialog)
 
@@ -511,14 +424,14 @@ function Invoke-CtrlZReject {
         [System.Windows.Automation.ControlType]::Button)
     $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
     foreach ($button in $buttons) {
-        if ($button.Current.Name -eq "Reject SafeOps Ctrl+Z undo" -or $button.Current.Name -eq "Reject") {
+        if ($button.Current.Name -eq "Reject Safe File Undo Ctrl+Z undo" -or $button.Current.Name -eq "Reject") {
             $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
             $pattern.Invoke()
             return
         }
     }
 
-    throw "SafeOps Ctrl+Z dialog did not contain a Reject button."
+    throw "Safe File Undo Ctrl+Z dialog did not contain a Reject button."
 }
 
 function Click-ElementCenter {
@@ -771,11 +684,11 @@ function Invoke-SafeOpsHistory {
             $process.Kill()
         }
 
-        throw "SafeOps history command timed out."
+        throw "Safe File Undo history command timed out."
     }
 
     if ($process.ExitCode -ne 0) {
-        throw "SafeOps history failed: $errorText"
+        throw "Safe File Undo history failed: $errorText"
     }
 
     return $output
@@ -923,12 +836,7 @@ try {
 
     Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlV()
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer Ctrl+V did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+V copy"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $copyDestination)) {
@@ -946,12 +854,7 @@ try {
 
     Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlV()
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer Ctrl+V overwrite did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+V overwrite"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "SafeOps live owned input overwrite replacement")) {
@@ -969,12 +872,7 @@ try {
 
     $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
     Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDestinationWindow -CommandName "Paste" -ItemName ""
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer context-menu Paste did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu paste"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $contextDestination)) {
@@ -992,12 +890,7 @@ try {
 
     $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
     Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDestinationWindow -CommandName "Paste" -ItemName ""
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer context-menu Paste after Cut did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu cut paste"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $contextCutDestination)) {
@@ -1011,12 +904,7 @@ try {
     Write-LiveLog "Proving Explorer context-menu Delete ownership."
     $contextDeleteWindow = Focus-ExplorerSelection -Path $contextDeleteSource
     Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDeleteWindow -CommandName "Delete" -ItemName (Split-Path -Leaf $contextDeleteSource)
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer context-menu Delete did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu delete"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $contextDeleteSource)) {
@@ -1030,12 +918,9 @@ try {
     Write-LiveLog "Proving Explorer context-menu Rename ownership."
     $contextRenameWindow = Focus-ExplorerSelection -Path $contextRenameSource
     Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextRenameWindow -CommandName "Rename" -ItemName (Split-Path -Leaf $contextRenameSource)
-    $renameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
-    if ($renameDialog -eq $null) {
-        throw "Explorer context-menu Rename did not show the SafeOps rename dialog."
-    }
-
-    Invoke-RenameDialog -Dialog $renameDialog -NewName (Split-Path -Leaf $contextRenameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu rename start"
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $contextRenameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $contextRenameDestination)) {
@@ -1053,12 +938,7 @@ try {
 
     $commandDestinationWindow = Focus-ExplorerFolder -Folder $destinationRoot
     Invoke-ExplorerCommandButton -ExplorerWindow $commandDestinationWindow -CommandName "Paste"
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer command-bar Paste did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar paste"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $commandCopyDestination)) {
@@ -1076,12 +956,7 @@ try {
 
     $commandDestinationWindow = Focus-ExplorerFolder -Folder $destinationRoot
     Invoke-ExplorerCommandButton -ExplorerWindow $commandDestinationWindow -CommandName "Paste"
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer command-bar Paste after Cut did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar cut paste"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $commandCutDestination)) {
@@ -1095,12 +970,7 @@ try {
     Write-LiveLog "Proving Explorer command-bar Delete ownership."
     $commandDeleteWindow = Focus-ExplorerSelection -Path $commandDeleteSource
     Invoke-ExplorerCommandButton -ExplorerWindow $commandDeleteWindow -CommandName "Delete"
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer command-bar Delete did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar delete"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $commandDeleteSource)) {
@@ -1114,12 +984,9 @@ try {
     Write-LiveLog "Proving Explorer command-bar Rename ownership."
     $commandRenameWindow = Focus-ExplorerSelection -Path $commandRenameSource
     Invoke-ExplorerCommandButton -ExplorerWindow $commandRenameWindow -CommandName "Rename"
-    $renameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
-    if ($renameDialog -eq $null) {
-        throw "Explorer command-bar Rename did not show the SafeOps rename dialog."
-    }
-
-    Invoke-RenameDialog -Dialog $renameDialog -NewName (Split-Path -Leaf $commandRenameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar rename start"
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $commandRenameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer command-bar rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $commandRenameDestination)) {
@@ -1156,12 +1023,7 @@ try {
     Write-LiveLog "Drag source rectangle: $($dragSourceElement.Current.BoundingRectangle)"
     Write-LiveLog "Drag destination rectangle: $($dragDestinationElement.Current.BoundingRectangle)"
     Drag-ElementCenterToElementCenter -Source $dragSourceElement -Destination $dragDestinationElement
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer drag/drop did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer drag/drop"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $dragDestination)) {
@@ -1179,12 +1041,7 @@ try {
 
     Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlV()
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer Ctrl+V after Ctrl+X did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+X then Ctrl+V"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $moveDestination)) {
@@ -1198,12 +1055,7 @@ try {
     Write-LiveLog "Proving Explorer Delete ownership."
     Focus-ExplorerSelection -Path $deleteSource | Out-Null
     [SafeOpsOwnedInputNative]::SendDelete()
-    $prompt = Wait-ForSafeOpsPrompt
-    if ($prompt -eq $null) {
-        throw "Explorer Delete did not show a SafeOps ownership prompt."
-    }
-
-    Invoke-DialogOk -Dialog $prompt
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer Delete"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $deleteSource)) {
@@ -1217,12 +1069,9 @@ try {
     Write-LiveLog "Proving Explorer F2 rename ownership."
     Focus-ExplorerSelection -Path $renameSource | Out-Null
     [SafeOpsOwnedInputNative]::SendF2()
-    $renameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
-    if ($renameDialog -eq $null) {
-        throw "Explorer F2 did not show the SafeOps rename dialog."
-    }
-
-    Invoke-RenameDialog -Dialog $renameDialog -NewName (Split-Path -Leaf $renameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer F2 rename start"
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $renameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer F2 rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $renameDestination)) {
@@ -1248,12 +1097,9 @@ try {
     Start-Sleep -Milliseconds 1400
     Click-ElementFilenameLabel -Element $inlineRenameElement
 
-    $inlineRenameDialog = Wait-ForNamedWindow -Name "SafeOps Rename"
-    if ($inlineRenameDialog -eq $null) {
-        throw "Explorer slow-click did not show the SafeOps rename dialog."
-    }
-
-    Invoke-RenameDialog -Dialog $inlineRenameDialog -NewName (Split-Path -Leaf $inlineRenameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer slow-click rename start"
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $inlineRenameDestination)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer slow-click rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $inlineRenameDestination)) {
@@ -1267,35 +1113,35 @@ try {
     Write-LiveLog "Proving Explorer Ctrl+Z prompt after normal owned Explorer operations."
     Focus-ExplorerFolder -Folder $sourceRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlZ()
-    $ctrlZDialog = Wait-ForNamedWindow -Name "SafeOps Ctrl+Z"
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
     if ($ctrlZDialog -eq $null) {
-        throw "Explorer Ctrl+Z did not show the SafeOps Ctrl+Z dialog after owned Explorer operations."
+        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after owned Explorer operations."
     }
 
     $ctrlZText = Get-DialogText -Dialog $ctrlZDialog
     if ($ctrlZText -notmatch "Rename" -or $ctrlZText -notmatch [regex]::Escape((Split-Path -Leaf $inlineRenameDestination))) {
-        throw "SafeOps Ctrl+Z dialog did not identify the latest owned inline rename. Dialog text: $ctrlZText"
+        throw "Safe File Undo Ctrl+Z dialog did not identify the latest owned inline rename. Dialog text: $ctrlZText"
     }
 
     Invoke-CtrlZReject -Dialog $ctrlZDialog
 
     Stop-LiveTray -Process $tray
 
-    Write-LiveLog "Checking SafeOps history."
+    Write-LiveLog "Checking Safe File Undo history."
     $history = Invoke-SafeOpsHistoryWithRetry -Exe $safeOpsExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
     foreach ($operation in @("Copy", "Move", "Delete", "Rename")) {
         if ($history -notmatch $operation) {
-            throw "SafeOps history did not show $operation. History: $history"
+            throw "Safe File Undo history did not show $operation. History: $history"
         }
     }
 
     if ($history -notmatch [regex]::Escape((Split-Path -Leaf $overwriteDestination))) {
-        throw "SafeOps history did not show the overwrite target. History: $history"
+        throw "Safe File Undo history did not show the overwrite target. History: $history"
     }
 
     $undoAvailableCount = ([regex]::Matches($history, "Undo:\s*Available")).Count
     if ($undoAvailableCount -lt 10) {
-        throw "SafeOps history did not show undo available for all ten operations. History: $history"
+        throw "Safe File Undo history did not show undo available for all ten operations. History: $history"
     }
 
     $passed = $true

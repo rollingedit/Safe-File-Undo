@@ -168,7 +168,7 @@ if (args is ["--transaction", var transactionIdText])
 
     if (!WriteTransactionDetail(transactions, steps, payloads, transactionId, Console.Out))
     {
-        Console.Error.WriteLine($"SafeOps transaction was not found: {transactionId:D}");
+        Console.Error.WriteLine($"Safe File Undo transaction was not found: {transactionId:D}");
         Environment.ExitCode = 1;
     }
 
@@ -204,7 +204,7 @@ if (args is ["--show-test-toast"])
 if (args is ["--retention-sweep"])
 {
     int expired = RunRetentionSweep(GetLocalAppDataRoot(), DateTimeOffset.UtcNow);
-    Console.WriteLine($"SafeOps retention sweep expired {expired} payload(s).");
+    Console.WriteLine($"Safe File Undo retention sweep expired {expired} payload(s).");
     return;
 }
 
@@ -362,12 +362,12 @@ if (args is ["--self-test-tray"])
     int exitCode = RunStatusMode(root, output);
     string text = output.ToString();
 
-    if (exitCode != 0 || !text.Contains("SafeOps status mode completed.", StringComparison.Ordinal))
+    if (exitCode != 0 || !text.Contains("Safe File Undo status mode completed.", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("Status mode smoke failed.");
     }
 
-    Console.WriteLine("SafeOps status mode smoke passed.");
+    Console.WriteLine("Safe File Undo status mode smoke passed.");
     return;
 }
 
@@ -380,14 +380,14 @@ if (args is ["--self-test-tray-background"])
     string text = output.ToString();
 
     if (exitCode != 0 ||
-        CountOccurrences(text, "SafeOps status mode completed.") != 2 ||
-        !text.Contains("SafeOps background status started.", StringComparison.Ordinal) ||
-        !text.Contains("SafeOps background status stopped.", StringComparison.Ordinal))
+        CountOccurrences(text, "Safe File Undo status mode completed.") != 2 ||
+        !text.Contains("Safe File Undo background status started.", StringComparison.Ordinal) ||
+        !text.Contains("Safe File Undo background status stopped.", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("Background status smoke failed.");
     }
 
-    Console.WriteLine("SafeOps background status smoke passed.");
+    Console.WriteLine("Safe File Undo background status smoke passed.");
     return;
 }
 
@@ -406,7 +406,7 @@ if (args is ["--self-test-explorer-chooser"])
     string text = output.ToString();
     foreach (string expected in new[]
     {
-        "SafeOps Explorer activation: 3 selected item(s).",
+        "Safe File Undo Explorer activation: 3 selected item(s).",
         $"Selected: {file}",
         "Action: Safe Delete",
         "Action: Safe Move",
@@ -438,12 +438,12 @@ if (args is ["--self-test-launch"])
     int exitCode = RunDefaultLaunch(root, output);
     string text = output.ToString();
 
-    if (exitCode != 0 || !text.Contains("SafeOps developer launch completed.", StringComparison.Ordinal))
+    if (exitCode != 0 || !text.Contains("Safe File Undo developer launch completed.", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("Default launch smoke failed.");
     }
 
-    Console.WriteLine("SafeOps default launch smoke passed.");
+    Console.WriteLine("Safe File Undo default launch smoke passed.");
     return;
 }
 
@@ -474,7 +474,7 @@ if (args is ["--self-test-notification-actions"])
         throw new InvalidOperationException("Notification action smoke failed.");
     }
 
-    Console.WriteLine("SafeOps notification action smoke passed.");
+    Console.WriteLine("Safe File Undo notification action smoke passed.");
     return;
 }
 
@@ -486,13 +486,13 @@ if (args is ["--self-test-toast"])
     string text = output.ToString();
 
     if (exitCode != 0 ||
-        !text.Contains("SafeOps Windows toast submitted.", StringComparison.Ordinal) ||
+        !text.Contains("Safe File Undo Windows toast submitted.", StringComparison.Ordinal) ||
         !text.Contains(WindowsToastNotificationService.AppUserModelId, StringComparison.Ordinal))
     {
         throw new InvalidOperationException($"Windows toast smoke failed. {error}");
     }
 
-    Console.WriteLine("SafeOps Windows toast smoke passed.");
+    Console.WriteLine("Safe File Undo Windows toast smoke passed.");
     Console.Write(text);
     return;
 }
@@ -506,12 +506,12 @@ if (args is ["--self-test-application-restart"])
 
     if (registerExitCode != 0 ||
         unregisterExitCode != 0 ||
-        !output.ToString().Contains("SafeOps application restart registration updated.", StringComparison.Ordinal))
+        !output.ToString().Contains("Safe File Undo application restart registration updated.", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("Application restart registration smoke failed.");
     }
 
-    Console.WriteLine("SafeOps application restart registration smoke passed.");
+    Console.WriteLine("Safe File Undo application restart registration smoke passed.");
     return;
 }
 
@@ -524,12 +524,12 @@ if (args is ["--self-test-application-recovery"])
 
     if (registerExitCode != 0 ||
         unregisterExitCode != 0 ||
-        !output.ToString().Contains("SafeOps application recovery callback registration updated.", StringComparison.Ordinal))
+        !output.ToString().Contains("Safe File Undo application recovery callback registration updated.", StringComparison.Ordinal))
     {
         throw new InvalidOperationException("Application recovery callback registration smoke failed.");
     }
 
-    Console.WriteLine("SafeOps application recovery callback registration smoke passed.");
+    Console.WriteLine("Safe File Undo application recovery callback registration smoke passed.");
     return;
 }
 
@@ -537,15 +537,17 @@ if (args is ["--self-test-integration-repair"])
 {
     if (!OperatingSystem.IsWindows())
     {
-        Console.WriteLine("SafeOps integration repair smoke skipped on non-Windows platform.");
+        Console.WriteLine("Safe File Undo integration repair smoke skipped on non-Windows platform.");
         return;
     }
 
     string root = Path.Combine(Path.GetTempPath(), "SafeOps.IntegrationRepairSmoke", Guid.NewGuid().ToString("N"));
     Directory.CreateDirectory(root);
     string exe = Path.Combine(root, "SafeOps.exe");
+    string desktopExe = Path.Combine(root, "SafeOps.Desktop.exe");
     string shellDll = Path.Combine(root, "SafeOps.ShellExt.dll");
     File.WriteAllText(exe, "safeops");
+    File.WriteAllText(desktopExe, "desktop");
     File.WriteAllText(shellDll, "shell");
     string classesRoot = $@"Software\Classes\SafeOpsIntegrationRepairSmoke-{Guid.NewGuid():N}";
     string startupRoot = $@"Software\SafeOpsIntegrationRepairSmoke-{Guid.NewGuid():N}\Run";
@@ -553,15 +555,15 @@ if (args is ["--self-test-integration-repair"])
     try
     {
         WindowsIntegrationRepair.Repair(exe, shellDll, classesRoot, startupRoot);
-        AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}", "", "SafeOps Explorer Command");
+        AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}", "", "Safe File Undo Explorer Command");
         AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}\InprocServer32", "", shellDll);
-        AssertRegistryValue(classesRoot + $@"\*\shell\SafeOps", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
-        AssertRegistryValue(classesRoot + $@"\Directory\shell\SafeOps", "SafeOpsExe", exe);
-        AssertRegistryValue(classesRoot + @"\Directory\shellex\CopyHookHandlers\SafeOps", "", WindowsIntegrationRepair.ShellClsid);
-        AssertRegistryValue(classesRoot + @"\*\shellex\CopyHookHandlers\SafeOps", "", WindowsIntegrationRepair.ShellClsid);
-        AssertRegistryValue(classesRoot + @"\AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps", "", WindowsIntegrationRepair.ShellClsid);
+        AssertRegistryValue(classesRoot + $@"\*\shell\Safe File Undo", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
+        AssertRegistryValue(classesRoot + $@"\Directory\shell\Safe File Undo", "SafeFileUndoExe", exe);
+        AssertRegistryValue(classesRoot + @"\Directory\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
+        AssertRegistryValue(classesRoot + @"\*\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
+        AssertRegistryValue(classesRoot + @"\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
-        AssertRegistryValue(startupRoot, "SafeOps", $"\"{exe}\" --ui --tray-ui");
+        AssertRegistryValue(startupRoot, "Safe File Undo", $"\"{desktopExe}\" --tray-ui");
     }
     finally
     {
@@ -574,7 +576,7 @@ if (args is ["--self-test-integration-repair"])
         }
     }
 
-    Console.WriteLine("SafeOps integration repair smoke passed.");
+    Console.WriteLine("Safe File Undo integration repair smoke passed.");
     return;
 }
 
@@ -605,7 +607,7 @@ if (args is ["--self-test-upgrade-guard"])
         throw new InvalidOperationException("Upgrade guard allowed an active transaction.");
     }
 
-    Console.WriteLine("SafeOps upgrade guard smoke passed.");
+    Console.WriteLine("Safe File Undo upgrade guard smoke passed.");
     return;
 }
 
@@ -885,7 +887,7 @@ if (args is ["--self-test-operation-recovery"])
         throw new InvalidOperationException("Operation recovery smoke did not recover folder-merge undo state.");
     }
 
-    Console.WriteLine("SafeOps operation recovery smoke passed.");
+    Console.WriteLine("Safe File Undo operation recovery smoke passed.");
     Console.WriteLine(root);
     return;
 }
@@ -947,7 +949,7 @@ if (args is ["--self-test-cli-failure"])
     using var error = new StringWriter();
     int exitCode = RunCliOperation(() => RunSafeDelete(root, Path.Combine(root, "missing.txt")), output, error);
     if (exitCode == 0 ||
-        !error.ToString().Contains("SafeOps operation failed:", StringComparison.Ordinal) ||
+        !error.ToString().Contains("Safe File Undo operation failed:", StringComparison.Ordinal) ||
         output.ToString().Length != 0)
     {
         throw new InvalidOperationException("CLI failure smoke did not return a clean operation error.");
@@ -1065,7 +1067,7 @@ if (args is ["--self-test-preview"])
         throw new InvalidOperationException("Preview smoke did not report an unavailable operation.");
     }
 
-    Console.WriteLine("SafeOps preview smoke test passed.");
+    Console.WriteLine("Safe File Undo preview smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1247,7 +1249,7 @@ if (args is ["--self-test-retention-sweep"])
         throw new InvalidOperationException("Retention smoke did not expire and purge payload state.");
     }
 
-    Console.WriteLine("SafeOps retention sweep smoke test passed.");
+    Console.WriteLine("Safe File Undo retention sweep smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1291,7 +1293,7 @@ if (args is ["--self-test-history"])
         throw new InvalidOperationException("Transaction detail output did not include failed step state.");
     }
 
-    Console.WriteLine("SafeOps history smoke test passed.");
+    Console.WriteLine("Safe File Undo history smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1329,7 +1331,7 @@ if (args is ["--self-test-file-ops"])
     SafeCopyPlan replacePlan = replaceService.Execute(replaceService.Preflight(Path.Combine(root, "replacement.txt"), Path.Combine(root, "replace-destination.txt")));
     replaceService.Undo(replacePlan);
 
-    Console.WriteLine("SafeOps file operation smoke test passed.");
+    Console.WriteLine("Safe File Undo file operation smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1367,7 +1369,7 @@ if (args is ["--self-test-journaled-delete"])
         throw new InvalidOperationException("Journaled smoke did not persist both execution and undo steps.");
     }
 
-    Console.WriteLine("SafeOps journaled delete smoke test passed.");
+    Console.WriteLine("Safe File Undo journaled delete smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1404,7 +1406,7 @@ if (args is ["--self-test-journaled-move"])
         throw new InvalidOperationException("Journaled move smoke did not persist both execution and undo steps.");
     }
 
-    Console.WriteLine("SafeOps journaled move smoke test passed.");
+    Console.WriteLine("Safe File Undo journaled move smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1455,7 +1457,7 @@ if (args is ["--self-test-journaled-copy"])
         throw new InvalidOperationException("Journaled copy smoke did not restore the overwritten destination.");
     }
 
-    Console.WriteLine("SafeOps journaled copy smoke test passed.");
+    Console.WriteLine("Safe File Undo journaled copy smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1506,7 +1508,7 @@ if (args is ["--self-test-journaled-replace"])
         throw new InvalidOperationException("Journaled replace smoke did not restore the original destination.");
     }
 
-    Console.WriteLine("SafeOps journaled replace smoke test passed.");
+    Console.WriteLine("Safe File Undo journaled replace smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1553,7 +1555,7 @@ if (args is ["--self-test-journaled-rename"])
         throw new InvalidOperationException("Journaled rename smoke did not restore the original source name.");
     }
 
-    Console.WriteLine("SafeOps journaled rename smoke test passed.");
+    Console.WriteLine("Safe File Undo journaled rename smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1621,12 +1623,12 @@ if (args is ["--self-test-journaled-folder-merge"])
         throw new InvalidOperationException("Journaled folder merge smoke did not restore destination state.");
     }
 
-    Console.WriteLine("SafeOps journaled folder merge smoke test passed.");
+    Console.WriteLine("Safe File Undo journaled folder merge smoke test passed.");
     Console.WriteLine(root);
     return;
 }
 
-Console.WriteLine("SafeOps developer build");
+Console.WriteLine("Safe File Undo developer build");
 Console.WriteLine("Exact undo contract: SafeOps reports only owned, verified operation states.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");
 
@@ -1770,7 +1772,7 @@ static int WritePreviewExport(string exportPath, string text, TextWriter output)
 
 static void WriteExplorerOperationChooser(IReadOnlyList<string> selectedPaths, TextWriter writer)
 {
-    writer.WriteLine($"SafeOps Explorer activation: {selectedPaths.Count} selected item(s).");
+    writer.WriteLine($"Safe File Undo Explorer activation: {selectedPaths.Count} selected item(s).");
     writer.WriteLine("DefaultAction: None");
 
     foreach (string selectedPath in selectedPaths)
@@ -1927,7 +1929,7 @@ static int RunOwnedExplorerOperationSelfTest(TextWriter output, TextWriter error
             throw new InvalidOperationException("Owned Explorer delete smoke failed.");
         }
 
-        output.WriteLine("SafeOps owned Explorer operation smoke passed.");
+        output.WriteLine("Safe File Undo owned Explorer operation smoke passed.");
         return 0;
     }
     catch (Exception ex)
@@ -2359,7 +2361,7 @@ static IReadOnlyList<HealthCheckResult> RunHealthCheck(string root, DateTimeOffs
 static int RunStatusMode(string root, TextWriter writer)
 {
     IReadOnlyList<HealthCheckResult> results = RunHealthCheck(root, DateTimeOffset.UtcNow);
-    writer.WriteLine("SafeOps status mode completed.");
+    writer.WriteLine("Safe File Undo status mode completed.");
     foreach (HealthCheckResult result in results)
     {
         writer.WriteLine($"{result.Status}: {result.Component}: {result.Message}");
@@ -2381,7 +2383,7 @@ static int RunDesktopUi(string[] desktopArgs, TextWriter error)
     string desktopExe = FindDesktopExecutable();
     if (!File.Exists(desktopExe))
     {
-        error.WriteLine($"SafeOps desktop UI was not found: {desktopExe}");
+        error.WriteLine($"Safe File Undo desktop UI was not found: {desktopExe}");
         return 1;
     }
 
@@ -2416,7 +2418,7 @@ static int StartDesktopUiProcess(string desktopExe, string[] desktopArgs, bool w
     {
         WorkingDirectory = AppContext.BaseDirectory,
         UseShellExecute = false
-    }) ?? throw new InvalidOperationException("Failed to start SafeOps desktop UI.");
+    }) ?? throw new InvalidOperationException("Failed to start Safe File Undo desktop UI.");
 
     if (!waitForExit)
     {
@@ -2443,7 +2445,7 @@ static int SendDesktopActivationToRunningBroker(string pipeName, string[] deskto
     }
     catch (Exception exception) when (exception is IOException or TimeoutException)
     {
-        error.WriteLine($"SafeOps is already running, but the broker pipe could not be reached: {exception.Message}");
+        error.WriteLine($"Safe File Undo is already running, but the broker pipe could not be reached: {exception.Message}");
         return 1;
     }
 }
@@ -2486,7 +2488,7 @@ static async Task RunDesktopActivationPipeServer(
         }
         catch (Exception exception)
         {
-            error.WriteLine($"SafeOps broker pipe activation failed: {exception.Message}");
+            error.WriteLine($"Safe File Undo broker pipe activation failed: {exception.Message}");
         }
     }
 }
@@ -2502,7 +2504,7 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
     using var mutex = new Mutex(initiallyOwned: true, mutexName, out bool ownsMutex);
     if (!ownsMutex)
     {
-        error.WriteLine("SafeOps single-instance self-test could not acquire its isolated mutex.");
+        error.WriteLine("Safe File Undo single-instance self-test could not acquire its isolated mutex.");
         return 1;
     }
 
@@ -2521,7 +2523,7 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
     if (string.IsNullOrWhiteSpace(currentExecutable) || !File.Exists(currentExecutable))
     {
         cancellation.Cancel();
-        error.WriteLine("SafeOps single-instance self-test could not resolve the current executable path.");
+        error.WriteLine("Safe File Undo single-instance self-test could not resolve the current executable path.");
         return 1;
     }
 
@@ -2539,7 +2541,7 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
     }
 
     using Process child = Process.Start(childStart)
-        ?? throw new InvalidOperationException("Failed to start SafeOps single-instance child process.");
+        ?? throw new InvalidOperationException("Failed to start Safe File Undo single-instance child process.");
 
     if (!child.WaitForExit(5000))
     {
@@ -2552,14 +2554,14 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
         {
         }
 
-        error.WriteLine("SafeOps single-instance self-test child process did not exit.");
+        error.WriteLine("Safe File Undo single-instance self-test child process did not exit.");
         return 1;
     }
 
     if (child.ExitCode != 0)
     {
         cancellation.Cancel();
-        error.WriteLine($"SafeOps single-instance self-test child process failed with exit code {child.ExitCode}.");
+        error.WriteLine($"Safe File Undo single-instance self-test child process failed with exit code {child.ExitCode}.");
         error.Write(child.StandardError.ReadToEnd());
         return 1;
     }
@@ -2567,7 +2569,7 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
     if (!received.Task.Wait(TimeSpan.FromSeconds(5)))
     {
         cancellation.Cancel();
-        error.WriteLine("SafeOps single-instance self-test timed out waiting for broker activation.");
+        error.WriteLine("Safe File Undo single-instance self-test timed out waiting for broker activation.");
         return 1;
     }
 
@@ -2582,11 +2584,11 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
 
     if (!received.Task.Result.SequenceEqual(expected, StringComparer.Ordinal))
     {
-        error.WriteLine("SafeOps single-instance self-test received unexpected activation arguments.");
+        error.WriteLine("Safe File Undo single-instance self-test received unexpected activation arguments.");
         return 1;
     }
 
-    output.WriteLine("SafeOps single-instance broker self-test passed.");
+    output.WriteLine("Safe File Undo single-instance broker self-test passed.");
     return 0;
 }
 
@@ -2631,11 +2633,11 @@ static int RunUpgradeGuard(string root, TextWriter output, TextWriter error)
 
     if (active.Count == 0)
     {
-        output.WriteLine("SafeOps upgrade guard passed.");
+        output.WriteLine("Safe File Undo upgrade guard passed.");
         return 0;
     }
 
-    error.WriteLine($"SafeOps upgrade blocked because {active.Count} transaction(s) are active.");
+    error.WriteLine($"Safe File Undo upgrade blocked because {active.Count} transaction(s) are active.");
     foreach (TransactionRecord transaction in active.Take(10))
     {
         error.WriteLine($"{transaction.Id:D} | {transaction.OperationType} | {transaction.Status} | Undo: {transaction.UndoStatus}");
@@ -2683,7 +2685,7 @@ static int RunStatusBackground(
     TimeSpan delay = interval ?? TimeSpan.FromMinutes(15);
     int failures = 0;
     int completed = 0;
-    writer.WriteLine("SafeOps background status started.");
+    writer.WriteLine("Safe File Undo background status started.");
 
     while (!cancellationToken.IsCancellationRequested && (iterations is null || completed < iterations.Value))
     {
@@ -2711,13 +2713,13 @@ static int RunStatusBackground(
         }
     }
 
-    writer.WriteLine("SafeOps background status stopped.");
+    writer.WriteLine("Safe File Undo background status stopped.");
     return failures == 0 ? 0 : 1;
 }
 
 static int RunDefaultLaunch(string root, TextWriter writer)
 {
-    writer.WriteLine("SafeOps developer launch completed.");
+    writer.WriteLine("Safe File Undo developer launch completed.");
     return RunStatusMode(root, writer);
 }
 
@@ -2725,7 +2727,7 @@ static int RunNotificationRoute(string root, string routeText, TextWriter output
 {
     if (!SafeOpsNotificationRouteParser.TryParse(routeText, out NotificationRoute route))
     {
-        error.WriteLine("SafeOps notification action was not recognized.");
+        error.WriteLine("Safe File Undo notification action was not recognized.");
         return 1;
     }
 
@@ -2756,7 +2758,7 @@ static int RunWindowsToastSmoke(TextWriter output, TextWriter error)
         string executablePath = Environment.ProcessPath ?? throw new InvalidOperationException("Process executable path is unavailable.");
         NotificationDeliveryResult result = new WindowsToastNotificationService().Show(request, executablePath);
 
-        output.WriteLine("SafeOps Windows toast submitted.");
+        output.WriteLine("Safe File Undo Windows toast submitted.");
         output.WriteLine($"AppUserModelId: {result.AppUserModelId}");
         output.WriteLine($"Shortcut: {result.ShortcutPath}");
         output.WriteLine(result.Message);
@@ -2764,7 +2766,7 @@ static int RunWindowsToastSmoke(TextWriter output, TextWriter error)
     }
     catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or UnauthorizedAccessException or ExternalException)
     {
-        error.WriteLine($"SafeOps Windows toast failed: {ex.Message}");
+        error.WriteLine($"Safe File Undo Windows toast failed: {ex.Message}");
         return 1;
     }
 }
@@ -2782,7 +2784,7 @@ static int WriteNotificationTransactionDetail(string root, Guid transactionId, T
         return 0;
     }
 
-    error.WriteLine($"SafeOps transaction was not found: {transactionId:D}");
+    error.WriteLine($"Safe File Undo transaction was not found: {transactionId:D}");
     return 1;
 }
 
@@ -2791,12 +2793,12 @@ static int RunApplicationRestartRegistration(TextWriter output, TextWriter error
     try
     {
         WindowsApplicationRestart.Register("--tray");
-        output.WriteLine("SafeOps application restart registration updated.");
+        output.WriteLine("Safe File Undo application restart registration updated.");
         return 0;
     }
     catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
     {
-        error.WriteLine($"SafeOps application restart registration failed: {ex.Message}");
+        error.WriteLine($"Safe File Undo application restart registration failed: {ex.Message}");
         return 1;
     }
 }
@@ -2806,12 +2808,12 @@ static int RunApplicationRestartUnregistration(TextWriter output, TextWriter err
     try
     {
         WindowsApplicationRestart.Unregister();
-        output.WriteLine("SafeOps application restart registration removed.");
+        output.WriteLine("Safe File Undo application restart registration removed.");
         return 0;
     }
     catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
     {
-        error.WriteLine($"SafeOps application restart unregistration failed: {ex.Message}");
+        error.WriteLine($"Safe File Undo application restart unregistration failed: {ex.Message}");
         return 1;
     }
 }
@@ -2821,12 +2823,12 @@ static int RunApplicationRecoveryRegistration(TextWriter output, TextWriter erro
     try
     {
         WindowsApplicationRecovery.Register();
-        output.WriteLine("SafeOps application recovery callback registration updated.");
+        output.WriteLine("Safe File Undo application recovery callback registration updated.");
         return 0;
     }
     catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
     {
-        error.WriteLine($"SafeOps application recovery callback registration failed: {ex.Message}");
+        error.WriteLine($"Safe File Undo application recovery callback registration failed: {ex.Message}");
         return 1;
     }
 }
@@ -2836,12 +2838,12 @@ static int RunApplicationRecoveryUnregistration(TextWriter output, TextWriter er
     try
     {
         WindowsApplicationRecovery.Unregister();
-        output.WriteLine("SafeOps application recovery callback registration removed.");
+        output.WriteLine("Safe File Undo application recovery callback registration removed.");
         return 0;
     }
     catch (Exception ex) when (ex is PlatformNotSupportedException or ExternalException)
     {
-        error.WriteLine($"SafeOps application recovery callback unregistration failed: {ex.Message}");
+        error.WriteLine($"Safe File Undo application recovery callback unregistration failed: {ex.Message}");
         return 1;
     }
 }
@@ -2884,7 +2886,7 @@ static string QuoteProcessArgument(string value)
 
 static void WriteCompletedTransaction(TransactionRecord transaction, TextWriter writer)
 {
-    writer.WriteLine("SafeOps operation completed.");
+    writer.WriteLine("Safe File Undo operation completed.");
     writer.WriteLine($"Transaction: {transaction.Id:D}");
     writer.WriteLine($"Operation: {transaction.OperationType}");
     writer.WriteLine($"Status: {transaction.Status}");
@@ -2900,7 +2902,7 @@ static int RunCliOperation(Func<TransactionRecord> operation, TextWriter output,
     }
     catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
     {
-        error.WriteLine($"SafeOps operation failed: {ex.Message}");
+        error.WriteLine($"Safe File Undo operation failed: {ex.Message}");
         return 1;
     }
 }
@@ -2933,7 +2935,7 @@ static void WriteHistory(ITransactionRepository transactions, TextWriter writer,
     IReadOnlyList<TransactionRecord> records = transactions.ListRecent(limit);
     if (records.Count == 0)
     {
-        writer.WriteLine("SafeOps history is empty.");
+        writer.WriteLine("Safe File Undo history is empty.");
         return;
     }
 

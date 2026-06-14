@@ -19,7 +19,7 @@ public sealed class SafeCopyService
 
         if (string.IsNullOrWhiteSpace(destinationPath) || !Path.IsPathFullyQualified(destinationPath))
         {
-            throw new NotSupportedException("SafeOps requires a fully qualified destination path for exact undo.");
+            throw new NotSupportedException("Safe File Undo requires a fully qualified destination path for exact undo.");
         }
 
         string fullDestination = Path.GetFullPath(destinationPath);
@@ -93,7 +93,7 @@ public sealed class SafeCopyService
 
             if (plan.DestinationSnapshotAfterCopy is not null && !plan.DestinationSnapshotAfterCopy.Matches(plan.DestinationPath))
             {
-                throw new IOException($"Undo blocked: destination changed after the SafeOps operation: {plan.DestinationPath}");
+                throw new IOException($"Undo blocked: destination changed after the Safe File Undo operation: {plan.DestinationPath}");
             }
 
             File.Delete(plan.DestinationPath);

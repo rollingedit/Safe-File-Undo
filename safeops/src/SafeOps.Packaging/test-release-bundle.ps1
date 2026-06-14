@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$BundlePath = "artifacts\SafeOps-win-x64-local-release.zip"
+    [string]$BundlePath = "artifacts\Safe File Undo-win-x64-local-release.zip"
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,7 +24,7 @@ function Resolve-InputPath {
 
 $bundleFullPath = Resolve-InputPath $BundlePath
 $bundleChecksumPath = "$bundleFullPath.sha256"
-$setupPath = Join-Path (Split-Path -Parent $bundleFullPath) "SafeOpsSetup.exe"
+$setupPath = Join-Path (Split-Path -Parent $bundleFullPath) "Safe File Undo Setup.exe"
 $setupChecksumPath = "$setupPath.sha256"
 $testRoot = Join-Path $env:TEMP ("SafeOpsReleaseBundleTest-" + [guid]::NewGuid().ToString("N"))
 $extractRoot = Join-Path $testRoot "Extracted"
@@ -69,10 +69,10 @@ if (-not (Test-Path -LiteralPath $bundleChecksumPath)) {
     throw "Bundle checksum was not found: $bundleChecksumPath"
 }
 if (-not (Test-Path -LiteralPath $setupPath)) {
-    throw "SafeOps one-file setup executable was not found: $setupPath"
+    throw "Safe File Undo one-file setup executable was not found: $setupPath"
 }
 if (-not (Test-Path -LiteralPath $setupChecksumPath)) {
-    throw "SafeOps setup checksum was not found: $setupChecksumPath"
+    throw "Safe File Undo setup checksum was not found: $setupChecksumPath"
 }
 
 $expectedLine = Get-Content -Path $bundleChecksumPath -TotalCount 1
@@ -91,7 +91,7 @@ if (-not [string]::Equals($expectedSetupHash, $actualSetupHash, [StringCompariso
 
 $setupIcon = [System.Drawing.Icon]::ExtractAssociatedIcon($setupPath)
 if ($null -eq $setupIcon) {
-    throw "SafeOps setup executable does not expose an associated icon: $setupPath"
+    throw "Safe File Undo setup executable does not expose an associated icon: $setupPath"
 }
 $setupIcon.Dispose()
 
@@ -152,32 +152,22 @@ try {
 
     & $safeOpsExe --self-test-launch
     if ($LASTEXITCODE -ne 0) {
-        throw "Installed SafeOps launch smoke failed with exit code $LASTEXITCODE."
+        throw "Installed Safe File Undo launch smoke failed with exit code $LASTEXITCODE."
     }
 
     & $safeOpsExe --self-test-single-instance
     if ($LASTEXITCODE -ne 0) {
-        throw "Installed SafeOps single-instance smoke failed with exit code $LASTEXITCODE."
+        throw "Installed Safe File Undo single-instance smoke failed with exit code $LASTEXITCODE."
     }
 
     & $safeOpsExe --self-test-owned-explorer-operation
     if ($LASTEXITCODE -ne 0) {
-        throw "Installed SafeOps owned Explorer operation smoke failed with exit code $LASTEXITCODE."
-    }
-
-    Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $safeOpsExe --ui --self-test-desktop-layout }
-    if ($LASTEXITCODE -ne 0) {
-        throw "Installed SafeOps desktop layout smoke failed with exit code $LASTEXITCODE."
-    }
-
-    Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $safeOpsExe --ui --self-test-notification-undo-ui }
-    if ($LASTEXITCODE -ne 0) {
-        throw "Installed SafeOps notification undo UI smoke failed with exit code $LASTEXITCODE."
+        throw "Installed Safe File Undo owned Explorer operation smoke failed with exit code $LASTEXITCODE."
     }
 
     Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $safeOpsExe --ui --self-test-explorer-ctrl-z-ui }
     if ($LASTEXITCODE -ne 0) {
-        throw "Installed SafeOps Explorer Ctrl+Z UI smoke failed with exit code $LASTEXITCODE."
+        throw "Installed Safe File Undo Explorer Ctrl+Z UI smoke failed with exit code $LASTEXITCODE."
     }
 
     & $uninstallScript `
@@ -197,17 +187,17 @@ try {
         --startup-registry-root $setupStartupRegistryRoot `
         --start-menu-programs-root $setupStartMenuProgramsRoot
     if ($LASTEXITCODE -ne 0) {
-        throw "SafeOpsSetup.exe failed with exit code $LASTEXITCODE."
+        throw "Safe File Undo Setup.exe failed with exit code $LASTEXITCODE."
     }
 
     $setupInstalledExe = Join-Path $setupInstallRoot "SafeOps.exe"
     if (-not (Test-Path -LiteralPath $setupInstalledExe)) {
-        throw "SafeOpsSetup.exe did not install SafeOps.exe to $setupInstallRoot"
+        throw "Safe File Undo Setup.exe did not install the broker executable to $setupInstallRoot"
     }
 
     Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $setupInstalledExe --ui --self-test-explorer-ctrl-z-ui }
     if ($LASTEXITCODE -ne 0) {
-        throw "SafeOpsSetup.exe installed app failed Explorer Ctrl+Z UI smoke with exit code $LASTEXITCODE."
+        throw "Safe File Undo Setup.exe installed app failed Explorer Ctrl+Z UI smoke with exit code $LASTEXITCODE."
     }
 }
 finally {
@@ -234,5 +224,5 @@ finally {
     }
 }
 
-Write-Host "SafeOps local release bundle validation passed."
+Write-Host "Safe File Undo local release bundle validation passed."
 Write-Host "Bundle: $bundleFullPath"

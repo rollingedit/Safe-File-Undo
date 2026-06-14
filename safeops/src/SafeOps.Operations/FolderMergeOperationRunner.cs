@@ -64,7 +64,7 @@ public sealed class FolderMergeOperationRunner
         {
             transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.NonReversible, _timeProvider.GetUtcNow());
             _transactions.Upsert(transaction);
-            throw new InvalidOperationException("SafeOps cannot preserve overwritten folder-merge items because the payload quota would be exceeded.");
+            throw new InvalidOperationException("Safe File Undo cannot preserve overwritten folder-merge items because the payload quota would be exceeded.");
         }
 
         FolderMergeOperationPlan operationPlan = CreateOperationPlan(
@@ -313,7 +313,7 @@ public sealed class FolderMergeOperationRunner
 
                 if (operationItem.DestinationSnapshotAfterMerge is not null && !operationItem.DestinationSnapshotAfterMerge.Matches(item.DestinationPath))
                 {
-                    throw new IOException($"Undo blocked: copied folder-merge file changed after the SafeOps operation: {item.DestinationPath}");
+                    throw new IOException($"Undo blocked: copied folder-merge file changed after the Safe File Undo operation: {item.DestinationPath}");
                 }
 
                 File.Delete(item.DestinationPath);
@@ -336,7 +336,7 @@ public sealed class FolderMergeOperationRunner
 
                 if (operationItem.DestinationSnapshotAfterMerge is not null && !operationItem.DestinationSnapshotAfterMerge.Matches(item.DestinationPath))
                 {
-                    throw new IOException($"Undo blocked: overwritten folder-merge file changed after the SafeOps operation: {item.DestinationPath}");
+                    throw new IOException($"Undo blocked: overwritten folder-merge file changed after the Safe File Undo operation: {item.DestinationPath}");
                 }
 
                 File.Delete(item.DestinationPath);

@@ -20,7 +20,7 @@ if (-not (Test-Path -LiteralPath $safeOpsExe)) {
 
 & $safeOpsExe --self-test-owned-explorer-operation
 if ($LASTEXITCODE -ne 0) {
-    throw "SafeOps owned Explorer folder-operation smoke failed with exit code $LASTEXITCODE."
+    throw "Safe File Undo owned Explorer folder-operation smoke failed with exit code $LASTEXITCODE."
 }
 
 $liveHarness = Join-Path $PSScriptRoot "test-live-explorer-owned-input.ps1"

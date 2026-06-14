@@ -47,7 +47,7 @@ public sealed class SafeDeleteOperationRunner
         {
             transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.NonReversible, _timeProvider.GetUtcNow());
             _transactions.Upsert(transaction);
-            throw new InvalidOperationException("SafeOps cannot create an exact undo payload because the payload quota would be exceeded.");
+            throw new InvalidOperationException("Safe File Undo cannot create an exact undo payload because the payload quota would be exceeded.");
         }
 
         Guid stepId = Guid.NewGuid();

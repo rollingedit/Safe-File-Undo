@@ -17,10 +17,10 @@ $checksumsPath = Join-Path $outputRootPath "SHA256SUMS.txt"
 $symbolsPath = Join-Path $outputRootPath "SafeOps-$Runtime-symbols.zip"
 $bundleStagingRoot = Join-Path $outputRootPath "release-staging"
 $bundleRoot = Join-Path $bundleStagingRoot "SafeOps-$Runtime-local-release"
-$bundlePath = Join-Path $outputRootPath "SafeOps-$Runtime-local-release.zip"
+$bundlePath = Join-Path $outputRootPath "Safe File Undo-$Runtime-local-release.zip"
 $bundleChecksumPath = "$bundlePath.sha256"
-$setupPublishRoot = Join-Path $outputRootPath "SafeOpsSetup-publish"
-$setupPath = Join-Path $outputRootPath "SafeOpsSetup.exe"
+$setupPublishRoot = Join-Path $outputRootPath "SafeFileUndoSetup-publish"
+$setupPath = Join-Path $outputRootPath "Safe File Undo Setup.exe"
 $topLevelSparsePackage = Join-Path $outputRootPath "SafeOps.Sparse.msix"
 
 . $dotNetSdkResolver
@@ -86,7 +86,7 @@ try {
     Copy-RequiredItem -Source $symbolsPath -Destination (Join-Path $bundleRoot "SafeOps-$Runtime-symbols.zip")
 
     $readme = @(
-        "SafeOps Local Release",
+        "Safe File Undo Local Release",
         "",
         "Install:",
         "powershell -ExecutionPolicy Bypass -File .\SafeOps-$Runtime\tools\install.ps1 -PackageRoot .\SafeOps-$Runtime -AllowUnsigned",
@@ -104,10 +104,10 @@ try {
         "- This local release is self-contained for $Runtime.",
         "- It uses the no-paid-signing path and must be installed with -AllowUnsigned.",
         "- Default uninstall removes app integration and binaries but preserves transaction and payload data.",
-        "- SafeOps never inspects or predicts Explorer's private native Ctrl+Z stack.",
-        "- Explorer Ctrl+Z surfaces the SafeOps-owned undo stack when File Explorer is focused and a SafeOps undo is available.",
-        "- Exact undo applies only to operations performed through SafeOps.",
-        "- Current release status is blocked until ordinary Explorer copy, move, rename, delete, and replace operations create exact SafeOps transactions."
+        "- Safe File Undo never inspects or predicts Explorer's private native Ctrl+Z stack.",
+        "- Explorer filesystem Ctrl+Z always interjects through Safe File Undo.",
+        "- Exact undo applies only to operations performed through Safe File Undo.",
+        "- Current release status is blocked until ordinary Explorer copy, move, rename, delete, and replace operations create exact Safe File Undo transactions."
     )
     Set-Content -Path (Join-Path $bundleRoot "LOCAL_RELEASE_README.txt") -Value $readme
 
@@ -129,9 +129,9 @@ try {
         Remove-Item -LiteralPath $topLevelSparsePackage -Force
     }
 
-    Write-Host "SafeOps local release bundle created: $bundlePath"
+    Write-Host "Safe File Undo local release bundle created: $bundlePath"
     Write-Host "Bundle checksum: $bundleChecksumPath"
-    Write-Host "SafeOps setup executable created: $setupPath"
+    Write-Host "Safe File Undo setup executable created: $setupPath"
     Write-Host "Setup checksum: $setupPath.sha256"
 }
 finally {

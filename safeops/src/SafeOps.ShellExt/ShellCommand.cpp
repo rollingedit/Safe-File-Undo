@@ -376,7 +376,7 @@ public:
 
     IFACEMETHODIMP GetTitle(IShellItemArray*, PWSTR* name) override
     {
-        return CopyCoTaskString(L"SafeOps...", name);
+        return CopyCoTaskString(L"Safe File Undo...", name);
     }
 
     IFACEMETHODIMP GetIcon(IShellItemArray*, PWSTR* icon) override
@@ -392,7 +392,7 @@ public:
 
     IFACEMETHODIMP GetToolTip(IShellItemArray*, PWSTR* tooltip) override
     {
-        return CopyCoTaskString(L"Open SafeOps for exact file operations", tooltip);
+        return CopyCoTaskString(L"Open Safe File Undo for exact file operations", tooltip);
     }
 
     IFACEMETHODIMP GetCanonicalName(GUID* guidCommandName) override

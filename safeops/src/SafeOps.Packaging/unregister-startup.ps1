@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 if (Test-Path $RegistryRoot) {
-    Remove-ItemProperty -Path $RegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $RegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue
 }
 
-Write-Host "SafeOps startup registration removed."
+Write-Host "Safe File Undo startup registration removed."

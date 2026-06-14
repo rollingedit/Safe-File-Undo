@@ -2,7 +2,7 @@
 param(
     [string]$Configuration = "Debug",
     [string]$Platform = "x64",
-    [string]$SafeOpsExe = "SafeOps.exe",
+    [string]$SafeFileUndoExe = "SafeOps.exe",
     [string]$RegistryRoot = "HKCU:\Software\Classes",
     [string]$ShellDll = ""
 )
@@ -49,26 +49,26 @@ function Test-RegistryValue {
 $clsidRoot = Join-Path $RegistryRoot "CLSID\$clsid"
 $inproc = Join-Path $clsidRoot "InprocServer32"
 $targets = @(
-    (Join-Path $RegistryRoot "*\shell\SafeOps"),
-    (Join-Path $RegistryRoot "Directory\shell\SafeOps")
+    (Join-Path $RegistryRoot "*\shell\Safe File Undo"),
+    (Join-Path $RegistryRoot "Directory\shell\Safe File Undo")
 )
 $copyHookTargets = @(
-    (Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\SafeOps"),
-    (Join-Path $RegistryRoot "*\shellex\CopyHookHandlers\SafeOps"),
-    (Join-Path $RegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\SafeOps")
+    (Join-Path $RegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+    (Join-Path $RegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+    (Join-Path $RegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo")
 )
 
 $healthy =
-    (Test-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "SafeOps Explorer Command") -and
+    (Test-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "Safe File Undo Explorer Command") -and
     (Test-RegistryValue -Path $inproc -Name "(default)" -Expected $ShellDll) -and
     (Test-RegistryValue -Path $inproc -Name "ThreadingModel" -Expected "Apartment")
 
 foreach ($target in $targets) {
     $healthy =
         $healthy -and
-        (Test-RegistryValue -Path $target -Name "MUIVerb" -Expected "SafeOps...") -and
+        (Test-RegistryValue -Path $target -Name "MUIVerb" -Expected "Safe File Undo...") -and
         (Test-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid) -and
-        (Test-RegistryValue -Path $target -Name "SafeOpsExe" -Expected $SafeOpsExe)
+        (Test-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected $SafeFileUndoExe)
 }
 
 foreach ($copyHook in $copyHookTargets) {
@@ -76,15 +76,15 @@ foreach ($copyHook in $copyHookTargets) {
 }
 
 if ($healthy) {
-    Write-Host "SafeOps shell registration is already healthy."
+    Write-Host "Safe File Undo shell registration is already healthy."
     return
 }
 
 & (Join-Path $PSScriptRoot "dev-register-shell.ps1") `
     -Configuration $Configuration `
     -Platform $Platform `
-    -SafeOpsExe $SafeOpsExe `
+    -SafeFileUndoExe $SafeFileUndoExe `
     -RegistryRoot $RegistryRoot `
     -ShellDll $ShellDll
 
-Write-Host "SafeOps shell registration repaired."
+Write-Host "Safe File Undo shell registration repaired."

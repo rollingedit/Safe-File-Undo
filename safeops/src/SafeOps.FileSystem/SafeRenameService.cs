@@ -16,7 +16,7 @@ public sealed class SafeRenameService
         string? parent = Path.GetDirectoryName(Path.GetFullPath(sourcePath));
         if (string.IsNullOrWhiteSpace(parent))
         {
-            throw new DirectoryNotFoundException("SafeOps could not determine the source parent directory.");
+            throw new DirectoryNotFoundException("Safe File Undo could not determine the source parent directory.");
         }
 
         return _moveService.Preflight(sourcePath, Path.Combine(parent, newName));

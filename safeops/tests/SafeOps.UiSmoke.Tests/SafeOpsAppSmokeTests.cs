@@ -10,8 +10,8 @@ public sealed class SafeOpsAppSmokeTests
         CommandResult result = RunApp([]);
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Contains("SafeOps developer launch completed.", result.Output, StringComparison.Ordinal);
-        Assert.Contains("SafeOps status mode completed.", result.Output, StringComparison.Ordinal);
+        Assert.Contains("Safe File Undo developer launch completed.", result.Output, StringComparison.Ordinal);
+        Assert.Contains("Safe File Undo status mode completed.", result.Output, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -20,7 +20,7 @@ public sealed class SafeOpsAppSmokeTests
         CommandResult result = RunApp(["--handle-notification", "safeops://delete/00000000-0000-0000-0000-000000000001"]);
 
         Assert.Equal(1, result.ExitCode);
-        Assert.Contains("SafeOps notification action was not recognized.", result.Error, StringComparison.Ordinal);
+        Assert.Contains("Safe File Undo notification action was not recognized.", result.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("Exception", result.Error, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -37,7 +37,7 @@ public sealed class SafeOpsAppSmokeTests
             CommandResult result = RunApp(["--from-explorer", "--manifest", manifest]);
 
             Assert.Equal(0, result.ExitCode);
-            Assert.Contains("SafeOps Explorer activation: 2 selected item(s).", result.Output, StringComparison.Ordinal);
+            Assert.Contains("Safe File Undo Explorer activation: 2 selected item(s).", result.Output, StringComparison.Ordinal);
             Assert.Contains($"Selected: {first}", result.Output, StringComparison.Ordinal);
             Assert.Contains($"Selected: {second}", result.Output, StringComparison.Ordinal);
             Assert.Contains("DefaultAction: None", result.Output, StringComparison.Ordinal);
@@ -57,7 +57,7 @@ public sealed class SafeOpsAppSmokeTests
     {
         string repoRoot = FindRepoRoot();
         string appProject = Path.Combine(repoRoot, "safeops", "src", "SafeOps.App", "SafeOps.App.csproj");
-        string argumentText = $"run --project \"{appProject}\" --no-build";
+        string argumentText = $"run --project \"{appProject}\"";
         if (arguments.Length > 0)
         {
             argumentText += " -- " + string.Join(" ", arguments.Select(QuoteArgument));

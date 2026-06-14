@@ -1,10 +1,10 @@
 # Native Explorer Operation Ownership
 
-Current status: not ready; manual installed audit found a Ctrl+Z tracking miss after Explorer copy/paste.
+Current status: live Sandbox ownership proof passed after the slow-click rename and Ctrl+Z proof fix. Final release still requires a full readiness audit against the installer and UX contract.
 
 Safe File Undo must own ordinary File Explorer operations before they mutate files. It cannot depend on seeded transactions, Explorer's private native undo stack, or after-the-fact guessing.
 
-The owned-input bridge is being rebuilt around exact tracking plus an Explorer undo-active activation signal. Final readiness requires a rebuilt package and isolated real Explorer run proving the full harness from the installed/package layout.
+The owned-input bridge is built around exact tracking plus an Explorer undo-active activation signal. Explorer's signal is only used to decide activation/no-op; it is never used to guess operation details.
 
 ## Required Live Coverage
 
@@ -27,10 +27,11 @@ These are release blockers:
 
 - Normal Explorer operations open a main window, history window, status window, progress window, rename prompt, or confirmation prompt.
 - Explorer filesystem `Ctrl+Z` falls through to native Explorer file undo.
-- Explorer filesystem `Ctrl+Z` shows a generic unknown/unavailable popup when the tracked Safe File Undo stack is empty.
+- Explorer filesystem `Ctrl+Z` shows a generic unknown/unavailable popup.
+- Explorer says a file undo is active but Safe File Undo has no exact tracked operation for it.
 - A prompt uses vague language, long raw paths, transaction ids, payload paths, or step logs in the primary view.
 - A test passes by creating a transaction directly instead of starting from a real Explorer operation.
 
 ## Implementation Rule
 
-If exact source, destination, operation kind, and affected item cannot be proven before mutation, the operation must be blocked before mutation. For Explorer filesystem `Ctrl+Z`, Safe File Undo uses its tracked operation stack: exact tracked undo shows the approval prompt; empty tracked stack silently no-ops; native Explorer file undo is never allowed through.
+If exact source, destination, operation kind, and affected item cannot be proven before mutation, the operation must be blocked before mutation. For Explorer filesystem `Ctrl+Z`, Safe File Undo uses its tracked operation stack plus the Explorer undo-active signal: exact tracked undo shows the approval prompt; empty tracked stack plus inactive Explorer undo signal silently no-ops; active Explorer undo signal without a tracked operation is a tracking miss and release blocker. Native Explorer file undo is never allowed through.

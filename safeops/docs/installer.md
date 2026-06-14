@@ -16,9 +16,9 @@ Internal executable and package names are legacy implementation details until th
 
 ## Current Status
 
-Not ready for user audit.
+Automated release gates have passed for the rebuilt one-EXE installer and package. User manual audit and push approval are still required.
 
-Manual audit found stale installed behavior and incorrect UX. Rebuild and validation must prove the final one-EXE installer installs the corrected Safe File Undo build, not an old-branded artifact.
+The current rebuilt artifact is `artifacts\Safe File Undo Setup.exe`. It is validated by the release-bundle gate, which executes the setup EXE, verifies it is self-contained, verifies it has an icon, installs to an isolated root, and runs the installed Explorer Ctrl+Z UI smoke.
 
 ## Validation Rules
 

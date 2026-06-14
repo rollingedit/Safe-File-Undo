@@ -280,6 +280,11 @@ try {
     Assert-RegistryValue -Path (Join-Path $protocolRoot "shell\open\command") -Name "(default)" -Expected "`"$installedExe`" --ui --handle-notification `"%1`""
 
     Assert-RegistryValue -Path $startupRegistryRoot -Name "Safe File Undo" -Expected "`"$installedDesktopExe`" --tray-ui"
+    Invoke-ExpectedFailure -ExpectedMessage "startup must use Safe File Undo.Desktop.exe" -Command {
+        & (Join-Path $installRoot "tools\register-startup.ps1") `
+            -SafeFileUndoExe $installedExe `
+            -RegistryRoot $startupRegistryRoot
+    }
 
     & $uninstallScript `
         -InstallRoot $installRoot `

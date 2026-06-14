@@ -31,6 +31,7 @@ if (-not (Test-Path -LiteralPath $safeOpsDesktopExe)) {
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
 Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
 Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
@@ -456,6 +457,8 @@ function Rename-ExplorerInlineSelection {
 
     if (-not $setByAutomation) {
         Write-LiveLog "Inline rename falling back to keyboard text replacement."
+        Click-ElementCenter -Element $editElement
+        Start-Sleep -Milliseconds 150
         [System.Windows.Forms.SendKeys]::SendWait("^a")
         Start-Sleep -Milliseconds 150
         [System.Windows.Forms.SendKeys]::SendWait($NewName)
@@ -600,6 +603,38 @@ function Assert-CtrlZDialogContract {
     $rect = $Dialog.Current.BoundingRectangle
     if (-not $rect.IsEmpty -and $rect.Width -gt 360) {
         throw "Safe File Undo Ctrl+Z dialog is too wide for the compact prompt contract. Width: $($rect.Width). Dialog text: $dialogText"
+    }
+}
+
+function Save-ElementScreenshot {
+    param(
+        [System.Windows.Automation.AutomationElement]$Element,
+        [string]$Path
+    )
+
+    $rect = $Element.Current.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) {
+        throw "Cannot screenshot an element with an empty rectangle: $($Element.Current.Name)"
+    }
+
+    $left = [int][Math]::Max(0, [Math]::Floor($rect.Left))
+    $top = [int][Math]::Max(0, [Math]::Floor($rect.Top))
+    $width = [int][Math]::Ceiling($rect.Width)
+    $height = [int][Math]::Ceiling($rect.Height)
+    $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+    try {
+        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        try {
+            $graphics.CopyFromScreen($left, $top, 0, 0, [System.Drawing.Size]::new($width, $height))
+        }
+        finally {
+            $graphics.Dispose()
+        }
+
+        $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+    }
+    finally {
+        $bitmap.Dispose()
     }
 }
 
@@ -1397,11 +1432,23 @@ try {
 
     Write-LiveLog "Proving Explorer Ctrl+Z prompt after normal owned Explorer operations."
     Focus-ExplorerFolder -Folder $sourceRoot | Out-Null
+    if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
+        throw "Ctrl+Z precondition failed before pressing Ctrl+Z: expected renamed destination to exist and source to be absent."
+    }
+
     [SafeOpsOwnedInputNative]::SendCtrlZ()
     $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
     if ($ctrlZDialog -eq $null) {
         throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after owned Explorer operations."
     }
+
+    if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
+        throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval. Destination: $inlineRenameDestination Source: $inlineRenameSource"
+    }
+
+    $ctrlZScreenshotPath = Join-Path $testRoot "ctrl-z-dialog.png"
+    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
+    Write-LiveLog "Captured Ctrl+Z prompt screenshot: $ctrlZScreenshotPath"
 
     Assert-CtrlZDialogContract `
         -Dialog $ctrlZDialog `
@@ -1411,6 +1458,11 @@ try {
         -ForbiddenFullPath $inlineRenameDestination
 
     Invoke-CtrlZReject -Dialog $ctrlZDialog
+    Start-Sleep -Milliseconds 500
+
+    if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
+        throw "Reject changed files after Safe File Undo Ctrl+Z prompt. Destination: $inlineRenameDestination Source: $inlineRenameSource"
+    }
 
     Stop-LiveTray -Process $tray
 
@@ -1457,6 +1509,10 @@ finally {
             }
             if (Test-Path -LiteralPath $ctrlZTracePath) {
                 Copy-Item -LiteralPath $ctrlZTracePath -Destination (Join-Path $externalLogRoot "ctrlz-trace.log") -Force -ErrorAction SilentlyContinue
+            }
+            $ctrlZScreenshot = Join-Path $testRoot "ctrl-z-dialog.png"
+            if (Test-Path -LiteralPath $ctrlZScreenshot) {
+                Copy-Item -LiteralPath $ctrlZScreenshot -Destination (Join-Path $externalLogRoot "ctrl-z-dialog.png") -Force -ErrorAction SilentlyContinue
             }
             if ($passed) {
                 Set-Content -LiteralPath (Join-Path $externalLogRoot "owned-input-live.pass") -Value ([DateTimeOffset]::Now.ToString("O"))

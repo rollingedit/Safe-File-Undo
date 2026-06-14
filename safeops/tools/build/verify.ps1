@@ -198,6 +198,26 @@ function Assert-NoNormalOperationModalBlocks {
     }
 }
 
+function Assert-NoNormalShortcutGlobalHotkeys {
+    $bridgePath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"
+    $bridge = Get-Content -Raw -Path $bridgePath
+
+    $forbidden = @(
+        "CopyHotKeyId",
+        "CutHotKeyId",
+        "PasteHotKeyId",
+        "RegisterOwnedHotKey",
+        "ForwardHotKey",
+        "Safe File Undo could not register Explorer"
+    )
+
+    foreach ($text in $forbidden) {
+        if ($bridge.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "Normal Explorer shortcuts must not be owned through global registered hotkeys because that can silently swallow user input. Found '$text' in $bridgePath."
+        }
+    }
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Get-VsTool $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 $dumpbin = Get-ChildItem -Path (Join-Path $vsInstallationPath "VC\Tools\MSVC") -Recurse -Filter dumpbin.exe |
@@ -213,6 +233,7 @@ try {
     Assert-NoProhibitedUndoLanguage
     Assert-PlatformStack
     Assert-NoNormalOperationModalBlocks
+    Assert-NoNormalShortcutGlobalHotkeys
     Invoke-Native { & $dotnet build $solution }
     Invoke-Native { & $dotnet test $solution --no-build }
 

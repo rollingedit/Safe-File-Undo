@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows.Automation;
+using Microsoft.CSharp.RuntimeBinder;
 using Forms = System.Windows.Forms;
 
 namespace SafeOps.Desktop;
@@ -232,32 +233,20 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     internal static bool IsFileExplorerFileSystemWindowFocused()
     {
-        IntPtr foregroundWindow = GetForegroundWindow();
-        if (foregroundWindow == IntPtr.Zero)
+        IntPtr explorerRoot = GetFocusedExplorerRootWindow();
+        if (explorerRoot == IntPtr.Zero)
         {
-            Trace("focused=false reason=no-foreground");
+            Trace("focused=false reason=no-focused-explorer-root");
             return false;
         }
 
-        IntPtr rootWindow = GetAncestor(foregroundWindow, GetAncestorRoot);
-        if (rootWindow != IntPtr.Zero)
+        if (IsKnownNonFileSystemExplorerTitle(GetWindowTitle(explorerRoot)))
         {
-            foregroundWindow = rootWindow;
-        }
-
-        if (!FileExplorerWindowClasses.Contains(GetWindowClassName(foregroundWindow), StringComparer.Ordinal))
-        {
-            Trace($"focused=false reason=class class={GetWindowClassName(foregroundWindow)} title={GetWindowTitle(foregroundWindow)}");
+            Trace($"focused=false reason=known-non-filesystem title={GetWindowTitle(explorerRoot)}");
             return false;
         }
 
-        if (IsKnownNonFileSystemExplorerTitle(GetWindowTitle(foregroundWindow)))
-        {
-            Trace($"focused=false reason=known-non-filesystem title={GetWindowTitle(foregroundWindow)}");
-            return false;
-        }
-
-        _ = GetWindowThreadProcessId(foregroundWindow, out uint processId);
+        _ = GetWindowThreadProcessId(explorerRoot, out uint processId);
         if (processId == 0)
         {
             Trace("focused=false reason=no-process");
@@ -268,13 +257,13 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             using Process process = Process.GetProcessById((int)processId);
             bool isExplorer = string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
-            if (isExplorer && IsExplorerTextInputFocused(foregroundWindow))
+            if (isExplorer && IsExplorerTextInputFocused(explorerRoot))
             {
-                Trace($"focused=false reason=text-input title={GetWindowTitle(foregroundWindow)}");
+                Trace($"focused=false reason=text-input title={GetWindowTitle(explorerRoot)}");
                 return false;
             }
 
-            Trace($"focused={isExplorer} class={GetWindowClassName(foregroundWindow)} title={GetWindowTitle(foregroundWindow)} process={process.ProcessName}");
+            Trace($"focused={isExplorer} class={GetWindowClassName(explorerRoot)} title={GetWindowTitle(explorerRoot)} process={process.ProcessName}");
             return isExplorer;
         }
         catch (ArgumentException)
@@ -353,7 +342,71 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         }
 
         IntPtr rootWindow = GetAncestor(foregroundWindow, GetAncestorRoot);
-        return rootWindow == IntPtr.Zero ? foregroundWindow : rootWindow;
+        if (rootWindow == IntPtr.Zero)
+        {
+            rootWindow = foregroundWindow;
+        }
+
+        if (FileExplorerWindowClasses.Contains(GetWindowClassName(rootWindow), StringComparer.Ordinal))
+        {
+            return rootWindow;
+        }
+
+        IntPtr shellWindow = TryResolveFocusedShellExplorerWindow(foregroundWindow, rootWindow);
+        if (shellWindow != IntPtr.Zero)
+        {
+            return shellWindow;
+        }
+
+        Trace($"focused-root unavailable foregroundClass={GetWindowClassName(foregroundWindow)} foregroundTitle={GetWindowTitle(foregroundWindow)} rootClass={GetWindowClassName(rootWindow)} rootTitle={GetWindowTitle(rootWindow)}");
+        return IntPtr.Zero;
+    }
+
+    private static IntPtr TryResolveFocusedShellExplorerWindow(IntPtr foregroundWindow, IntPtr rootWindow)
+    {
+        Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+        if (shellType is null)
+        {
+            return IntPtr.Zero;
+        }
+
+        try
+        {
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            foreach (dynamic window in shell.Windows())
+            {
+                IntPtr shellWindow = new(Convert.ToInt64(window.HWND));
+                if (IsSameOrRelatedWindow(shellWindow, foregroundWindow) ||
+                    IsSameOrRelatedWindow(shellWindow, rootWindow))
+                {
+                    Trace($"focused-root shell-match class={GetWindowClassName(shellWindow)} title={GetWindowTitle(shellWindow)}");
+                    return shellWindow;
+                }
+            }
+        }
+        catch (COMException)
+        {
+        }
+        catch (RuntimeBinderException)
+        {
+        }
+        catch (InvalidCastException)
+        {
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private static bool IsSameOrRelatedWindow(IntPtr shellWindow, IntPtr candidate)
+    {
+        if (shellWindow == IntPtr.Zero || candidate == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        return shellWindow == candidate ||
+            IsChild(shellWindow, candidate) ||
+            IsChild(candidate, shellWindow);
     }
 
     private static string GetWindowClassName(IntPtr window)
@@ -485,6 +538,10 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetAncestor(IntPtr hWnd, uint gaFlags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsChild(IntPtr parent, IntPtr child);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);

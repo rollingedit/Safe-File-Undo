@@ -448,6 +448,8 @@ try {
 
     $staleInstalledFile = Join-Path $releaseInstallRoot "stale-old-build.txt"
     Set-Content -Path $staleInstalledFile -Value "old build file that reinstall must remove"
+    $runningTray = Start-Process -FilePath $releaseInstalledDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $releaseInstallRoot -PassThru
+    Start-Sleep -Milliseconds 750
 
     & $releaseInstallScript `
         -PackageRoot $packageRootPath `
@@ -464,6 +466,15 @@ try {
 
     if (Test-Path $staleInstalledFile) {
         throw "Installer reinstall layered over old files instead of removing stale installed app content: $staleInstalledFile"
+    }
+
+    try {
+        $runningTray.Refresh()
+        if (-not $runningTray.HasExited) {
+            throw "Installer reinstall did not stop the old installed tray process before refresh."
+        }
+    }
+    catch [System.InvalidOperationException] {
     }
 
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Name "SafeFileUndoExe" -Expected $releaseInstalledExe

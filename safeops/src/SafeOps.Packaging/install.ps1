@@ -200,11 +200,72 @@ function Stop-InstalledSafeOpsProcesses {
 
     foreach ($process in $processes) {
         try {
-            $process.WaitForExit(5000)
+            [void]$process.WaitForExit(5000)
         }
         catch {
         }
     }
+}
+
+function Remove-SafeOpsPathWithRetry {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path,
+
+        [int]$Attempts = 8,
+
+        [int]$DelayMilliseconds = 500
+    )
+
+    if (-not (Test-Path -LiteralPath $Path)) {
+        return $true
+    }
+
+    for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+        try {
+            Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+            return $true
+        }
+        catch {
+            if ($attempt -eq $Attempts) {
+                return $false
+            }
+
+            Start-Sleep -Milliseconds $DelayMilliseconds
+        }
+    }
+
+    return $false
+}
+
+function Move-SafeOpsInstallRootAside {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root
+    )
+
+    if (-not (Test-Path -LiteralPath $Root)) {
+        return $null
+    }
+
+    $parent = Split-Path -Parent $Root
+    $leaf = Split-Path -Leaf $Root
+    for ($attempt = 1; $attempt -le 8; $attempt++) {
+        $staleRoot = Join-Path $parent "$leaf.old-$([guid]::NewGuid().ToString("N"))"
+        try {
+            Move-Item -LiteralPath $Root -Destination $staleRoot -ErrorAction Stop
+            return $staleRoot
+        }
+        catch {
+            if ($attempt -eq 8) {
+                throw "Safe File Undo setup could not replace the existing install folder because Windows is still holding it: $($_.Exception.Message)"
+            }
+
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    return $null
 }
 
 function Invoke-ExistingUninstall {
@@ -301,7 +362,9 @@ if (Test-Path $existingExe) {
 }
 
 if (Test-Path -LiteralPath $InstallRoot) {
+    Write-Host "Stopping old Safe File Undo..."
     Stop-InstalledSafeOpsProcesses -Root $InstallRoot
+    Write-Host "Refreshing Safe File Undo registrations..."
     Invoke-ExistingUninstall `
         -Root $InstallRoot `
         -ClassesRoot $RegistryRoot `
@@ -313,21 +376,34 @@ if (Test-Path -LiteralPath $InstallRoot) {
 $installParent = Split-Path -Parent $InstallRoot
 New-Item -ItemType Directory -Path $installParent -Force | Out-Null
 $stagingRoot = "$InstallRoot.installing"
-if (Test-Path $stagingRoot) {
-    Remove-Item -LiteralPath $stagingRoot -Recurse -Force
+if (Test-Path -LiteralPath $stagingRoot) {
+    if (-not (Remove-SafeOpsPathWithRetry -Path $stagingRoot)) {
+        throw "Safe File Undo setup could not clear the previous staging folder: $stagingRoot"
+    }
 }
 
 New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
+Write-Host "Copying new Safe File Undo files..."
 Copy-Item -Path (Join-Path $packageRootPath "*") -Destination $stagingRoot -Recurse -Force
 
+$staleRoot = $null
 try {
-    if (Test-Path $InstallRoot) {
-        Remove-Item -LiteralPath $InstallRoot -Recurse -Force
+    if (Test-Path -LiteralPath $InstallRoot) {
+        Write-Host "Removing old Safe File Undo files..."
+        if (-not (Remove-SafeOpsPathWithRetry -Path $InstallRoot)) {
+            Write-Host "Old Safe File Undo files are locked; moving old install aside..."
+            $staleRoot = Move-SafeOpsInstallRootAside -Root $InstallRoot
+        }
     }
 
+    Write-Host "Activating refreshed Safe File Undo install..."
     Move-Item -LiteralPath $stagingRoot -Destination $InstallRoot
 }
 catch {
+    if (Test-Path -LiteralPath $stagingRoot) {
+        [void](Remove-SafeOpsPathWithRetry -Path $stagingRoot -Attempts 3 -DelayMilliseconds 250)
+    }
+
     throw
 }
 
@@ -374,6 +450,15 @@ $receipt | ConvertTo-Json | Set-Content -Path (Join-Path $InstallRoot "INSTALL_R
 if (-not $NoLaunch) {
     Start-Process -FilePath $installedDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $InstallRoot
     Write-Host "Safe File Undo tray started."
+}
+
+if (-not [string]::IsNullOrWhiteSpace($staleRoot) -and (Test-Path -LiteralPath $staleRoot)) {
+    if (Remove-SafeOpsPathWithRetry -Path $staleRoot -Attempts 3 -DelayMilliseconds 250) {
+        Write-Host "Removed old Safe File Undo files."
+    }
+    else {
+        Write-Host "Old locked Safe File Undo files were moved aside for later cleanup: $staleRoot"
+    }
 }
 
 Write-Host "Safe File Undo installed."

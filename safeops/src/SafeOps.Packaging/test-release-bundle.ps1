@@ -231,8 +231,46 @@ try {
     }
 
     $setupInstalledExe = Join-Path $setupInstallRoot "Safe File Undo.exe"
+    $setupInstalledDesktopExe = Join-Path $setupInstallRoot "Safe File Undo.Desktop.exe"
     if (-not (Test-Path -LiteralPath $setupInstalledExe)) {
         throw "Safe File Undo Setup.exe did not install the broker executable to $setupInstallRoot"
+    }
+
+    $setupStaleFile = Join-Path $setupInstallRoot "stale-old-setup-build.txt"
+    Set-Content -Path $setupStaleFile -Value "stale setup install content"
+    $setupTray = Start-Process -FilePath $setupInstalledDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $setupInstallRoot -PassThru
+    Start-Sleep -Milliseconds 750
+
+    $setupRefreshProcess = Start-Process `
+        -FilePath $setupPath `
+        -ArgumentList @(
+            "--quiet",
+            "--install-root", $setupInstallRoot,
+            "--registry-root", $setupRegistryRoot,
+            "--startup-registry-root", $setupStartupRegistryRoot,
+            "--start-menu-programs-root", $setupStartMenuProgramsRoot
+        ) `
+        -Wait `
+        -PassThru
+    if ($setupRefreshProcess.ExitCode -ne 0) {
+        throw "Safe File Undo Setup.exe refresh install failed with exit code $($setupRefreshProcess.ExitCode)."
+    }
+
+    try {
+        $setupTray.Refresh()
+        if (-not $setupTray.HasExited) {
+            throw "Safe File Undo Setup.exe refresh install did not stop the previous tray process."
+        }
+    }
+    catch [System.InvalidOperationException] {
+    }
+
+    if (Test-Path -LiteralPath $setupStaleFile) {
+        throw "Safe File Undo Setup.exe refresh install left stale installed content behind: $setupStaleFile"
+    }
+
+    if (-not (Test-Path -LiteralPath $setupInstalledExe)) {
+        throw "Safe File Undo Setup.exe refresh install did not leave the broker executable installed at $setupInstallRoot"
     }
 
     Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $setupInstalledExe --ui --self-test-explorer-ctrl-z-ui }

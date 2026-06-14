@@ -122,7 +122,31 @@ static async Task<int> RunSetupAsync(SetupOptions options, ISetupProgress progre
         progress.Report(45, "Installing Safe File Undo...");
         int exitCode = await RunPowerShellAsync(installArguments, line =>
         {
-            if (line.Contains("Safe File Undo tray started.", StringComparison.OrdinalIgnoreCase))
+            if (line.Contains("Stopping old Safe File Undo", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(50, "Stopping old Safe File Undo...");
+            }
+            else if (line.Contains("Refreshing Safe File Undo registrations", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(55, "Refreshing old install...");
+            }
+            else if (line.Contains("Copying new Safe File Undo files", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(62, "Copying new files...");
+            }
+            else if (line.Contains("Removing old Safe File Undo files", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(70, "Removing old files...");
+            }
+            else if (line.Contains("Old Safe File Undo files are locked", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(72, "Moving locked old files aside...");
+            }
+            else if (line.Contains("Activating refreshed Safe File Undo install", StringComparison.OrdinalIgnoreCase))
+            {
+                progress.Report(78, "Activating refreshed install...");
+            }
+            else if (line.Contains("Safe File Undo tray started.", StringComparison.OrdinalIgnoreCase))
             {
                 progress.Report(85, "Starting Safe File Undo tray...");
             }
@@ -173,20 +197,31 @@ static async Task<int> RunPowerShellAsync(IReadOnlyList<string> arguments, Actio
 
     startInfo.AddArguments(arguments);
     using Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start PowerShell.");
-    Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
-    Task<string> errorTask = process.StandardError.ReadToEndAsync();
+    var error = new System.Text.StringBuilder();
+    process.OutputDataReceived += (_, eventArgs) =>
+    {
+        if (!string.IsNullOrWhiteSpace(eventArgs.Data))
+        {
+            onOutput(eventArgs.Data);
+        }
+    };
+    process.ErrorDataReceived += (_, eventArgs) =>
+    {
+        if (!string.IsNullOrWhiteSpace(eventArgs.Data))
+        {
+            error.AppendLine(eventArgs.Data);
+        }
+    };
+
+    process.BeginOutputReadLine();
+    process.BeginErrorReadLine();
     await process.WaitForExitAsync();
+    process.WaitForExit();
 
-    string output = await outputTask;
-    foreach (string line in output.Split([Environment.NewLine], StringSplitOptions.RemoveEmptyEntries))
+    string errorText = error.ToString();
+    if (!string.IsNullOrWhiteSpace(errorText))
     {
-        onOutput(line);
-    }
-
-    string error = await errorTask;
-    if (!string.IsNullOrWhiteSpace(error))
-    {
-        throw new InvalidOperationException(error.Trim());
+        throw new InvalidOperationException(errorText.Trim());
     }
 
     return process.ExitCode;

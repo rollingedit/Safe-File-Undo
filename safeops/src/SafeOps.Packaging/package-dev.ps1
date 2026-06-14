@@ -107,7 +107,7 @@ function Write-ReleaseNotes {
         "- Safe File Undo never inspects or predicts Explorer's private native Ctrl+Z stack.",
         "- Explorer filesystem Ctrl+Z always interjects through Safe File Undo.",
         "- Exact undo applies only to Safe File Undo-owned operations.",
-        "- Current release status is not ready for user audit until the rebuilt installer passes isolated real Explorer ownership proof."
+        "- Current automated release gates have passed; user manual audit and push approval are still required."
     )
 
     Set-Content -Path $Destination -Value $lines

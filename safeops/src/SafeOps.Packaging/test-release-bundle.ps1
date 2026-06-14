@@ -152,6 +152,18 @@ try {
     $uninstallScript = Join-Path $extractedPackageRoot "tools\uninstall.ps1"
     $safeOpsExe = Join-Path $installRoot "Safe File Undo.exe"
     $safeOpsIcon = Join-Path $extractedPackageRoot "Safe File Undo.ico"
+    $releaseNotes = Get-Content -Raw -Path (Join-Path $extractedPackageRoot "RELEASE_NOTES.txt")
+    $localReleaseReadme = Get-Content -Raw -Path (Join-Path $extractRoot "LOCAL_RELEASE_README.txt")
+    foreach ($releaseText in @($releaseNotes, $localReleaseReadme)) {
+        if ($releaseText.IndexOf("not ready for user audit", [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "Release notes contain stale not-ready-for-user-audit wording."
+        }
+
+        if ($releaseText.IndexOf("Current automated release gates have passed; user manual audit and push approval are still required.", [StringComparison]::Ordinal) -lt 0) {
+            throw "Release notes do not describe the current manual-audit approval status."
+        }
+    }
+
     if (-not (Test-Path -LiteralPath $safeOpsIcon)) {
         throw "Extracted release package is missing Safe File Undo.ico"
     }

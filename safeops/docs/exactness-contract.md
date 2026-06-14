@@ -30,4 +30,4 @@ Seeded transactions are not enough. A valid acceptance test starts with ordinary
 
 ## Current Status
 
-Live Sandbox ownership proof has passed for the current tracked operation harness, including slow-click rename followed by Explorer Ctrl+Z. Final release still requires a full readiness audit against installer UX, public docs, and the complete product contract before any artifact is called ready.
+Live Sandbox ownership proof has passed for the tracked operation harness, including slow-click rename followed by Explorer Ctrl+Z. The harness now has a stricter Ctrl+Z dialog contract assertion that must pass in the next live proof before final manual-audit readiness is claimed. Final release still requires user manual audit and push approval.

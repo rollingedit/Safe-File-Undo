@@ -1,6 +1,6 @@
 # Native Explorer Operation Ownership
 
-Current status: live Sandbox ownership proof passed after the slow-click rename and Ctrl+Z proof fix. Final release still requires a full readiness audit against the installer and UX contract.
+Current status: live Sandbox ownership proof passed after the slow-click rename and Ctrl+Z proof fix. The live harness now includes a stricter Ctrl+Z dialog contract assertion that must pass in the next live proof before final manual-audit readiness is claimed.
 
 Safe File Undo must own ordinary File Explorer operations before they mutate files. It cannot depend on seeded transactions, Explorer's private native undo stack, or after-the-fact reconstruction.
 

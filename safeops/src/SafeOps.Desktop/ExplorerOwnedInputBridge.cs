@@ -33,6 +33,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private const ushort VirtualKeyDelete = 0x2E;
     private const ushort VirtualKeyF2 = 0x71;
     private const ushort VirtualKeyReturn = 0x0D;
+    private const ushort VirtualKeyEscape = 0x1B;
     private const ushort VirtualKeyShift = 0x10;
     private const uint ModControl = 0x0002;
     private const uint ModNoRepeat = 0x4000;
@@ -50,6 +51,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private DragCandidate? _dragCandidate;
     private SlowClickCandidate? _slowClickCandidate;
     private string? _lastSingleSelectionPath;
+    private string? _pendingRenamePath;
     private int _busy;
     private bool _disposed;
 
@@ -139,7 +141,15 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         int virtualKey = Marshal.ReadInt32(lParam);
         Trace($"keyboard vk={virtualKey}");
+        if (virtualKey == VirtualKeyEscape && !string.IsNullOrWhiteSpace(_pendingRenamePath))
+        {
+            Trace($"rename cancelled path={_pendingRenamePath}");
+            _pendingRenamePath = null;
+            return CallNextHookEx(_keyboardHook, code, wParam, lParam);
+        }
+
         if (virtualKey == VirtualKeyReturn &&
+            !string.IsNullOrWhiteSpace(_pendingRenamePath) &&
             TryReadFocusedExplorerInlineRename(out string? editedName) &&
             Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
         {
@@ -296,7 +306,8 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         if (message == WmLButtonDown && IsExplorerWindowAtPoint(Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam).Point))
         {
             MOUSEHOOKSTRUCT mouseDown = Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam);
-            if (TryReadFocusedExplorerInlineRename(out string? editedName) &&
+            if (!string.IsNullOrWhiteSpace(_pendingRenamePath) &&
+                TryReadFocusedExplorerInlineRename(out string? editedName) &&
                 Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
             {
                 System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
@@ -910,6 +921,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         _lastSingleSelectionPath = path;
         Trace($"rename cached path={path}");
+        _pendingRenamePath = path;
         return true;
     }
 
@@ -922,9 +934,10 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     private bool TryCommitInlineRename(string editedName)
     {
-        string? path = _lastSingleSelectionPath;
+        string? path = _pendingRenamePath;
         if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
         {
+            _pendingRenamePath = null;
             ShowUnavailable("Safe File Undo blocked Explorer inline rename because the original selected file or folder was unavailable.");
             return false;
         }
@@ -933,16 +946,19 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         if (string.IsNullOrWhiteSpace(newName) ||
             string.Equals(newName, Path.GetFileName(path), StringComparison.Ordinal))
         {
+            _pendingRenamePath = null;
             return true;
         }
 
         BrokerResult result = _workspace.RunBroker(["--safe-rename", path, newName]);
         if (result.ExitCode != 0)
         {
+            _pendingRenamePath = null;
             ShowResult($"Safe File Undo could not rename {ShortPath(path)}.", result);
             return true;
         }
 
+        _pendingRenamePath = null;
         return true;
     }
 
@@ -1076,30 +1092,62 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         info.Size = Marshal.SizeOf<GUITHREADINFO>();
         if (!GetGUIThreadInfo(threadId, ref info) || info.Focus == IntPtr.Zero)
         {
-            return TryReadFocusedAutomationEdit(out editedName);
+            return TryReadFocusedAutomationEdit(explorer, out editedName);
         }
 
         if (!string.Equals(GetWindowClassName(info.Focus), "Edit", StringComparison.Ordinal))
         {
-            return TryReadFocusedAutomationEdit(out editedName);
+            return TryReadFocusedAutomationEdit(explorer, out editedName);
         }
 
         editedName = GetWindowTextValue(info.Focus);
         return !string.IsNullOrWhiteSpace(editedName);
     }
 
-    private static bool TryReadFocusedAutomationEdit(out string editedName)
+    private static bool TryReadFocusedAutomationEdit(IntPtr explorerRoot, out string editedName)
     {
         editedName = string.Empty;
         try
         {
             AutomationElement focused = AutomationElement.FocusedElement;
-            if (focused.Current.ControlType != ControlType.Edit)
+            if (focused.Current.ControlType == ControlType.Edit &&
+                TryReadAutomationEditValue(focused, out editedName))
             {
-                return false;
+                return true;
             }
 
-            if (focused.TryGetCurrentPattern(ValuePattern.Pattern, out object pattern) &&
+            AutomationElement root = AutomationElement.FromHandle(explorerRoot);
+            AutomationElementCollection edits = root.FindAll(
+                TreeScope.Descendants,
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+            foreach (AutomationElement edit in edits)
+            {
+                if (TryReadAutomationEditValue(edit, out editedName))
+                {
+                    Trace($"inline rename automation edit name={edit.Current.Name}");
+                    return true;
+                }
+            }
+        }
+        catch (ElementNotAvailableException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (COMException)
+        {
+        }
+
+        return false;
+    }
+
+    private static bool TryReadAutomationEditValue(AutomationElement edit, out string editedName)
+    {
+        editedName = string.Empty;
+        try
+        {
+            if (edit.TryGetCurrentPattern(ValuePattern.Pattern, out object pattern) &&
                 pattern is ValuePattern valuePattern &&
                 !string.IsNullOrWhiteSpace(valuePattern.Current.Value))
             {
@@ -1107,9 +1155,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 return true;
             }
 
-            if (!string.IsNullOrWhiteSpace(focused.Current.Name))
+            if (!string.IsNullOrWhiteSpace(edit.Current.Name))
             {
-                editedName = focused.Current.Name;
+                editedName = edit.Current.Name;
                 return true;
             }
         }

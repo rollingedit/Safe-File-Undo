@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using SafeOps.Core;
+using SafeOps.FileSystem;
 using SafeOps.Storage;
 
 namespace SafeOps.Desktop;
@@ -84,6 +85,186 @@ public sealed class SafeOpsWorkspace : IDisposable
     public Guid RecordObservedRename(string sourcePath, string destinationPath)
     {
         return RecordObservedMoveLike(OperationType.Rename, "Rename", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+    }
+
+    public Guid RecordObservedDeleteFromPayload(string originalPath, string observedPayloadPath)
+    {
+        string original = Path.GetFullPath(originalPath);
+        string observedPayload = Path.GetFullPath(observedPayloadPath);
+        if (!File.Exists(observedPayload) && !Directory.Exists(observedPayload))
+        {
+            throw new InvalidOperationException("Observed delete requires an existing payload file or folder.");
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid transactionId = Guid.NewGuid();
+        string payloadPath = new PayloadStore(Path.Combine(PayloadRoot, "ObservedDeletes"))
+            .CreatePayloadPath(transactionId, original);
+        Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
+        if (File.Exists(payloadPath) || Directory.Exists(payloadPath))
+        {
+            throw new IOException($"Payload path already exists: {payloadPath}");
+        }
+
+        if (Directory.Exists(observedPayload))
+        {
+            Directory.Move(observedPayload, payloadPath);
+        }
+        else
+        {
+            File.Move(observedPayload, payloadPath);
+        }
+
+        bool isDirectory = Directory.Exists(payloadPath);
+        FileInfo? payloadInfo = isDirectory ? null : new FileInfo(payloadPath);
+        long bytes = GetPathBytes(payloadPath);
+        var transaction = new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.Delete,
+            SafeOps.Core.TransactionStatus.Completed,
+            SafeOps.Core.UndoStatus.Available,
+            $$"""{"text":"Delete {{EscapeJson(original)}}"}""");
+        _transactions.Upsert(transaction);
+        _steps.Add(new TransactionStepRecord(
+            Guid.NewGuid(),
+            transactionId,
+            1,
+            "MoveToPayload",
+            "Completed",
+            original,
+            null,
+            payloadPath));
+        _payloads.Upsert(new PayloadRecord(
+            Guid.NewGuid(),
+            transactionId,
+            payloadPath,
+            bytes,
+            now,
+            now.Add(RetentionSettings.Default.PayloadRetention),
+            false,
+            "Active"));
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            isDirectory ? "Directory" : "File",
+            original,
+            null,
+            original,
+            payloadPath,
+            payloadPath,
+            true,
+            false,
+            bytes,
+            null,
+            null,
+            payloadInfo is null ? null : new DateTimeOffset(payloadInfo.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+        return transactionId;
+    }
+
+    public Guid RecordObservedReplaceFromPayload(string sourcePath, string destinationPath, string observedPayloadPath)
+    {
+        string source = Path.GetFullPath(sourcePath);
+        string destination = Path.GetFullPath(destinationPath);
+        string observedPayload = Path.GetFullPath(observedPayloadPath);
+        if ((!File.Exists(source) && !Directory.Exists(source)) ||
+            (!File.Exists(destination) && !Directory.Exists(destination)) ||
+            (!File.Exists(observedPayload) && !Directory.Exists(observedPayload)))
+        {
+            throw new InvalidOperationException("Observed replace requires existing source, destination, and preserved payload paths.");
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid transactionId = Guid.NewGuid();
+        string payloadPath = new PayloadStore(Path.Combine(PayloadRoot, "ObservedReplaces"))
+            .CreatePayloadPath(transactionId, destination);
+        Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
+        if (File.Exists(payloadPath) || Directory.Exists(payloadPath))
+        {
+            throw new IOException($"Payload path already exists: {payloadPath}");
+        }
+
+        if (Directory.Exists(observedPayload))
+        {
+            Directory.Move(observedPayload, payloadPath);
+        }
+        else
+        {
+            File.Move(observedPayload, payloadPath);
+        }
+
+        bool isDirectory = Directory.Exists(destination);
+        FileInfo? destinationInfo = isDirectory ? null : new FileInfo(destination);
+        long payloadBytes = GetPathBytes(payloadPath);
+        var transaction = new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.Replace,
+            SafeOps.Core.TransactionStatus.Completed,
+            SafeOps.Core.UndoStatus.Available,
+            $$"""{"text":"Replace {{EscapeJson(destination)}} with {{EscapeJson(source)}}"}""");
+        _transactions.Upsert(transaction);
+        _steps.Add(new TransactionStepRecord(
+            Guid.NewGuid(),
+            transactionId,
+            1,
+            "PreserveDestination",
+            "Completed",
+            destination,
+            null,
+            payloadPath));
+        _steps.Add(new TransactionStepRecord(
+            Guid.NewGuid(),
+            transactionId,
+            2,
+            "Replace",
+            "Completed",
+            source,
+            destination,
+            null));
+        _payloads.Upsert(new PayloadRecord(
+            Guid.NewGuid(),
+            transactionId,
+            payloadPath,
+            payloadBytes,
+            now,
+            now.Add(RetentionSettings.Default.PayloadRetention),
+            false,
+            "Active"));
+        _items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            isDirectory ? "Directory" : "File",
+            source,
+            destination,
+            destination,
+            destination,
+            payloadPath,
+            true,
+            true,
+            payloadBytes,
+            destinationInfo?.Length,
+            null,
+            null,
+            destinationInfo is null ? null : new DateTimeOffset(destinationInfo.LastWriteTimeUtc, TimeSpan.Zero),
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+        return transactionId;
     }
 
     private Guid RecordObservedCopyLike(
@@ -221,6 +402,22 @@ public sealed class SafeOpsWorkspace : IDisposable
             "Completed",
             null));
         return transactionId;
+    }
+
+    private static long GetPathBytes(string path)
+    {
+        if (File.Exists(path))
+        {
+            return new FileInfo(path).Length;
+        }
+
+        if (!Directory.Exists(path))
+        {
+            return 0;
+        }
+
+        return Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories)
+            .Sum(file => new FileInfo(file).Length);
     }
 
     public OwnedUndoPreview? FindMostRecentAvailableUndoPreview()

@@ -7,7 +7,9 @@
         ResizeMode="NoResize"
         WindowStartupLocation="Manual"
         Background="{DynamicResource {x:Static SystemColors.ControlBrushKey}}">
-    <Grid Margin="8" KeyboardNavigation.TabNavigation="Cycle">
+    <Grid x:Name="RootGrid"
+          Margin="8"
+          KeyboardNavigation.TabNavigation="Cycle">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />

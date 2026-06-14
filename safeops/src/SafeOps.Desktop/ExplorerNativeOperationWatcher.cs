@@ -10,12 +10,15 @@ namespace SafeOps.Desktop;
 public sealed class ExplorerNativeOperationWatcher : IDisposable
 {
     private const string TracePathEnvironmentVariable = "SAFEOPS_OWNED_INPUT_TRACE";
+    private static readonly TimeSpan ClipboardSnapshotTtl = TimeSpan.FromSeconds(30);
     private readonly SafeOpsWorkspace _workspace;
     private readonly Dispatcher _dispatcher;
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly HashSet<string> _recordedDestinations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PreOverwriteSnapshot> _preOverwriteSnapshots = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _clipboardTimer;
     private ClipboardSnapshot _clipboardSnapshot = ClipboardSnapshot.Empty;
+    private string _lastSnapshotKey = string.Empty;
     private bool _disposed;
 
     public ExplorerNativeOperationWatcher(SafeOpsWorkspace workspace, Dispatcher dispatcher)
@@ -34,6 +37,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                     EnableRaisingEvents = true
                 };
                 watcher.Created += OnCreated;
+                watcher.Changed += OnChanged;
                 watcher.Renamed += OnRenamed;
                 watcher.Deleted += OnDeleted;
                 _watchers.Add(watcher);
@@ -65,6 +69,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         {
             watcher.EnableRaisingEvents = false;
             watcher.Created -= OnCreated;
+            watcher.Changed -= OnChanged;
             watcher.Renamed -= OnRenamed;
             watcher.Deleted -= OnDeleted;
             watcher.Dispose();
@@ -89,6 +94,20 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         });
     }
 
+    private void OnChanged(object sender, FileSystemEventArgs args)
+    {
+        if (_disposed || IsWorkspacePath(args.FullPath))
+        {
+            return;
+        }
+
+        _dispatcher.BeginInvoke(async () =>
+        {
+            await Task.Delay(350).ConfigureAwait(true);
+            TryRecordObservedReplace(args.FullPath);
+        });
+    }
+
     private void OnRenamed(object sender, RenamedEventArgs args)
     {
         if (_disposed || IsWorkspacePath(args.OldFullPath) || IsWorkspacePath(args.FullPath))
@@ -110,7 +129,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
-        Trace($"native delete ignored reason=no-predelete-payload path={args.FullPath}");
+        _dispatcher.BeginInvoke(async () =>
+        {
+            await Task.Delay(750).ConfigureAwait(true);
+            TryRecordObservedDelete(args.FullPath);
+        });
     }
 
     private void TryRecordObservedClipboardOperation(string destinationPath)
@@ -134,7 +157,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
             bool sourceStillExists = File.Exists(source) || Directory.Exists(source);
             Guid transactionId;
-            if (_clipboardSnapshot.Move && !sourceStillExists)
+            if (!sourceStillExists || _clipboardSnapshot.Move)
             {
                 transactionId = _workspace.RecordObservedMove(source, destinationPath);
                 Trace($"native observed move transaction={transactionId:D} source={source} destination={destinationPath}");
@@ -148,6 +171,40 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
         {
             Trace($"native observed clipboard operation unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void TryRecordObservedReplace(string destinationPath)
+    {
+        try
+        {
+            if (_disposed ||
+                IsWorkspacePath(destinationPath) ||
+                (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
+                !_preOverwriteSnapshots.Remove(Path.GetFullPath(destinationPath), out PreOverwriteSnapshot? snapshot))
+            {
+                return;
+            }
+
+            if (!File.Exists(snapshot.SourcePath) && !Directory.Exists(snapshot.SourcePath))
+            {
+                Trace($"native replace ignored reason=missing-source source={snapshot.SourcePath} destination={destinationPath}");
+                TryDeletePath(snapshot.PayloadPath);
+                return;
+            }
+
+            if (!_recordedDestinations.Add(Path.GetFullPath(destinationPath)))
+            {
+                TryDeletePath(snapshot.PayloadPath);
+                return;
+            }
+
+            Guid transactionId = _workspace.RecordObservedReplaceFromPayload(snapshot.SourcePath, destinationPath, snapshot.PayloadPath);
+            Trace($"native observed replace transaction={transactionId:D} source={snapshot.SourcePath} destination={destinationPath} payload={snapshot.PayloadPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        {
+            Trace($"native observed replace unavailable {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -181,15 +238,107 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
     }
 
+    private void TryRecordObservedDelete(string deletedPath)
+    {
+        try
+        {
+            if (_disposed ||
+                IsWorkspacePath(deletedPath) ||
+                !_recordedDestinations.Add(Path.GetFullPath(deletedPath)))
+            {
+                return;
+            }
+
+            RecycleBinPayload? payload = TryFindRecycleBinPayload(deletedPath);
+            if (payload is null)
+            {
+                Trace($"native delete ignored reason=no-recycle-payload path={deletedPath}");
+                return;
+            }
+
+            Guid transactionId = _workspace.RecordObservedDeleteFromPayload(deletedPath, payload.ResourcePath);
+            TryDeleteFile(payload.InfoPath);
+            Trace($"native observed delete transaction={transactionId:D} source={deletedPath} payload={payload.ResourcePath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        {
+            Trace($"native observed delete unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
     private void RefreshClipboardSnapshot()
     {
         try
         {
-            _clipboardSnapshot = ReadClipboardSnapshot();
+            ClipboardSnapshot snapshot = ReadClipboardSnapshot();
+            if (snapshot.Paths.Length > 0 ||
+                DateTimeOffset.UtcNow - _clipboardSnapshot.CapturedAtUtc > ClipboardSnapshotTtl)
+            {
+                _clipboardSnapshot = snapshot;
+                SnapshotOverwriteCandidates(snapshot);
+            }
         }
         catch (Exception ex) when (ex is ExternalException or ThreadStateException or InvalidOperationException)
         {
             Trace($"native clipboard snapshot unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void SnapshotOverwriteCandidates(ClipboardSnapshot snapshot)
+    {
+        if (snapshot.Paths.Length == 0)
+        {
+            return;
+        }
+
+        string snapshotKey = string.Join("|", snapshot.Paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)) + $"|{snapshot.Move}";
+        if (string.Equals(snapshotKey, _lastSnapshotKey, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastSnapshotKey = snapshotKey;
+        foreach (string source in snapshot.Paths)
+        {
+            string itemName = Path.GetFileName(source);
+            if (string.IsNullOrWhiteSpace(itemName))
+            {
+                continue;
+            }
+
+            foreach (string root in GetWatchRoots())
+            {
+                foreach (string candidate in EnumerateCandidateDestinations(root, itemName))
+                {
+                    TrySnapshotOverwriteCandidate(source, candidate);
+                }
+            }
+        }
+    }
+
+    private void TrySnapshotOverwriteCandidate(string sourcePath, string destinationPath)
+    {
+        try
+        {
+            string source = Path.GetFullPath(sourcePath);
+            string destination = Path.GetFullPath(destinationPath);
+            if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase) ||
+                IsWorkspacePath(destination) ||
+                _preOverwriteSnapshots.ContainsKey(destination))
+            {
+                return;
+            }
+
+            string snapshotRoot = Path.Combine(_workspace.Root, "PreOverwriteSnapshots", Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(snapshotRoot);
+            string payloadPath = Path.Combine(snapshotRoot, Path.GetFileName(destination));
+            CopyPath(destination, payloadPath);
+            _preOverwriteSnapshots[destination] = new PreOverwriteSnapshot(source, payloadPath, DateTimeOffset.UtcNow);
+            Trace($"native pre-overwrite snapshot source={source} destination={destination} payload={payloadPath}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Trace($"native pre-overwrite snapshot unavailable {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -202,7 +351,6 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         StringCollection dropList = WpfClipboard.GetFileDropList();
         string[] paths = dropList.Cast<string>()
-            .Where(path => File.Exists(path) || Directory.Exists(path))
             .Select(Path.GetFullPath)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -211,7 +359,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return ClipboardSnapshot.Empty;
         }
 
-        return new ClipboardSnapshot(paths, ReadPreferredDropEffectMove());
+        return new ClipboardSnapshot(paths, ReadPreferredDropEffectMove(), DateTimeOffset.UtcNow);
     }
 
     private static bool ReadPreferredDropEffectMove()
@@ -244,6 +392,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return null;
         }
 
+        if (DateTimeOffset.UtcNow - clipboard.CapturedAtUtc > ClipboardSnapshotTtl)
+        {
+            return null;
+        }
+
         string destinationName = Path.GetFileName(destinationPath);
         foreach (string source in clipboard.Paths)
         {
@@ -257,6 +410,180 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         return null;
+    }
+
+    private static IEnumerable<string> EnumerateCandidateDestinations(string root, string itemName)
+    {
+        string[] entries;
+        try
+        {
+            entries = Directory.EnumerateFileSystemEntries(root, itemName, SearchOption.AllDirectories).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Trace($"native overwrite candidate scan skipped {root}: {ex.GetType().Name} {ex.Message}");
+            yield break;
+        }
+
+        foreach (string entry in entries)
+        {
+            yield return entry;
+        }
+    }
+
+    private static void CopyPath(string source, string destination)
+    {
+        if (Directory.Exists(source))
+        {
+            CopyDirectory(source, destination);
+            return;
+        }
+
+        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+        File.Copy(source, destination, overwrite: false);
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (string directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        {
+            Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, directory)));
+        }
+
+        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: false);
+        }
+    }
+
+    private static RecycleBinPayload? TryFindRecycleBinPayload(string deletedPath)
+    {
+        string fullDeletedPath = Path.GetFullPath(deletedPath);
+        string? pathRoot = Path.GetPathRoot(fullDeletedPath);
+        if (string.IsNullOrWhiteSpace(pathRoot))
+        {
+            return null;
+        }
+
+        string recycleRoot = Path.Combine(pathRoot, "$Recycle.Bin");
+        if (!Directory.Exists(recycleRoot))
+        {
+            return null;
+        }
+
+        DateTime cutoff = DateTime.UtcNow.AddMinutes(-5);
+        foreach (string infoPath in Directory.EnumerateFiles(recycleRoot, "$I*", SearchOption.AllDirectories)
+                     .OrderByDescending(File.GetLastWriteTimeUtc))
+        {
+            try
+            {
+                if (File.GetLastWriteTimeUtc(infoPath) < cutoff)
+                {
+                    break;
+                }
+
+                string? originalPath = TryReadRecycleBinOriginalPath(infoPath);
+                if (!string.Equals(originalPath, fullDeletedPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string fileName = Path.GetFileName(infoPath);
+                if (fileName.Length < 3 || !fileName.StartsWith("$I", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                string resourcePath = Path.Combine(
+                    Path.GetDirectoryName(infoPath)!,
+                    "$R" + fileName[2..]);
+                if (File.Exists(resourcePath) || Directory.Exists(resourcePath))
+                {
+                    return new RecycleBinPayload(infoPath, resourcePath);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                Trace($"native recycle payload probe unavailable {ex.GetType().Name}: {ex.Message}");
+            }
+        }
+
+        return null;
+    }
+
+    private static string? TryReadRecycleBinOriginalPath(string infoPath)
+    {
+        byte[] bytes = File.ReadAllBytes(infoPath);
+        foreach (int offset in new[] { 28, 24 })
+        {
+            string? path = TryReadNullTerminatedUnicode(bytes, offset);
+            if (!string.IsNullOrWhiteSpace(path) && Path.IsPathFullyQualified(path))
+            {
+                return Path.GetFullPath(path);
+            }
+        }
+
+        return null;
+    }
+
+    private static string? TryReadNullTerminatedUnicode(byte[] bytes, int offset)
+    {
+        if (bytes.Length <= offset + 1)
+        {
+            return null;
+        }
+
+        int length = 0;
+        for (int index = offset; index + 1 < bytes.Length; index += 2)
+        {
+            if (bytes[index] == 0 && bytes[index + 1] == 0)
+            {
+                break;
+            }
+
+            length += 2;
+        }
+
+        if (length == 0)
+        {
+            return null;
+        }
+
+        return System.Text.Encoding.Unicode.GetString(bytes, offset, length);
+    }
+
+    private static void TryDeleteFile(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Trace($"native recycle info cleanup skipped {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private static void TryDeletePath(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            else if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Trace($"native payload cleanup skipped {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private bool IsWorkspacePath(string path)
@@ -333,8 +660,12 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
     }
 
-    private sealed record ClipboardSnapshot(string[] Paths, bool Move)
+    private sealed record ClipboardSnapshot(string[] Paths, bool Move, DateTimeOffset CapturedAtUtc)
     {
-        public static ClipboardSnapshot Empty { get; } = new([], false);
+        public static ClipboardSnapshot Empty { get; } = new([], false, DateTimeOffset.MinValue);
     }
+
+    private sealed record RecycleBinPayload(string InfoPath, string ResourcePath);
+
+    private sealed record PreOverwriteSnapshot(string SourcePath, string PayloadPath, DateTimeOffset CapturedAtUtc);
 }

@@ -298,9 +298,12 @@ function Assert-InstalledTrayTracksNativeExplorerOperationsWithoutAsyncSwallow {
         throw "Installed Safe File Undo tray must not contain an owned-input hook switch."
     }
 
-    if ($tray.IndexOf("bool enableNativeOperationWatcher = false", [StringComparison]::Ordinal) -lt 0 -or
-        $watcher.IndexOf("FileSystemWatcher", [StringComparison]::Ordinal) -lt 0) {
-        throw "Installed Safe File Undo tray must not enable the passive filesystem watcher by default until duplicate shell-owned records are prevented."
+    if ($watcher.IndexOf("FileSystemWatcher", [StringComparison]::Ordinal) -lt 0) {
+        throw "Safe File Undo native operation watcher must observe Explorer filesystem operations without owning normal input."
+    }
+
+    if ($tray.IndexOf("enableNativeOperationWatcher: true", [StringComparison]::Ordinal) -lt 0) {
+        throw "Installed Safe File Undo tray must enable the non-swallowing native operation watcher so real Explorer operations create Ctrl+Z ledger entries."
     }
 
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot "safeops\src\SafeOps.Desktop") -Recurse -File -ErrorAction SilentlyContinue |

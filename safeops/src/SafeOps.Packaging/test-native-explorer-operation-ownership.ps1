@@ -45,7 +45,9 @@ $requiredProofs = [ordered]@{
     "keyboard delete" = "Proving Explorer Delete ownership."
     "keyboard rename" = "Proving Explorer F2 rename ownership."
     "slow click rename" = "Proving Explorer slow-click inline rename ownership."
-    "ctrl z prompt" = "Proving Explorer Ctrl+Z prompt after normal owned Explorer operations."
+    "early ctrl z copy prompt" = "real Explorer Ctrl+C/Ctrl+V copy"
+    "early ctrl z approve" = "Proving Explorer Ctrl+Z Approve after"
+    "final ctrl z prompt" = "normal owned Explorer operations"
 }
 
 foreach ($proof in $requiredProofs.GetEnumerator()) {

@@ -398,71 +398,173 @@ function Assert-NoAutomaticSafeOpsWindow {
     }
 }
 
+function Assert-ClipboardContainsPath {
+    param(
+        [string]$ExpectedPath,
+        [string]$Context,
+        [int]$TimeoutSeconds = 8
+    )
+
+    $expectedFullPath = [System.IO.Path]::GetFullPath($ExpectedPath)
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastPaths = @()
+    while ((Get-Date) -lt $deadline) {
+        try {
+            if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) {
+                $dropList = [System.Windows.Forms.Clipboard]::GetFileDropList()
+                $lastPaths = @($dropList | ForEach-Object { [System.IO.Path]::GetFullPath([string]$_) })
+                if ($lastPaths | Where-Object { $_.Equals($expectedFullPath, [System.StringComparison]::OrdinalIgnoreCase) }) {
+                    Write-LiveLog "$Context placed expected file on clipboard: $expectedFullPath"
+                    return
+                }
+            }
+        }
+        catch {
+            Write-LiveLog "$Context clipboard check skipped transient failure: $($_.Exception.Message)"
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    throw "$Context did not place expected file on clipboard. Expected: $expectedFullPath Last clipboard paths: $($lastPaths -join ', ')"
+}
+
+function Invoke-ExplorerContextMenuCommandAndVerifyClipboard {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$CommandName,
+        [string]$ItemName,
+        [string]$ExpectedClipboardPath
+    )
+
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        if ($attempt -eq 1) {
+            Invoke-ExplorerContextMenuCommand -ExplorerWindow $ExplorerWindow -CommandName $CommandName -ItemName $ItemName
+        }
+        else {
+            Invoke-ExplorerContextMenuKeyboardCommand -ExplorerWindow $ExplorerWindow -CommandName $CommandName
+        }
+
+        try {
+            Assert-ClipboardContainsPath -ExpectedPath $ExpectedClipboardPath -Context "Explorer context-menu $CommandName"
+            return
+        }
+        catch {
+            $lastError = $_
+            Write-LiveLog "Explorer context-menu $CommandName attempt $attempt did not update clipboard: $($_.Exception.Message)"
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    throw $lastError
+}
+
+function Invoke-ExplorerKeyboardClipboardCommandAndVerify {
+    param(
+        [string]$Path,
+        [string]$CommandName
+    )
+
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 2; $attempt++) {
+        Focus-ExplorerSelection -Path $Path | Out-Null
+        if ($CommandName -eq "Copy") {
+            [SafeOpsOwnedInputNative]::SendCtrlC()
+        }
+        elseif ($CommandName -eq "Cut") {
+            [SafeOpsOwnedInputNative]::SendCtrlX()
+        }
+        else {
+            throw "Unsupported Explorer keyboard clipboard command: $CommandName"
+        }
+
+        try {
+            Assert-ClipboardContainsPath -ExpectedPath $Path -Context "Explorer Ctrl+$($CommandName[0])"
+            return
+        }
+        catch {
+            $lastError = $_
+            Write-LiveLog "Explorer Ctrl+$($CommandName[0]) attempt $attempt did not update clipboard: $($_.Exception.Message)"
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    throw $lastError
+}
+
+function Invoke-ExplorerContextMenuKeyboardCommand {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$CommandName
+    )
+
+    $accelerator = switch ($CommandName) {
+        "Copy" { "c" }
+        "Cut" { "t" }
+        "Rename" { "m" }
+        default { throw "No context-menu keyboard accelerator is defined for $CommandName." }
+    }
+
+    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+    Start-Sleep -Milliseconds 250
+    [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($ExplorerWindow)
+    Start-Sleep -Milliseconds 250
+    Write-LiveLog "Opening Explorer context menu by keyboard for '$CommandName'."
+    [System.Windows.Forms.SendKeys]::SendWait("+{F10}")
+    Start-Sleep -Milliseconds 500
+    [System.Windows.Forms.SendKeys]::SendWait($accelerator)
+}
+
+function Get-AutomationValueText {
+    param([System.Windows.Automation.AutomationElement]$Element)
+
+    if ($Element -eq $null) {
+        return ""
+    }
+
+    $patternObject = $null
+    if ($Element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$patternObject)) {
+        $pattern = [System.Windows.Automation.ValuePattern]$patternObject
+        return [string]$pattern.Current.Value
+    }
+
+    return [string]$Element.Current.Name
+}
+
+function Wait-ForFocusedInlineRenameEdit {
+    param(
+        [string]$ExpectedCurrentName = "",
+        [int]$TimeoutSeconds = 4
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused -ne $null -and
+            $focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) {
+            $focusedText = Get-AutomationValueText -Element $focused
+            Write-LiveLog "Focused inline rename candidate name='$($focused.Current.Name)' value='$focusedText' rect='$($focused.Current.BoundingRectangle)' hasKeyboardFocus='$($focused.Current.HasKeyboardFocus)'"
+            if ([string]::IsNullOrWhiteSpace($ExpectedCurrentName) -or
+                $focusedText -eq $ExpectedCurrentName -or
+                $focusedText -eq [System.IO.Path]::GetFileNameWithoutExtension($ExpectedCurrentName)) {
+                return $focused
+            }
+        }
+
+        Start-Sleep -Milliseconds 100
+    }
+
+    return $null
+}
+
 function Rename-ExplorerInlineSelection {
     param(
         [string]$NewName,
         [string]$ExpectedCurrentName = ""
     )
 
-    $deadline = (Get-Date).AddSeconds(8)
-    $editElement = $null
-    while ((Get-Date) -lt $deadline) {
-        $editCandidates = [System.Collections.Generic.List[System.Windows.Automation.AutomationElement]]::new()
-        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
-        if ($focused -ne $null -and
-            $focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) {
-            $editCandidates.Add($focused)
-        }
-
-        $foreground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
-        if ($foreground -ne [IntPtr]::Zero) {
-            $foregroundElement = [System.Windows.Automation.AutomationElement]::FromHandle($foreground)
-            if ($foregroundElement -ne $null) {
-                $condition = [System.Windows.Automation.PropertyCondition]::new(
-                    [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-                    [System.Windows.Automation.ControlType]::Edit)
-                $foundEdits = $foregroundElement.FindAll(
-                    [System.Windows.Automation.TreeScope]::Descendants,
-                    $condition)
-                foreach ($editCandidate in $foundEdits) {
-                    $editCandidates.Add($editCandidate)
-                }
-            }
-        }
-
-        foreach ($candidate in $editCandidates) {
-            $candidateText = ""
-            $candidatePatternObject = $null
-            if ($candidate.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$candidatePatternObject)) {
-                $candidatePattern = [System.Windows.Automation.ValuePattern]$candidatePatternObject
-                $candidateText = $candidatePattern.Current.Value
-            }
-            if ([string]::IsNullOrWhiteSpace($candidateText)) {
-                $candidateText = $candidate.Current.Name
-            }
-
-            Write-LiveLog "Inline rename candidate type='$($candidate.Current.ControlType.ProgrammaticName)' name='$($candidate.Current.Name)' value='$candidateText' rect='$($candidate.Current.BoundingRectangle)' offscreen='$($candidate.Current.IsOffscreen)'"
-
-            if ([string]::IsNullOrWhiteSpace($ExpectedCurrentName) -or
-                $candidateText -eq $ExpectedCurrentName -or
-                $candidateText -eq [System.IO.Path]::GetFileNameWithoutExtension($ExpectedCurrentName)) {
-                $editElement = $candidate
-                break
-            }
-
-            if ($editElement -eq $null -and
-                -not [string]::IsNullOrWhiteSpace($candidateText) -and
-                $candidateText -ne "Name") {
-                $editElement = $candidate
-            }
-        }
-
-        if ($editElement -ne $null) {
-            break
-        }
-
-        Start-Sleep -Milliseconds 100
-    }
+    $editElement = Wait-ForFocusedInlineRenameEdit -ExpectedCurrentName $ExpectedCurrentName -TimeoutSeconds 8
 
     if ($editElement -eq $null) {
         throw "Explorer inline rename edit did not become focused before typing the new name."
@@ -477,28 +579,29 @@ function Rename-ExplorerInlineSelection {
         Write-LiveLog "Inline rename SetFocus failed: $($_.Exception.Message)"
     }
 
-    $setByAutomation = $false
     $valuePatternObject = $null
+    $targetNewName = $NewName
     if ($editElement.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$valuePatternObject)) {
         $valuePattern = [System.Windows.Automation.ValuePattern]$valuePatternObject
-        Write-LiveLog "Inline rename selected edit value-before='$($valuePattern.Current.Value)' readOnly='$($valuePattern.Current.IsReadOnly)'"
-        if (-not $valuePattern.Current.IsReadOnly) {
-            $valuePattern.SetValue($NewName)
-            Start-Sleep -Milliseconds 150
-            Write-LiveLog "Inline rename selected edit value-after-set='$($valuePattern.Current.Value)'"
-            $setByAutomation = ($valuePattern.Current.Value -eq $NewName)
+        $valueBefore = $valuePattern.Current.Value
+        $newNameStem = [System.IO.Path]::GetFileNameWithoutExtension($NewName)
+        if (-not [string]::IsNullOrWhiteSpace($newNameStem) -and
+            -not [string]::IsNullOrWhiteSpace([System.IO.Path]::GetExtension($NewName)) -and
+            -not [string]::IsNullOrWhiteSpace($valueBefore) -and
+            [string]::IsNullOrWhiteSpace([System.IO.Path]::GetExtension($valueBefore))) {
+            $targetNewName = $newNameStem
         }
+
+        Write-LiveLog "Inline rename selected edit value-before='$valueBefore' target='$targetNewName' readOnly='$($valuePattern.Current.IsReadOnly)'"
     }
 
-    if (-not $setByAutomation) {
-        Write-LiveLog "Inline rename falling back to keyboard text replacement."
-        Click-ElementCenter -Element $editElement
-        Start-Sleep -Milliseconds 150
-        [System.Windows.Forms.SendKeys]::SendWait("^a")
-        Start-Sleep -Milliseconds 150
-        [System.Windows.Forms.SendKeys]::SendWait($NewName)
-        Start-Sleep -Milliseconds 150
-    }
+    Write-LiveLog "Inline rename replacing text through focused keyboard input."
+    Click-ElementCenter -Element $editElement
+    Start-Sleep -Milliseconds 250
+    [System.Windows.Forms.SendKeys]::SendWait("^a")
+    Start-Sleep -Milliseconds 150
+    [System.Windows.Forms.SendKeys]::SendWait($targetNewName)
+    Start-Sleep -Milliseconds 250
 
     $verified = $false
     $verifyDeadline = (Get-Date).AddSeconds(4)
@@ -512,8 +615,8 @@ function Rename-ExplorerInlineSelection {
         $currentPatternObject = $null
         if ($current.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$currentPatternObject)) {
             $currentPattern = [System.Windows.Automation.ValuePattern]$currentPatternObject
-            Write-LiveLog "Inline rename verify value='$($currentPattern.Current.Value)' expected='$NewName'"
-            if ($currentPattern.Current.Value -eq $NewName) {
+            Write-LiveLog "Inline rename verify value='$($currentPattern.Current.Value)' expected='$targetNewName'"
+            if ($currentPattern.Current.Value -eq $targetNewName) {
                 $verified = $true
                 break
             }
@@ -523,7 +626,7 @@ function Rename-ExplorerInlineSelection {
     }
 
     if (-not $verified) {
-        throw "Explorer inline rename edit did not contain expected value '$NewName' before Enter."
+        throw "Explorer inline rename edit did not contain expected value '$targetNewName' before Enter."
     }
 
     [SafeOpsOwnedInputNative]::SendEnter()
@@ -594,13 +697,58 @@ function Get-DialogButtonNames {
     return $values
 }
 
+function Invoke-NativeExplorerReplaceIfPrompted {
+    param(
+        [string]$Context,
+        [int]$TimeoutSeconds = 8
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        foreach ($title in @("Replace or Skip Files", "1 Interrupted Action")) {
+            $dialog = Wait-ForNamedWindow -Name $title -TimeoutSeconds 1
+            if ($dialog -eq $null) {
+                continue
+            }
+
+            $dialogName = $dialog.Current.Name
+            if ($dialogName -match '^[2-9]\d* Interrupted Actions$') {
+                throw "$Context opened duplicate native Explorer interrupted actions: '$dialogName'."
+            }
+
+            $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Button)
+            $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+            foreach ($button in $buttons) {
+                $name = ($button.Current.Name -replace '&', '').Trim()
+                if ($name -eq "Replace the file in the destination") {
+                    Write-LiveLog "$Context accepted native Explorer overwrite prompt."
+                    $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                    $pattern.Invoke()
+                    Start-Sleep -Milliseconds 500
+                    return $true
+                }
+            }
+
+            throw "$Context opened native Explorer overwrite prompt but the Replace option was not found. Buttons: $((Get-DialogButtonNames -Dialog $dialog) -join ', ')"
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    Write-LiveLog "$Context did not show a native Explorer overwrite prompt within ${TimeoutSeconds}s."
+    return $false
+}
+
 function Assert-CtrlZDialogContract {
     param(
         [System.Windows.Automation.AutomationElement]$Dialog,
         [string]$ExpectedTitle,
         [string]$ExpectedAction,
         [string]$ExpectedItem,
-        [string]$ForbiddenFullPath
+        [string]$ForbiddenFullPath,
+        [IntPtr]$ExpectedOwnerWindow = [IntPtr]::Zero
     )
 
     $dialogText = Get-DialogText -Dialog $Dialog
@@ -638,6 +786,37 @@ function Assert-CtrlZDialogContract {
     $rect = $Dialog.Current.BoundingRectangle
     if (-not $rect.IsEmpty -and $rect.Width -gt 360) {
         throw "Safe File Undo Ctrl+Z dialog is too wide for the compact prompt contract. Width: $($rect.Width). Dialog text: $dialogText"
+    }
+
+    if ($ExpectedOwnerWindow -ne [IntPtr]::Zero) {
+        Assert-DialogCenteredOverWindow -Dialog $Dialog -OwnerWindow $ExpectedOwnerWindow
+    }
+}
+
+function Assert-DialogCenteredOverWindow {
+    param(
+        [System.Windows.Automation.AutomationElement]$Dialog,
+        [IntPtr]$OwnerWindow
+    )
+
+    $ownerRect = [SafeOpsOwnedInputNative+RECT]::new()
+    if (-not [SafeOpsOwnedInputNative]::GetWindowRect($OwnerWindow, [ref]$ownerRect)) {
+        throw "Could not read owner Explorer window bounds for Ctrl+Z dialog centering."
+    }
+
+    $dialogRect = $Dialog.Current.BoundingRectangle
+    if ($dialogRect.IsEmpty) {
+        throw "Could not read Ctrl+Z dialog bounds for centering proof."
+    }
+
+    $ownerCenterX = $ownerRect.Left + (($ownerRect.Right - $ownerRect.Left) / 2)
+    $ownerCenterY = $ownerRect.Top + (($ownerRect.Bottom - $ownerRect.Top) / 2)
+    $dialogCenterX = $dialogRect.Left + ($dialogRect.Width / 2)
+    $dialogCenterY = $dialogRect.Top + ($dialogRect.Height / 2)
+    $deltaX = [Math]::Abs($ownerCenterX - $dialogCenterX)
+    $deltaY = [Math]::Abs($ownerCenterY - $dialogCenterY)
+    if ($deltaX -gt 80 -or $deltaY -gt 80) {
+        throw "Safe File Undo Ctrl+Z dialog is not centered over the active Explorer window. Delta: ${deltaX}x${deltaY}; dialog='$dialogRect'; owner=$($ownerRect.Left),$($ownerRect.Top),$($ownerRect.Right),$($ownerRect.Bottom)."
     }
 }
 
@@ -689,6 +868,146 @@ function Invoke-CtrlZReject {
     }
 
     throw "Safe File Undo Ctrl+Z dialog did not contain a Reject button."
+}
+
+function Invoke-CtrlZApprove {
+    param([System.Windows.Automation.AutomationElement]$Dialog)
+
+    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Button)
+    $buttons = $Dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+    foreach ($button in $buttons) {
+        if ($button.Current.Name -eq "Approve Safe File Undo Ctrl+Z undo" -or $button.Current.Name -eq "Approve") {
+            $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+            $pattern.Invoke()
+            return
+        }
+    }
+
+    throw "Safe File Undo Ctrl+Z dialog did not contain an Approve button."
+}
+
+function Assert-CtrlZRejectProof {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string]$ExpectedExistingPath,
+        [string]$ExpectedAbsentPath = "",
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath,
+        [string]$ScreenshotName
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Z prompt after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    if (-not (Test-Path -LiteralPath $ExpectedExistingPath)) {
+        throw "Ctrl+Z precondition failed for $Context before pressing Ctrl+Z: expected path to exist: $ExpectedExistingPath"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedAbsentPath) -and (Test-Path -LiteralPath $ExpectedAbsentPath)) {
+        throw "Ctrl+Z precondition failed for $Context before pressing Ctrl+Z: expected path to be absent: $ExpectedAbsentPath"
+    }
+
+    [SafeOpsOwnedInputNative]::SendCtrlZ()
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($ctrlZDialog -eq $null) {
+        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after $Context."
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedExistingPath)) {
+        throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context. Missing expected path: $ExpectedExistingPath"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedAbsentPath) -and (Test-Path -LiteralPath $ExpectedAbsentPath)) {
+        throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context. Unexpected path appeared: $ExpectedAbsentPath"
+    }
+
+    $ctrlZScreenshotPath = Join-Path $testRoot $ScreenshotName
+    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
+    Write-LiveLog "Captured Ctrl+Z prompt screenshot: $ctrlZScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $ctrlZDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZReject -Dialog $ctrlZDialog
+    Start-Sleep -Milliseconds 500
+
+    if (-not (Test-Path -LiteralPath $ExpectedExistingPath)) {
+        throw "Reject changed files after Safe File Undo Ctrl+Z prompt for $Context. Missing expected path: $ExpectedExistingPath"
+    }
+
+    if (-not [string]::IsNullOrWhiteSpace($ExpectedAbsentPath) -and (Test-Path -LiteralPath $ExpectedAbsentPath)) {
+        throw "Reject changed files after Safe File Undo Ctrl+Z prompt for $Context. Unexpected path appeared: $ExpectedAbsentPath"
+    }
+}
+
+function Assert-CtrlZApproveProof {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string]$ExpectedExistingPath,
+        [string]$ExpectedSourcePath,
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath,
+        [string]$ScreenshotName
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Z Approve after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    if (-not (Test-Path -LiteralPath $ExpectedExistingPath)) {
+        throw "Ctrl+Z approve precondition failed for ${Context}: expected copied path to exist: $ExpectedExistingPath"
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedSourcePath)) {
+        throw "Ctrl+Z approve precondition failed for ${Context}: expected source path to exist: $ExpectedSourcePath"
+    }
+
+    [SafeOpsOwnedInputNative]::SendCtrlZ()
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($ctrlZDialog -eq $null) {
+        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog for Approve after $Context."
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedExistingPath) -or -not (Test-Path -LiteralPath $ExpectedSourcePath)) {
+        throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context."
+    }
+
+    $ctrlZScreenshotPath = Join-Path $testRoot $ScreenshotName
+    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
+    Write-LiveLog "Captured Ctrl+Z approve prompt screenshot: $ctrlZScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $ctrlZDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZApprove -Dialog $ctrlZDialog
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $ExpectedExistingPath)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (Test-Path -LiteralPath $ExpectedExistingPath) {
+        throw "Approve did not run the exact Safe File Undo undo for $Context. Copied path still exists: $ExpectedExistingPath"
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedSourcePath)) {
+        throw "Approve removed the source path for $Context. Source must remain: $ExpectedSourcePath"
+    }
 }
 
 function Click-ElementCenter {
@@ -866,6 +1185,7 @@ function Find-DescendantByName {
 function Wait-ForMenuItem {
     param(
         [string]$Name,
+        [System.Windows.Automation.AutomationElement]$ExcludedRoot = $null,
         [int]$TimeoutSeconds = 10
     )
 
@@ -890,7 +1210,7 @@ function Wait-ForMenuItem {
 
         foreach ($item in $items) {
             $normalized = ($item.Current.Name -replace '&', '').Trim()
-            if ($normalized -eq $Name) {
+            if ($normalized -eq $Name -and -not (Test-IsAutomationDescendant -Element $item -Root $ExcludedRoot)) {
                 return $item
             }
         }
@@ -899,6 +1219,34 @@ function Wait-ForMenuItem {
     }
 
     return $null
+}
+
+function Test-IsAutomationDescendant {
+    param(
+        [System.Windows.Automation.AutomationElement]$Element,
+        [System.Windows.Automation.AutomationElement]$Root
+    )
+
+    if ($Element -eq $null -or $Root -eq $null) {
+        return $false
+    }
+
+    $walker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+    $current = $Element
+    for ($depth = 0; $current -ne $null -and $depth -lt 24; $depth++) {
+        if ([System.Windows.Automation.Automation]::Compare($current, $Root)) {
+            return $true
+        }
+
+        try {
+            $current = $walker.GetParent($current)
+        }
+        catch {
+            return $false
+        }
+    }
+
+    return $false
 }
 
 function Invoke-ExplorerContextMenuCommand {
@@ -931,11 +1279,12 @@ function Invoke-ExplorerContextMenuCommand {
     }
 
     Click-ElementCenter -Element $target -RightClick
-    $menuItem = Wait-ForMenuItem -Name $CommandName
+    $menuItem = Wait-ForMenuItem -Name $CommandName -ExcludedRoot $windowElement
     if ($menuItem -eq $null) {
         throw "Could not find Explorer context menu item '$CommandName'."
     }
 
+    Write-LiveLog "Clicking Explorer context menu '$CommandName' name='$($menuItem.Current.Name)' type='$($menuItem.Current.ControlType.ProgrammaticName)'"
     Click-ElementCenter -Element $menuItem
 }
 
@@ -1050,6 +1399,68 @@ function Focus-ExplorerSelection {
     Assert-ForegroundExplorerWindow -Window $window -Context "Focus selection $Path"
     Start-Sleep -Milliseconds 750
     return $window
+}
+
+function Select-ExplorerItemInWindow {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$ItemName
+    )
+
+    $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($ExplorerWindow)
+    if ($windowElement -eq $null) {
+        throw "Could not read Explorer automation window $ExplorerWindow"
+    }
+
+    $target = Find-DescendantByName -Root $windowElement -Name $ItemName
+    if ($target -eq $null) {
+        $nameWithoutExtension = [System.IO.Path]::GetFileNameWithoutExtension($ItemName)
+        if (-not [string]::IsNullOrWhiteSpace($nameWithoutExtension) -and $nameWithoutExtension -ne $ItemName) {
+            $target = Find-DescendantByName -Root $windowElement -Name $nameWithoutExtension
+        }
+    }
+
+    if ($target -eq $null) {
+        throw "Could not find Explorer item '$ItemName' in focused window $ExplorerWindow."
+    }
+
+    Click-ElementCenter -Element $target
+    Start-Sleep -Milliseconds 250
+    Write-LiveLog "Selected Explorer item '$ItemName' for keyboard action."
+}
+
+function Invoke-ExplorerKeyboardDeleteAndVerify {
+    param(
+        [string]$Path,
+        [string]$Context
+    )
+
+    $lastWindow = [IntPtr]::Zero
+    $itemName = Split-Path -Leaf $Path
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $lastWindow = Focus-ExplorerSelection -Path $Path
+        Assert-ForegroundExplorerWindow -Window $lastWindow -Context "$Context attempt $attempt"
+        Select-ExplorerItemInWindow -ExplorerWindow $lastWindow -ItemName $itemName
+        Write-LiveLog "$Context sending Delete attempt $attempt."
+        if ($attempt -eq 1) {
+            [SafeOpsOwnedInputNative]::SendDelete()
+        }
+        else {
+            [System.Windows.Forms.SendKeys]::SendWait("{DEL}")
+        }
+
+        Assert-NoAutomaticSafeOpsWindow -Context $Context
+        $deadline = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $Path)) {
+            Start-Sleep -Milliseconds 250
+        }
+
+        if (-not (Test-Path -LiteralPath $Path)) {
+            return
+        }
+    }
+
+    throw "$Context did not remove $Path"
 }
 
 function Focus-ExplorerFolder {
@@ -1224,6 +1635,8 @@ $dragSourceRoot = Join-Path $testRoot "DragSource"
 $dragDestinationRoot = Join-Path $testRoot "DragDestination"
 $copySource = Join-Path $sourceRoot "copy-source.txt"
 $copyDestination = Join-Path $destinationRoot "copy-source.txt"
+$approveCopySource = Join-Path $sourceRoot "approve-copy-source.txt"
+$approveCopyDestination = Join-Path $destinationRoot "approve-copy-source.txt"
 $overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
 $overwriteDestination = Join-Path $destinationRoot "overwrite-source.txt"
 $contextSource = Join-Path $sourceRoot "context-copy-source.txt"
@@ -1273,6 +1686,7 @@ try {
     New-Item -ItemType Directory -Path $directories | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
     Set-Content -LiteralPath $copySource -Value "Safe File Undo live owned input copy validation"
+    Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "Safe File Undo live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
     Set-Content -LiteralPath $contextSource -Value "Safe File Undo live owned context menu copy validation"
@@ -1298,8 +1712,7 @@ try {
     Wait-ForExplorerOperationTracking -TracePath $tracePath -CtrlZTracePath $ctrlZTracePath
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership."
-    Focus-ExplorerSelection -Path $copySource | Out-Null
-    [SafeOpsOwnedInputNative]::SendCtrlC()
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $copySource -CommandName "Copy"
     Start-Sleep -Milliseconds 750
 
     Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
@@ -1315,14 +1728,52 @@ try {
         throw "Safe File Undo-owned Explorer Ctrl+V did not create copied file: $copyDestination"
     }
 
+    Assert-CtrlZRejectProof `
+        -Context "real Explorer Ctrl+C/Ctrl+V copy" `
+        -FocusFolder $destinationRoot `
+        -ExpectedExistingPath $copyDestination `
+        -ExpectedTitle "Undo copy?" `
+        -ExpectedAction "Remove copied file" `
+        -ExpectedItem (Split-Path -Leaf $copyDestination) `
+        -ForbiddenFullPath $copyDestination `
+        -ScreenshotName "ctrl-z-dialog-copy.png"
+
+    Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership for Approve."
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $approveCopySource -CommandName "Copy"
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+V approve copy"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $approveCopyDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $approveCopyDestination)) {
+        throw "Safe File Undo-owned Explorer Ctrl+V did not create approve copied file: $approveCopyDestination"
+    }
+
+    Assert-CtrlZApproveProof `
+        -Context "real Explorer Ctrl+C/Ctrl+V copy" `
+        -FocusFolder $destinationRoot `
+        -ExpectedExistingPath $approveCopyDestination `
+        -ExpectedSourcePath $approveCopySource `
+        -ExpectedTitle "Undo copy?" `
+        -ExpectedAction "Remove copied file" `
+        -ExpectedItem (Split-Path -Leaf $approveCopyDestination) `
+        -ForbiddenFullPath $approveCopyDestination `
+        -ScreenshotName "ctrl-z-dialog-copy-approve.png"
+
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V overwrite ownership."
-    Focus-ExplorerSelection -Path $overwriteSource | Out-Null
-    [SafeOpsOwnedInputNative]::SendCtrlC()
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $overwriteSource -CommandName "Copy"
     Start-Sleep -Milliseconds 750
 
     Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlV()
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+V overwrite"
+    [void](Invoke-NativeExplorerReplaceIfPrompted -Context "Explorer Ctrl+V overwrite")
 
     $deadline = (Get-Date).AddSeconds(20)
     while ((Get-Date) -lt $deadline -and ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "Safe File Undo live owned input overwrite replacement")) {
@@ -1335,7 +1786,7 @@ try {
 
     Write-LiveLog "Proving Explorer context-menu Copy then Paste ownership."
     $contextSourceWindow = Focus-ExplorerSelection -Path $contextSource
-    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextSourceWindow -CommandName "Copy" -ItemName (Split-Path -Leaf $contextSource)
+    Invoke-ExplorerContextMenuCommandAndVerifyClipboard -ExplorerWindow $contextSourceWindow -CommandName "Copy" -ItemName (Split-Path -Leaf $contextSource) -ExpectedClipboardPath $contextSource
     Start-Sleep -Milliseconds 750
 
     $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
@@ -1353,7 +1804,7 @@ try {
 
     Write-LiveLog "Proving Explorer context-menu Cut then Paste ownership."
     $contextCutSourceWindow = Focus-ExplorerSelection -Path $contextCutSource
-    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextCutSourceWindow -CommandName "Cut" -ItemName (Split-Path -Leaf $contextCutSource)
+    Invoke-ExplorerContextMenuCommandAndVerifyClipboard -ExplorerWindow $contextCutSourceWindow -CommandName "Cut" -ItemName (Split-Path -Leaf $contextCutSource) -ExpectedClipboardPath $contextCutSource
     Start-Sleep -Milliseconds 750
 
     $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
@@ -1387,7 +1838,18 @@ try {
     $contextRenameWindow = Focus-ExplorerSelection -Path $contextRenameSource
     Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextRenameWindow -CommandName "Rename" -ItemName (Split-Path -Leaf $contextRenameSource)
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu rename start"
-    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $contextRenameDestination)
+    try {
+        Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $contextRenameDestination) -ExpectedCurrentName (Split-Path -Leaf $contextRenameSource)
+    }
+    catch {
+        Write-LiveLog "Explorer context-menu Rename mouse path did not focus inline edit: $($_.Exception.Message)"
+        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+        Start-Sleep -Milliseconds 250
+        $contextRenameWindow = Focus-ExplorerSelection -Path $contextRenameSource
+        Invoke-ExplorerContextMenuKeyboardCommand -ExplorerWindow $contextRenameWindow -CommandName "Rename"
+        Assert-NoAutomaticSafeOpsWindow -Context "Explorer keyboard context-menu rename start"
+        Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $contextRenameDestination) -ExpectedCurrentName (Split-Path -Leaf $contextRenameSource)
+    }
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)
@@ -1503,8 +1965,7 @@ try {
     }
 
     Write-LiveLog "Proving Explorer Ctrl+X then Ctrl+V move ownership."
-    Focus-ExplorerSelection -Path $moveSource | Out-Null
-    [SafeOpsOwnedInputNative]::SendCtrlX()
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $moveSource -CommandName "Cut"
     Start-Sleep -Milliseconds 750
 
     Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
@@ -1521,18 +1982,7 @@ try {
     }
 
     Write-LiveLog "Proving Explorer Delete ownership."
-    Focus-ExplorerSelection -Path $deleteSource | Out-Null
-    [SafeOpsOwnedInputNative]::SendDelete()
-    Assert-NoAutomaticSafeOpsWindow -Context "Explorer Delete"
-
-    $deadline = (Get-Date).AddSeconds(20)
-    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $deleteSource)) {
-        Start-Sleep -Milliseconds 250
-    }
-
-    if (Test-Path -LiteralPath $deleteSource) {
-        throw "Safe File Undo-owned Explorer Delete did not remove $deleteSource"
-    }
+    Invoke-ExplorerKeyboardDeleteAndVerify -Path $deleteSource -Context "Explorer Delete"
 
     Write-LiveLog "Proving Explorer F2 rename ownership."
     Focus-ExplorerSelection -Path $renameSource | Out-Null
@@ -1578,39 +2028,16 @@ try {
         throw "Safe File Undo-owned Explorer inline rename did not rename exactly from $inlineRenameSource to $inlineRenameDestination"
     }
 
-    Write-LiveLog "Proving Explorer Ctrl+Z prompt after normal owned Explorer operations."
-    Focus-ExplorerFolder -Folder $sourceRoot | Out-Null
-    if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
-        throw "Ctrl+Z precondition failed before pressing Ctrl+Z: expected renamed destination to exist and source to be absent."
-    }
-
-    [SafeOpsOwnedInputNative]::SendCtrlZ()
-    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
-    if ($ctrlZDialog -eq $null) {
-        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after owned Explorer operations."
-    }
-
-    if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
-        throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval. Destination: $inlineRenameDestination Source: $inlineRenameSource"
-    }
-
-    $ctrlZScreenshotPath = Join-Path $testRoot "ctrl-z-dialog.png"
-    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
-    Write-LiveLog "Captured Ctrl+Z prompt screenshot: $ctrlZScreenshotPath"
-
-    Assert-CtrlZDialogContract `
-        -Dialog $ctrlZDialog `
+    Assert-CtrlZRejectProof `
+        -Context "normal owned Explorer operations" `
+        -FocusFolder $sourceRoot `
+        -ExpectedExistingPath $inlineRenameDestination `
+        -ExpectedAbsentPath $inlineRenameSource `
         -ExpectedTitle "Undo rename?" `
         -ExpectedAction "Rename back" `
         -ExpectedItem (Split-Path -Leaf $inlineRenameDestination) `
-        -ForbiddenFullPath $inlineRenameDestination
-
-    Invoke-CtrlZReject -Dialog $ctrlZDialog
-    Start-Sleep -Milliseconds 500
-
-    if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
-        throw "Reject changed files after Safe File Undo Ctrl+Z prompt. Destination: $inlineRenameDestination Source: $inlineRenameSource"
-    }
+        -ForbiddenFullPath $inlineRenameDestination `
+        -ScreenshotName "ctrl-z-dialog.png"
 
     Stop-LiveTray -Process $tray
 
@@ -1660,9 +2087,8 @@ finally {
             if (Test-Path -LiteralPath $ctrlZTracePath) {
                 Copy-Item -LiteralPath $ctrlZTracePath -Destination (Join-Path $externalLogRoot "ctrlz-trace.log") -Force -ErrorAction SilentlyContinue
             }
-            $ctrlZScreenshot = Join-Path $testRoot "ctrl-z-dialog.png"
-            if (Test-Path -LiteralPath $ctrlZScreenshot) {
-                Copy-Item -LiteralPath $ctrlZScreenshot -Destination (Join-Path $externalLogRoot "ctrl-z-dialog.png") -Force -ErrorAction SilentlyContinue
+            foreach ($ctrlZScreenshot in Get-ChildItem -LiteralPath $testRoot -Filter "ctrl-z-dialog*.png" -File -ErrorAction SilentlyContinue) {
+                Copy-Item -LiteralPath $ctrlZScreenshot.FullName -Destination (Join-Path $externalLogRoot $ctrlZScreenshot.Name) -Force -ErrorAction SilentlyContinue
             }
             if ($passed) {
                 Set-Content -LiteralPath (Join-Path $externalLogRoot "owned-input-live.pass") -Value ([DateTimeOffset]::Now.ToString("O"))

@@ -92,7 +92,9 @@ public partial class App : System.Windows.Application
             }
 
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            _tray = new TrayStatusController(SafeOpsWorkspace.OpenDefault());
+            _tray = new TrayStatusController(
+                SafeOpsWorkspace.OpenDefault(),
+                enableNativeOperationWatcher: true);
             return;
         }
 
@@ -103,7 +105,9 @@ public partial class App : System.Windows.Application
         }
 
         ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        _tray = new TrayStatusController(SafeOpsWorkspace.OpenDefault());
+        _tray = new TrayStatusController(
+            SafeOpsWorkspace.OpenDefault(),
+            enableNativeOperationWatcher: true);
     }
 
     protected override void OnExit(ExitEventArgs e)

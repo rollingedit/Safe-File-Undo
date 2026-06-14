@@ -1,7 +1,10 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security;
 using System.Windows;
 using System.Windows.Interop;
+using System.Windows.Media;
+using Microsoft.Win32;
 
 namespace SafeOps.Desktop;
 
@@ -12,6 +15,7 @@ public partial class CtrlZUndoDialog : Window
     public CtrlZUndoDialog(OwnedUndoPreview preview)
     {
         InitializeComponent();
+        ApplyTheme();
         OperationText.Text = preview.Title;
         MessageText.Text = BuildVisibleText(preview);
         DetailsText.Text = preview.Details;
@@ -85,6 +89,62 @@ public partial class CtrlZUndoDialog : Window
         }
 
         return string.Join(Environment.NewLine, lines);
+    }
+
+    private void ApplyTheme()
+    {
+        if (!IsWindowsAppDarkTheme())
+        {
+            return;
+        }
+
+        var background = new SolidColorBrush(System.Windows.Media.Color.FromRgb(32, 32, 32));
+        var foreground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(245, 245, 245));
+        var secondary = new SolidColorBrush(System.Windows.Media.Color.FromRgb(222, 222, 222));
+        var buttonBackground = new SolidColorBrush(System.Windows.Media.Color.FromRgb(48, 48, 48));
+        var buttonBorder = new SolidColorBrush(System.Windows.Media.Color.FromRgb(120, 120, 120));
+
+        Background = background;
+        Foreground = foreground;
+        RootGrid.Background = background;
+        OperationText.Foreground = foreground;
+        MessageText.Foreground = secondary;
+        DetailsExpander.Foreground = secondary;
+        DetailsText.Foreground = secondary;
+        RejectButton.Background = buttonBackground;
+        RejectButton.Foreground = foreground;
+        RejectButton.BorderBrush = buttonBorder;
+        RunUndoButton.Background = buttonBackground;
+        RunUndoButton.Foreground = foreground;
+        RunUndoButton.BorderBrush = buttonBorder;
+
+        SourceInitialized += (_, _) => TrySetDarkTitleBar(new WindowInteropHelper(this).Handle);
+    }
+
+    private static bool IsWindowsAppDarkTheme()
+    {
+        try
+        {
+            object? value = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+                ?.GetValue("AppsUseLightTheme");
+            return value is int appsUseLightTheme && appsUseLightTheme == 0;
+        }
+        catch (Exception ex) when (ex is ObjectDisposedException or SecurityException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    private static void TrySetDarkTitleBar(IntPtr window)
+    {
+        if (window == IntPtr.Zero)
+        {
+            return;
+        }
+
+        int enabled = 1;
+        _ = DwmSetWindowAttribute(window, 20, ref enabled, sizeof(int));
+        _ = DwmSetWindowAttribute(window, 19, ref enabled, sizeof(int));
     }
 
     private static bool PathLineIsValid(string visibleText, string label, string? path)
@@ -171,4 +231,7 @@ public partial class CtrlZUndoDialog : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int attributeValue, int attributeSize);
 }

@@ -11,14 +11,12 @@ public sealed class TrayStatusController : IDisposable
     private readonly SafeOpsWorkspace _workspace;
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly ExplorerCtrlZBridge? _ctrlZBridge;
-    private readonly ExplorerOwnedInputBridge? _ownedInputBridge;
     private readonly ExplorerNativeOperationWatcher? _nativeOperationWatcher;
     private bool _disposed;
 
     public TrayStatusController(
         SafeOpsWorkspace workspace,
         bool enableCtrlZBridge = true,
-        bool enableOwnedInputBridge = false,
         bool enableNativeOperationWatcher = false)
     {
         _workspace = workspace;
@@ -36,11 +34,6 @@ public sealed class TrayStatusController : IDisposable
         if (enableCtrlZBridge)
         {
             _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
-        }
-
-        if (enableOwnedInputBridge)
-        {
-            _ownedInputBridge = new ExplorerOwnedInputBridge(_workspace);
         }
 
         if (enableNativeOperationWatcher)
@@ -72,7 +65,6 @@ public sealed class TrayStatusController : IDisposable
 
         _notifyIcon.Visible = false;
         _nativeOperationWatcher?.Dispose();
-        _ownedInputBridge?.Dispose();
         _ctrlZBridge?.Dispose();
         _notifyIcon.Dispose();
         _workspace.Dispose();

@@ -104,7 +104,6 @@ try {
     Invoke-SafeOps -Arguments @("--self-test-single-instance")
     Invoke-SafeOps -Arguments @("--self-test-owned-explorer-operation")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-tray-ui")
-    Invoke-SafeOps -Arguments @("--ui", "--self-test-owned-input-bridge")
     Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
     Invoke-SafeOps -Arguments @("--self-test-notification-actions")
 
@@ -114,7 +113,7 @@ try {
             Remove-Item -LiteralPath $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT -Recurse -Force
         }
 
-        & (Join-Path $desktopArtifacts "Sandbox\test-live-explorer-owned-input.ps1") -PackageRoot $packageRoot -AllowForegroundAutomation
+        & (Join-Path $desktopArtifacts "Sandbox\test-live-explorer-owned-input.ps1") -PackageRoot $installRoot -AllowForegroundAutomation -UseDefaultAppData
         if ($LASTEXITCODE -ne 0) {
             throw "Live owned-input Explorer validation failed with exit code $LASTEXITCODE."
         }

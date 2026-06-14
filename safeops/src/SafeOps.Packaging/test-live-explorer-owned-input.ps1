@@ -1145,6 +1145,7 @@ function Invoke-SafeOpsHistoryWithRetry {
 function Wait-ForExplorerOperationTracking {
     param(
         [string]$TracePath,
+        [string]$CtrlZTracePath,
         [int]$TimeoutSeconds = 20
     )
 
@@ -1152,6 +1153,11 @@ function Wait-ForExplorerOperationTracking {
     while ((Get-Date) -lt $deadline) {
         if ((Test-Path -LiteralPath $TracePath) -and
             ((Get-Content -LiteralPath $TracePath -ErrorAction SilentlyContinue) -match "registered|native watcher root=")) {
+            return
+        }
+
+        if ((Test-Path -LiteralPath $CtrlZTracePath) -and
+            ((Get-Content -LiteralPath $CtrlZTracePath -ErrorAction SilentlyContinue) -match "registered")) {
             return
         }
 
@@ -1289,7 +1295,7 @@ try {
     if ($tray.HasExited) {
         throw "Safe File Undo owned-input tray exited early with code $($tray.ExitCode)."
     }
-    Wait-ForExplorerOperationTracking -TracePath $tracePath
+    Wait-ForExplorerOperationTracking -TracePath $tracePath -CtrlZTracePath $ctrlZTracePath
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership."
     Focus-ExplorerSelection -Path $copySource | Out-Null

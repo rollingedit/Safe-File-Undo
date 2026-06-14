@@ -58,6 +58,14 @@ if ($content.IndexOf("-AllowForegroundAutomation", [StringComparison]::Ordinal) 
     throw "Live Explorer owned-input harness must require -AllowForegroundAutomation."
 }
 
+if ($content.IndexOf('$start.Arguments = "--tray-ui"', [StringComparison]::Ordinal) -lt 0) {
+    throw "Live Explorer proof must start the installed Safe File Undo tray path with --tray-ui."
+}
+
+if ($content.IndexOf("--owned-input-tray-ui", [StringComparison]::Ordinal) -ge 0) {
+    throw "Live Explorer proof must not use the removed owned-input tray mode."
+}
+
 $sandboxContent = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot "test-windows-sandbox.ps1")
 if ($content.IndexOf("OwnedInputLivePASS", [StringComparison]::Ordinal) -lt 0 -and
     $sandboxContent.IndexOf("OwnedInputLivePASS", [StringComparison]::Ordinal) -lt 0) {

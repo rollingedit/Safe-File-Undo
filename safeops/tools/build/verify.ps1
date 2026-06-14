@@ -113,7 +113,6 @@ function Assert-NoProhibitedUndoLanguage {
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ProgressWindow.xaml.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerCtrlZBridge.cs"),
-        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOpsWorkspace.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Desktop\TrayStatusController.cs"),
         (Join-Path $repoRoot "safeops\src\SafeOps.Notifications\SafeOpsNotificationFactory.cs")
@@ -180,7 +179,9 @@ function Assert-PlatformStack {
 
 function Assert-NoNormalOperationModalBlocks {
     $bridgePath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"
-    $bridge = Get-Content -Raw -Path $bridgePath
+    if (Test-Path -LiteralPath $bridgePath) {
+        throw "The old normal-input bridge must not ship because it could swallow normal Explorer actions: $bridgePath"
+    }
 
     $forbidden = @(
         "ShowNativeWarning",
@@ -195,29 +196,52 @@ function Assert-NoNormalOperationModalBlocks {
         "blocked this Explorer action"
     )
 
-    foreach ($text in $forbidden) {
-        if ($bridge.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            throw "Normal Explorer operation bridge must not contain modal/blocking text '$text' in $bridgePath."
+    $paths = @(
+        (Join-Path $repoRoot "safeops\src\SafeOps.Desktop"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.App"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.Setup"),
+        (Join-Path $repoRoot "safeops\src\SafeOps.ShellExt")
+    )
+    foreach ($file in Get-ChildItem -LiteralPath $paths -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.FullName -notlike "*\bin\*" -and
+            $_.FullName -notlike "*\obj\*" -and
+            $_.Extension -in @(".cs", ".xaml", ".cpp", ".h")
+        }) {
+        $content = Get-Content -Raw -LiteralPath $file.FullName
+        foreach ($text in $forbidden) {
+            if ($content.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "Shipping code must not contain modal/blocking text '$text' in $($file.FullName)."
+            }
         }
     }
 }
 
 function Assert-NoNormalShortcutGlobalHotkeys {
     $bridgePath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"
-    $bridge = Get-Content -Raw -Path $bridgePath
+    if (Test-Path -LiteralPath $bridgePath) {
+        throw "The old normal-input bridge must not ship because it could swallow normal Explorer shortcuts: $bridgePath"
+    }
 
     $forbidden = @(
         "CopyHotKeyId",
         "CutHotKeyId",
         "PasteHotKeyId",
         "RegisterOwnedHotKey",
-        "ForwardHotKey",
-        "Safe File Undo could not register Explorer"
+        "ForwardHotKey"
     )
 
-    foreach ($text in $forbidden) {
-        if ($bridge.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-            throw "Normal Explorer shortcuts must not be owned through global registered hotkeys because that can silently swallow user input. Found '$text' in $bridgePath."
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot "safeops\src\SafeOps.Desktop") -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.FullName -notlike "*\bin\*" -and
+            $_.FullName -notlike "*\obj\*" -and
+            $_.Extension -eq ".cs"
+        }) {
+        $content = Get-Content -Raw -LiteralPath $file.FullName
+        foreach ($text in $forbidden) {
+            if ($content.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "Normal Explorer shortcuts must not be owned through global registered hotkeys because that can silently swallow user input. Found '$text' in $($file.FullName)."
+            }
         }
     }
 }
@@ -263,11 +287,15 @@ function Assert-InstalledTrayTracksNativeExplorerOperationsWithoutAsyncSwallow {
     $bridgePath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"
     $watcherPath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerNativeOperationWatcher.cs"
     $tray = Get-Content -Raw -Path $trayPath
-    $bridge = Get-Content -Raw -Path $bridgePath
     $watcher = Get-Content -Raw -Path $watcherPath
 
-    if ($tray.IndexOf("bool enableOwnedInputBridge = false", [StringComparison]::Ordinal) -lt 0) {
-        throw "Installed Safe File Undo tray must not enable the unsafe normal-input hook by default."
+    if (Test-Path -LiteralPath $bridgePath) {
+        throw "The unsafe normal-input hook file must not exist in the shipping desktop project."
+    }
+
+    if ($tray.IndexOf("enableOwnedInputBridge", [StringComparison]::Ordinal) -ge 0 -or
+        $tray.IndexOf("ExplorerOwnedInputBridge", [StringComparison]::Ordinal) -ge 0) {
+        throw "Installed Safe File Undo tray must not contain an owned-input hook switch."
     }
 
     if ($tray.IndexOf("bool enableNativeOperationWatcher = false", [StringComparison]::Ordinal) -lt 0 -or
@@ -275,9 +303,17 @@ function Assert-InstalledTrayTracksNativeExplorerOperationsWithoutAsyncSwallow {
         throw "Installed Safe File Undo tray must not enable the passive filesystem watcher by default until duplicate shell-owned records are prevented."
     }
 
-    foreach ($forbidden in @("TryDispatchOwnedKeyboardInput", "ReplayKeyboardInput(input)", "await Task.Delay(50)")) {
-        if ($bridge.IndexOf($forbidden, [StringComparison]::Ordinal) -ge 0) {
-            throw "Explorer operation tracking must not use the old async swallow/replay keyboard path. Found '$forbidden' in $bridgePath."
+    foreach ($file in Get-ChildItem -LiteralPath (Join-Path $repoRoot "safeops\src\SafeOps.Desktop") -Recurse -File -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.FullName -notlike "*\bin\*" -and
+            $_.FullName -notlike "*\obj\*" -and
+            $_.Extension -eq ".cs"
+        }) {
+        $content = Get-Content -Raw -LiteralPath $file.FullName
+        foreach ($forbidden in @("TryDispatchOwnedKeyboardInput", "ReplayKeyboardInput(input)", "await Task.Delay(50)")) {
+            if ($content.IndexOf($forbidden, [StringComparison]::Ordinal) -ge 0) {
+                throw "Explorer operation tracking must not use the old async swallow/replay keyboard path. Found '$forbidden' in $($file.FullName)."
+            }
         }
     }
 }
@@ -380,7 +416,6 @@ try {
 
     Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-desktop"
     Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-tray-ui"
-    Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-owned-input-bridge"
     Invoke-PackagedGuiSelfTest -Executable $packagedDesktopExe -Argument "--self-test-explorer-ctrl-z-ui"
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedShellToolsTest -PackageRoot "artifacts\Safe File Undo-win-x64" }
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packagedInstallTest -PackageRoot "artifacts\Safe File Undo-win-x64" }

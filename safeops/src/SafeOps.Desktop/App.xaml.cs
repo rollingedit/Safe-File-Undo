@@ -42,54 +42,13 @@ public partial class App : System.Windows.Application
                 using SafeOpsWorkspace workspace = SafeOpsWorkspace.Open(root);
                 using var tray = new TrayStatusController(
                     workspace,
-                    enableCtrlZBridge: false,
-                    enableOwnedInputBridge: false);
+                    enableCtrlZBridge: false);
                 tray.RunHealthCheck();
                 Shutdown(0);
             }
             catch
             {
                 Shutdown(1);
-            }
-            finally
-            {
-                if (Directory.Exists(root))
-                {
-                    try
-                    {
-                        Directory.Delete(root, recursive: true);
-                    }
-                    catch
-                    {
-                    }
-                }
-            }
-
-            return;
-        }
-
-        if (e.Args is ["--self-test-owned-input-bridge"])
-        {
-            string root = Path.Combine(Path.GetTempPath(), "SafeOps.OwnedInputBridgeSmoke", Guid.NewGuid().ToString("N"));
-            try
-            {
-                Directory.CreateDirectory(root);
-                using SafeOpsWorkspace workspace = SafeOpsWorkspace.Open(root);
-                using var bridge = new ExplorerOwnedInputBridge(workspace);
-                string staleFolder = Path.Combine(root, "Stale");
-                string stalePath = Path.Combine(staleFolder, "stale-context.txt");
-                Directory.CreateDirectory(staleFolder);
-                File.WriteAllText(stalePath, "stale context");
-                if (!bridge.SelfTestContextMenuSnapshotIsOneShot(staleFolder, stalePath))
-                {
-                    Environment.Exit(1);
-                }
-
-                Environment.Exit(0);
-            }
-            catch
-            {
-                Environment.Exit(1);
             }
             finally
             {
@@ -134,22 +93,6 @@ public partial class App : System.Windows.Application
 
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _tray = new TrayStatusController(SafeOpsWorkspace.OpenDefault());
-            return;
-        }
-
-        if (e.Args is ["--owned-input-tray-ui"])
-        {
-            if (!TryAcquireTrayMutex())
-            {
-                Shutdown(0);
-                return;
-            }
-
-            ShutdownMode = ShutdownMode.OnExplicitShutdown;
-            _tray = new TrayStatusController(
-                SafeOpsWorkspace.OpenDefault(),
-                enableCtrlZBridge: false,
-                enableOwnedInputBridge: true);
             return;
         }
 

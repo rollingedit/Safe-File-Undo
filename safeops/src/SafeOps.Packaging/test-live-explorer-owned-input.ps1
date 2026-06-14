@@ -642,6 +642,57 @@ function Click-ElementCenter {
     }
 }
 
+function Test-PointResolvesToCommandButton {
+    param(
+        [int]$X,
+        [int]$Y,
+        [string]$CommandName
+    )
+
+    $element = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($X, $Y))
+    for ($depth = 0; $element -ne $null -and $depth -lt 6; $depth++) {
+        if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
+            $normalized = ($element.Current.Name -replace '&', '').Trim()
+            return $normalized -eq $CommandName
+        }
+
+        $element = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($element)
+    }
+
+    return $false
+}
+
+function Click-ExplorerCommandButtonElement {
+    param(
+        [System.Windows.Automation.AutomationElement]$Button,
+        [string]$CommandName
+    )
+
+    $rect = $Button.Current.BoundingRectangle
+    if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) {
+        return $false
+    }
+
+    $points = @(
+        @([int]($rect.Left + ($rect.Width / 2)), [int]($rect.Top + ($rect.Height / 2))),
+        @([int]($rect.Left + [Math]::Min(24, [Math]::Max(4, $rect.Width / 2))), [int]($rect.Top + ($rect.Height / 2))),
+        @([int]($rect.Right - [Math]::Min(24, [Math]::Max(4, $rect.Width / 2))), [int]($rect.Top + ($rect.Height / 2)))
+    )
+
+    foreach ($point in $points) {
+        $x = $point[0]
+        $y = $point[1]
+        if (Test-PointResolvesToCommandButton -X $x -Y $y -CommandName $CommandName) {
+            Write-LiveLog "Clicking Explorer command '$CommandName' at $x,$y rect='$rect'"
+            [SafeOpsOwnedInputNative]::LeftClick($x, $y)
+            return $true
+        }
+    }
+
+    Write-LiveLog "Rejected Explorer command '$CommandName' click because points did not resolve to the button rect='$rect'"
+    return $false
+}
+
 function Click-ElementFilenameLabel {
     param([System.Windows.Automation.AutomationElement]$Element)
 
@@ -830,8 +881,9 @@ function Invoke-ExplorerCommandButton {
         foreach ($button in $buttons) {
             $normalized = ($button.Current.Name -replace '&', '').Trim()
             if ($normalized -eq $CommandName -and -not $button.Current.IsOffscreen) {
-                Click-ElementCenter -Element $button
-                return
+                if (Click-ExplorerCommandButtonElement -Button $button -CommandName $CommandName) {
+                    return
+                }
             }
         }
 
@@ -1415,7 +1467,20 @@ finally {
     }
 
     if ($passed -and (Test-Path -LiteralPath $testRoot)) {
-        Remove-Item -LiteralPath $testRoot -Recurse -Force
+        $removed = $false
+        for ($attempt = 0; $attempt -lt 8 -and -not $removed; $attempt++) {
+            try {
+                Remove-Item -LiteralPath $testRoot -Recurse -Force -ErrorAction Stop
+                $removed = $true
+            }
+            catch {
+                Start-Sleep -Milliseconds 500
+            }
+        }
+
+        if (-not $removed) {
+            Write-Warning "Live owned-input validation passed, but cleanup could not remove test root: $testRoot"
+        }
     }
     elseif (-not $passed) {
         Write-Warning "Preserving failed live owned-input test root: $testRoot"

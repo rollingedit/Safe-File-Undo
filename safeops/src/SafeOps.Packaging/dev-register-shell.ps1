@@ -10,6 +10,24 @@ param(
 $ErrorActionPreference = "Stop"
 
 $clsid = "{0B0CDA3E-7A87-4F7D-9C36-DF42A717B6E5}"
+
+function Invoke-ShellAssociationChanged {
+    if (-not ("SafeFileUndoShellNotify" -as [type])) {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+
+public static class SafeFileUndoShellNotify
+{
+    [DllImport("shell32.dll")]
+    public static extern void SHChangeNotify(uint wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+}
+"@
+    }
+
+    [SafeFileUndoShellNotify]::SHChangeNotify(0x08000000, 0x0000, [IntPtr]::Zero, [IntPtr]::Zero)
+}
+
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 if ([string]::IsNullOrWhiteSpace($ShellDll)) {
     $packagedShellDll = Join-Path (Split-Path -Parent $PSScriptRoot) "Safe File Undo.ShellExt.dll"
@@ -32,9 +50,9 @@ $clsidRoot = Join-Path $RegistryRoot "CLSID\$clsid"
 $inproc = Join-Path $clsidRoot "InprocServer32"
 
 New-Item -Path $inproc -Force | Out-Null
-Set-ItemProperty -Path $clsidRoot -Name "(default)" -Value "Safe File Undo Explorer Command"
-Set-ItemProperty -Path $inproc -Name "(default)" -Value $ShellDll
-Set-ItemProperty -Path $inproc -Name "ThreadingModel" -Value "Apartment"
+Set-ItemProperty -LiteralPath $clsidRoot -Name "(default)" -Value "Safe File Undo Explorer Command"
+Set-ItemProperty -LiteralPath $inproc -Name "(default)" -Value $ShellDll
+Set-ItemProperty -LiteralPath $inproc -Name "ThreadingModel" -Value "Apartment"
 
 $targets = @(
     (Join-Path $RegistryRoot "*\shell\Safe File Undo"),
@@ -43,9 +61,9 @@ $targets = @(
 
 foreach ($target in $targets) {
     New-Item -Path $target -Force | Out-Null
-    Set-ItemProperty -Path $target -Name "MUIVerb" -Value "Safe File Undo..."
-    Set-ItemProperty -Path $target -Name "ExplorerCommandHandler" -Value $clsid
-    Set-ItemProperty -Path $target -Name "SafeFileUndoExe" -Value $SafeFileUndoExe
+    Set-ItemProperty -LiteralPath $target -Name "MUIVerb" -Value "Safe File Undo..."
+    Set-ItemProperty -LiteralPath $target -Name "ExplorerCommandHandler" -Value $clsid
+    Set-ItemProperty -LiteralPath $target -Name "SafeFileUndoExe" -Value $SafeFileUndoExe
 }
 
 $copyHookTargets = @(
@@ -56,10 +74,12 @@ $copyHookTargets = @(
 
 foreach ($copyHook in $copyHookTargets) {
     New-Item -Path $copyHook -Force | Out-Null
-    Set-ItemProperty -Path $copyHook -Name "(default)" -Value $clsid
+    Set-ItemProperty -LiteralPath $copyHook -Name "(default)" -Value $clsid
 }
+
+Invoke-ShellAssociationChanged
 
 Write-Host "Registered Safe File Undo shell extension for the current user."
 Write-Host "CLSID: $clsid"
 Write-Host "DLL: $ShellDll"
-Write-Host "Restart Explorer or sign out/in if the context menu does not refresh immediately."
+Write-Host "Explorer was notified that shell registrations changed."

@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-Write-Warning "This test validates only the Ctrl+Z prompt for a pre-existing SafeOps-owned transaction. It does not prove ownership of ordinary File Explorer copy/move/rename/delete/replace operations."
+Write-Warning "This test validates only the Ctrl+Z prompt for a pre-existing Safe File Undo-owned transaction. It does not prove ownership of ordinary File Explorer copy/move/rename/delete/replace operations."
 
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $packageRootPath = if ([System.IO.Path]::IsPathRooted($PackageRoot)) {
@@ -566,7 +566,7 @@ $dialogElement = $null
 
 try {
     New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null
-    Set-Content -Path $source -Value "SafeOps live Explorer Ctrl+Z validation"
+    Set-Content -Path $source -Value "Safe File Undo live Explorer Ctrl+Z validation"
 
     Invoke-SafeOpsWithEnvironment -Arguments @("--safe-copy", $source, $destination) -AppDataRoot $testRoot | Out-Null
     if (-not (Test-Path -LiteralPath $destination)) {
@@ -618,7 +618,7 @@ try {
         throw "Safe File Undo Ctrl+Z validation dialog should have been cancelled, but destination was removed: $destination"
     }
 
-    Write-Host "SafeOps live Explorer Ctrl+Z validation passed."
+    Write-Host "Safe File Undo live Explorer Ctrl+Z validation passed."
 }
 finally {
     if ($dialogWindow -ne [IntPtr]::Zero) {

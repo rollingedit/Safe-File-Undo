@@ -357,7 +357,7 @@ function Assert-NoAutomaticSafeOpsWindow {
     foreach ($title in @("Safe File Undo", "Safe File Undo Rename")) {
         $window = Wait-ForNamedWindow -Name $title -TimeoutSeconds 1
         if ($window -ne $null) {
-            throw "$Context opened unexpected SafeOps window '$title'. Normal Explorer operations must stay silent."
+            throw "$Context opened unexpected Safe File Undo window '$title'. Normal Explorer operations must stay silent."
         }
     }
 }
@@ -756,7 +756,7 @@ function Wait-ForOwnedInputHook {
         Start-Sleep -Milliseconds 250
     }
 
-    throw "SafeOps owned-input hook did not register before live Explorer validation."
+    throw "Safe File Undo owned-input hook did not register before live Explorer validation."
 }
 
 function Stop-LiveTray {
@@ -827,28 +827,28 @@ function Write-LiveLog {
 try {
     New-Item -ItemType Directory -Path $appDataRoot, $sourceRoot, $destinationRoot, $contextDestinationRoot, $dragSourceRoot, $dragDestinationRoot | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
-    Set-Content -LiteralPath $copySource -Value "SafeOps live owned input copy validation"
-    Set-Content -LiteralPath $overwriteSource -Value "SafeOps live owned input overwrite replacement"
+    Set-Content -LiteralPath $copySource -Value "Safe File Undo live owned input copy validation"
+    Set-Content -LiteralPath $overwriteSource -Value "Safe File Undo live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
-    Set-Content -LiteralPath $contextSource -Value "SafeOps live owned context menu copy validation"
-    Set-Content -LiteralPath $contextCutSource -Value "SafeOps live owned context menu cut validation"
-    Set-Content -LiteralPath $contextDeleteSource -Value "SafeOps live owned context menu delete validation"
-    Set-Content -LiteralPath $contextRenameSource -Value "SafeOps live owned context menu rename validation"
-    Set-Content -LiteralPath $commandCopySource -Value "SafeOps live owned command bar copy validation"
-    Set-Content -LiteralPath $commandCutSource -Value "SafeOps live owned command bar cut validation"
-    Set-Content -LiteralPath $commandDeleteSource -Value "SafeOps live owned command bar delete validation"
-    Set-Content -LiteralPath $commandRenameSource -Value "SafeOps live owned command bar rename validation"
-    Set-Content -LiteralPath $dragSource -Value "SafeOps live owned drag drop validation"
-    Set-Content -LiteralPath $moveSource -Value "SafeOps live owned input move validation"
-    Set-Content -LiteralPath $deleteSource -Value "SafeOps live owned input delete validation"
-    Set-Content -LiteralPath $renameSource -Value "SafeOps live owned input rename validation"
-    Set-Content -LiteralPath $inlineRenameSource -Value "SafeOps live owned inline rename validation"
+    Set-Content -LiteralPath $contextSource -Value "Safe File Undo live owned context menu copy validation"
+    Set-Content -LiteralPath $contextCutSource -Value "Safe File Undo live owned context menu cut validation"
+    Set-Content -LiteralPath $contextDeleteSource -Value "Safe File Undo live owned context menu delete validation"
+    Set-Content -LiteralPath $contextRenameSource -Value "Safe File Undo live owned context menu rename validation"
+    Set-Content -LiteralPath $commandCopySource -Value "Safe File Undo live owned command bar copy validation"
+    Set-Content -LiteralPath $commandCutSource -Value "Safe File Undo live owned command bar cut validation"
+    Set-Content -LiteralPath $commandDeleteSource -Value "Safe File Undo live owned command bar delete validation"
+    Set-Content -LiteralPath $commandRenameSource -Value "Safe File Undo live owned command bar rename validation"
+    Set-Content -LiteralPath $dragSource -Value "Safe File Undo live owned drag drop validation"
+    Set-Content -LiteralPath $moveSource -Value "Safe File Undo live owned input move validation"
+    Set-Content -LiteralPath $deleteSource -Value "Safe File Undo live owned input delete validation"
+    Set-Content -LiteralPath $renameSource -Value "Safe File Undo live owned input rename validation"
+    Set-Content -LiteralPath $inlineRenameSource -Value "Safe File Undo live owned inline rename validation"
 
-    Write-LiveLog "Starting SafeOps owned-input tray."
+    Write-LiveLog "Starting Safe File Undo owned-input tray."
     $tray = Start-SafeOpsTray -Exe $safeOpsDesktopExe -AppDataRoot $appDataRoot -InstanceSuffix $instanceSuffix
     Start-Sleep -Seconds 2
     if ($tray.HasExited) {
-        throw "SafeOps owned-input tray exited early with code $($tray.ExitCode)."
+        throw "Safe File Undo owned-input tray exited early with code $($tray.ExitCode)."
     }
     Wait-ForOwnedInputHook -TracePath $tracePath
 
@@ -867,7 +867,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $copyDestination)) {
-        throw "SafeOps-owned Explorer Ctrl+V did not create copied file: $copyDestination"
+        throw "Safe File Undo-owned Explorer Ctrl+V did not create copied file: $copyDestination"
     }
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V overwrite ownership."
@@ -880,12 +880,12 @@ try {
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+V overwrite"
 
     $deadline = (Get-Date).AddSeconds(20)
-    while ((Get-Date) -lt $deadline -and ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "SafeOps live owned input overwrite replacement")) {
+    while ((Get-Date) -lt $deadline -and ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "Safe File Undo live owned input overwrite replacement")) {
         Start-Sleep -Milliseconds 250
     }
 
-    if ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "SafeOps live owned input overwrite replacement") {
-        throw "SafeOps-owned Explorer overwrite did not replace destination content: $overwriteDestination"
+    if ((Get-Content -LiteralPath $overwriteDestination -ErrorAction SilentlyContinue) -ne "Safe File Undo live owned input overwrite replacement") {
+        throw "Safe File Undo-owned Explorer overwrite did not replace destination content: $overwriteDestination"
     }
 
     Write-LiveLog "Proving Explorer context-menu Copy then Paste ownership."
@@ -903,7 +903,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $contextDestination)) {
-        throw "SafeOps-owned Explorer context-menu copy/paste did not create $contextDestination"
+        throw "Safe File Undo-owned Explorer context-menu copy/paste did not create $contextDestination"
     }
 
     Write-LiveLog "Proving Explorer context-menu Cut then Paste ownership."
@@ -921,7 +921,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $contextCutDestination) -or (Test-Path -LiteralPath $contextCutSource)) {
-        throw "SafeOps-owned Explorer context-menu cut/paste did not move exactly from $contextCutSource to $contextCutDestination"
+        throw "Safe File Undo-owned Explorer context-menu cut/paste did not move exactly from $contextCutSource to $contextCutDestination"
     }
 
     Write-LiveLog "Proving Explorer context-menu Delete ownership."
@@ -935,7 +935,7 @@ try {
     }
 
     if (Test-Path -LiteralPath $contextDeleteSource) {
-        throw "SafeOps-owned Explorer context-menu Delete did not remove $contextDeleteSource"
+        throw "Safe File Undo-owned Explorer context-menu Delete did not remove $contextDeleteSource"
     }
 
     Write-LiveLog "Proving Explorer context-menu Rename ownership."
@@ -951,7 +951,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $contextRenameDestination) -or (Test-Path -LiteralPath $contextRenameSource)) {
-        throw "SafeOps-owned Explorer context-menu Rename did not rename exactly from $contextRenameSource to $contextRenameDestination"
+        throw "Safe File Undo-owned Explorer context-menu Rename did not rename exactly from $contextRenameSource to $contextRenameDestination"
     }
 
     Write-LiveLog "Proving Explorer command-bar Copy then Paste ownership."
@@ -969,7 +969,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $commandCopyDestination)) {
-        throw "SafeOps-owned Explorer command-bar Copy/Paste did not create $commandCopyDestination"
+        throw "Safe File Undo-owned Explorer command-bar Copy/Paste did not create $commandCopyDestination"
     }
 
     Write-LiveLog "Proving Explorer command-bar Cut then Paste ownership."
@@ -987,7 +987,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $commandCutDestination) -or (Test-Path -LiteralPath $commandCutSource)) {
-        throw "SafeOps-owned Explorer command-bar Cut/Paste did not move exactly from $commandCutSource to $commandCutDestination"
+        throw "Safe File Undo-owned Explorer command-bar Cut/Paste did not move exactly from $commandCutSource to $commandCutDestination"
     }
 
     Write-LiveLog "Proving Explorer command-bar Delete ownership."
@@ -1001,7 +1001,7 @@ try {
     }
 
     if (Test-Path -LiteralPath $commandDeleteSource) {
-        throw "SafeOps-owned Explorer command-bar Delete did not remove $commandDeleteSource"
+        throw "Safe File Undo-owned Explorer command-bar Delete did not remove $commandDeleteSource"
     }
 
     Write-LiveLog "Proving Explorer command-bar Rename ownership."
@@ -1017,7 +1017,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $commandRenameDestination) -or (Test-Path -LiteralPath $commandRenameSource)) {
-        throw "SafeOps-owned Explorer command-bar Rename did not rename exactly from $commandRenameSource to $commandRenameDestination"
+        throw "Safe File Undo-owned Explorer command-bar Rename did not rename exactly from $commandRenameSource to $commandRenameDestination"
     }
 
     Write-LiveLog "Proving Explorer drag/drop ownership."
@@ -1054,7 +1054,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $dragDestination) -or (Test-Path -LiteralPath $dragSource)) {
-        throw "SafeOps-owned Explorer drag/drop did not move exactly from $dragSource to $dragDestination"
+        throw "Safe File Undo-owned Explorer drag/drop did not move exactly from $dragSource to $dragDestination"
     }
 
     Write-LiveLog "Proving Explorer Ctrl+X then Ctrl+V move ownership."
@@ -1072,7 +1072,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $moveDestination) -or (Test-Path -LiteralPath $moveSource)) {
-        throw "SafeOps-owned Explorer move did not move exactly from $moveSource to $moveDestination"
+        throw "Safe File Undo-owned Explorer move did not move exactly from $moveSource to $moveDestination"
     }
 
     Write-LiveLog "Proving Explorer Delete ownership."
@@ -1086,7 +1086,7 @@ try {
     }
 
     if (Test-Path -LiteralPath $deleteSource) {
-        throw "SafeOps-owned Explorer Delete did not remove $deleteSource"
+        throw "Safe File Undo-owned Explorer Delete did not remove $deleteSource"
     }
 
     Write-LiveLog "Proving Explorer F2 rename ownership."
@@ -1102,7 +1102,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $renameDestination) -or (Test-Path -LiteralPath $renameSource)) {
-        throw "SafeOps-owned Explorer rename did not rename exactly from $renameSource to $renameDestination"
+        throw "Safe File Undo-owned Explorer rename did not rename exactly from $renameSource to $renameDestination"
     }
 
     Write-LiveLog "Proving Explorer slow-click inline rename ownership."
@@ -1130,7 +1130,7 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $inlineRenameDestination) -or (Test-Path -LiteralPath $inlineRenameSource)) {
-        throw "SafeOps-owned Explorer inline rename did not rename exactly from $inlineRenameSource to $inlineRenameDestination"
+        throw "Safe File Undo-owned Explorer inline rename did not rename exactly from $inlineRenameSource to $inlineRenameDestination"
     }
 
     Write-LiveLog "Proving Explorer Ctrl+Z prompt after normal owned Explorer operations."
@@ -1168,7 +1168,7 @@ try {
     }
 
     $passed = $true
-    Write-LiveLog "SafeOps live Explorer owned-input validation passed."
+    Write-LiveLog "Safe File Undo live Explorer owned-input validation passed."
 }
 catch {
     try {

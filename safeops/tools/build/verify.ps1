@@ -153,18 +153,18 @@ function Assert-PlatformStack {
     [xml]$shellProjectXml = Get-Content -Raw -Path $shellProject
     $projectConfigurations = @($shellProjectXml.Project.ItemGroup.ProjectConfiguration.Include)
     if ($projectConfigurations.Count -eq 0 -or ($projectConfigurations | Where-Object { $_ -notlike "*|x64" })) {
-        throw "SafeOps shell extension must only define x64 project configurations."
+        throw "Safe File Undo shell extension must only define x64 project configurations."
     }
 
     $languageStandards = @($shellProjectXml.Project.ItemDefinitionGroup.ClCompile.LanguageStandard)
     if ($languageStandards.Count -eq 0 -or ($languageStandards | Where-Object { $_ -ne "stdcpp20" })) {
-        throw "SafeOps shell extension must compile as C++20."
+        throw "Safe File Undo shell extension must compile as C++20."
     }
 
     $storageDatabase = Join-Path $repoRoot "safeops\src\SafeOps.Storage\SafeOpsDatabase.cs"
     $storageDatabaseContent = Get-Content -Raw -Path $storageDatabase
     if ($storageDatabaseContent.IndexOf("schema_migrations", [StringComparison]::Ordinal) -lt 0) {
-        throw "SafeOps storage must keep explicit SQLite schema migrations."
+        throw "Safe File Undo storage must keep explicit SQLite schema migrations."
     }
 
     $autoHotkeyFiles = Get-ChildItem -Path $repoRoot -Recurse -File -Include *.ahk,*.ahk2 -ErrorAction SilentlyContinue |
@@ -297,7 +297,7 @@ try {
         Set-Content -Path $manifest -Value @("C:\Temp\a.txt", "C:\Temp\b.txt")
         Invoke-Native { & $dotnet run --project $appProject --no-build -- --from-explorer --manifest $manifest }
         if (Test-Path $manifest) {
-            throw "SafeOps Explorer activation did not remove the consumed manifest: $manifest"
+            throw "Safe File Undo Explorer activation did not remove the consumed manifest: $manifest"
         }
     }
     finally {
@@ -306,7 +306,7 @@ try {
         }
     }
 
-    Write-Host "SafeOps verification passed."
+    Write-Host "Safe File Undo verification passed."
 }
 finally {
     Pop-Location

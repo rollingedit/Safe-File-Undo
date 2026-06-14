@@ -30,6 +30,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private const ushort VirtualKeyF2 = 0x71;
     private const ushort VirtualKeyReturn = 0x0D;
     private const ushort VirtualKeyShift = 0x10;
+    private const uint KeyEventKeyUp = 0x0002;
 
     private readonly SafeOpsWorkspace _workspace;
     private readonly LowLevelHookProc _keyboardCallback;
@@ -88,6 +89,17 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         }
 
         _disposed = true;
+    }
+
+    internal bool SelfTestContextMenuSnapshotIsOneShot(string folderPath, string stalePath)
+    {
+        _contextMenuContext = new ExplorerContext(folderPath, [stalePath]);
+        ExplorerContext? first = ConsumeContextMenuContext();
+        ExplorerContext? second = ConsumeContextMenuContext();
+        return first is not null &&
+            first.SelectedPaths.Count == 1 &&
+            string.Equals(first.SelectedPaths[0], stalePath, StringComparison.OrdinalIgnoreCase) &&
+            second is null;
     }
 
     private IntPtr KeyboardHookCallback(int code, IntPtr wParam, IntPtr lParam)
@@ -252,14 +264,18 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 {
                     try
                     {
-                        CacheRenameSelection(ExplorerContext.TryReadFocused());
+                        ExplorerContext? context = ConsumeContextMenuContext();
+                        if (CacheRenameSelection(context ?? ExplorerContext.TryReadFocused()))
+                        {
+                            SendFunctionKey(VirtualKeyF2);
+                        }
                     }
                     catch (Exception ex) when (IsRecoverableBridgeException(ex))
                     {
                         Trace($"context rename cache unavailable {ex.GetType().Name}: {ex.Message}");
                     }
                 });
-                return CallNextHookEx(_mouseHook, code, wParam, lParam);
+                return 1;
             }
 
             if (command != ExplorerContextMenuCommand.None &&
@@ -277,6 +293,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                     }
                     finally
                     {
+                        _contextMenuContext = null;
                         Interlocked.Exchange(ref _busy, 0);
                     }
                 });
@@ -373,14 +390,18 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             {
                 try
                 {
-                    CacheRenameSelection(_contextMenuContext ?? ExplorerContext.TryReadFocused());
+                    ExplorerContext? context = ConsumeContextMenuContext();
+                    if (CacheRenameSelection(context ?? ExplorerContext.TryReadFocused()))
+                    {
+                        SendFunctionKey(VirtualKeyF2);
+                    }
                 }
                 catch (Exception ex) when (IsRecoverableBridgeException(ex))
                 {
                     Trace($"menu rename cache unavailable {ex.GetType().Name}: {ex.Message}");
                 }
             });
-            return CallNextHookEx(_mouseHook, code, wParam, lParam);
+            return 1;
         }
 
         if (menuCommand == ExplorerContextMenuCommand.None ||
@@ -393,7 +414,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         {
             try
             {
-                ExplorerContext? context = _contextMenuContext ?? ExplorerContext.TryReadFocused();
+                ExplorerContext? context = ConsumeContextMenuContext() ?? ExplorerContext.TryReadFocused();
                 TryHandleContextMenuCommand(menuCommand, context);
             }
             catch (Exception ex) when (IsRecoverableBridgeException(ex))
@@ -809,6 +830,18 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private bool CacheRenameSelection(ExplorerContext? context)
     {
         string? path = context?.SelectedPaths.SingleOrDefault(candidate => File.Exists(candidate) || Directory.Exists(candidate));
+        if (string.IsNullOrWhiteSpace(path) &&
+            !string.IsNullOrWhiteSpace(_lastSingleSelectionPath) &&
+            (File.Exists(_lastSingleSelectionPath) || Directory.Exists(_lastSingleSelectionPath)) &&
+            (string.IsNullOrWhiteSpace(context?.FolderPath) ||
+                string.Equals(
+                    Path.GetDirectoryName(_lastSingleSelectionPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)),
+                    context.FolderPath,
+                    StringComparison.OrdinalIgnoreCase)))
+        {
+            path = _lastSingleSelectionPath;
+        }
+
         if (string.IsNullOrWhiteSpace(path))
         {
             ShowUnavailable("Safe File Undo rename requires exactly one selected file or folder before rename starts.");
@@ -818,6 +851,13 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         _lastSingleSelectionPath = path;
         Trace($"rename cached path={path}");
         return true;
+    }
+
+    private ExplorerContext? ConsumeContextMenuContext()
+    {
+        ExplorerContext? context = _contextMenuContext;
+        _contextMenuContext = null;
+        return context;
     }
 
     private bool TryCommitInlineRename(string editedName)
@@ -877,6 +917,12 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         return false;
     }
 
+    private static void SendFunctionKey(ushort virtualKey)
+    {
+        keybd_event((byte)virtualKey, 0, 0, UIntPtr.Zero);
+        keybd_event((byte)virtualKey, 0, KeyEventKeyUp, UIntPtr.Zero);
+    }
+
     private static bool TryReadFocusedExplorerInlineRename(out string editedName)
     {
         editedName = string.Empty;
@@ -896,16 +942,54 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         info.Size = Marshal.SizeOf<GUITHREADINFO>();
         if (!GetGUIThreadInfo(threadId, ref info) || info.Focus == IntPtr.Zero)
         {
-            return false;
+            return TryReadFocusedAutomationEdit(out editedName);
         }
 
         if (!string.Equals(GetWindowClassName(info.Focus), "Edit", StringComparison.Ordinal))
         {
-            return false;
+            return TryReadFocusedAutomationEdit(out editedName);
         }
 
         editedName = GetWindowTextValue(info.Focus);
         return !string.IsNullOrWhiteSpace(editedName);
+    }
+
+    private static bool TryReadFocusedAutomationEdit(out string editedName)
+    {
+        editedName = string.Empty;
+        try
+        {
+            AutomationElement focused = AutomationElement.FocusedElement;
+            if (focused.Current.ControlType != ControlType.Edit)
+            {
+                return false;
+            }
+
+            if (focused.TryGetCurrentPattern(ValuePattern.Pattern, out object pattern) &&
+                pattern is ValuePattern valuePattern &&
+                !string.IsNullOrWhiteSpace(valuePattern.Current.Value))
+            {
+                editedName = valuePattern.Current.Value;
+                return true;
+            }
+
+            if (!string.IsNullOrWhiteSpace(focused.Current.Name))
+            {
+                editedName = focused.Current.Name;
+                return true;
+            }
+        }
+        catch (ElementNotAvailableException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (COMException)
+        {
+        }
+
+        return false;
     }
 
     private void ShowResult(string message, BrokerResult result)
@@ -1268,6 +1352,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool IsChild(IntPtr hWndParent, IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    private static extern void keybd_event(byte virtualKey, byte scanCode, uint flags, UIntPtr extraInfo);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetClassName(IntPtr hWnd, ref char className, int maxCount);

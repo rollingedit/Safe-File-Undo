@@ -139,6 +139,12 @@ public static class SafeOpsOwnedInputNative
         keybd_event(0x2E, 0, 0x0002, UIntPtr.Zero);
     }
 
+    public static void SendEnter()
+    {
+        keybd_event(0x0D, 0, 0, UIntPtr.Zero);
+        keybd_event(0x0D, 0, 0x0002, UIntPtr.Zero);
+    }
+
     public static void SendF2()
     {
         keybd_event(0x71, 0, 0, UIntPtr.Zero);
@@ -361,11 +367,28 @@ function Rename-ExplorerInlineSelection {
         [string]$NewName
     )
 
+    $deadline = (Get-Date).AddSeconds(8)
+    $editFocused = $false
+    while ((Get-Date) -lt $deadline) {
+        $focused = [System.Windows.Automation.AutomationElement]::FocusedElement
+        if ($focused -ne $null -and
+            $focused.Current.ControlType -eq [System.Windows.Automation.ControlType]::Edit) {
+            $editFocused = $true
+            break
+        }
+
+        Start-Sleep -Milliseconds 100
+    }
+
+    if (-not $editFocused) {
+        throw "Explorer inline rename edit did not become focused before typing the new name."
+    }
+
     [System.Windows.Forms.SendKeys]::SendWait("^a")
     Start-Sleep -Milliseconds 150
     [System.Windows.Forms.SendKeys]::SendWait($NewName)
     Start-Sleep -Milliseconds 150
-    [System.Windows.Forms.SendKeys]::SendWait("{ENTER}")
+    [SafeOpsOwnedInputNative]::SendEnter()
 }
 
 function Wait-ForNamedWindow {

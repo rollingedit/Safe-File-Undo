@@ -72,6 +72,15 @@ public partial class App : System.Windows.Application
                 Directory.CreateDirectory(root);
                 using SafeOpsWorkspace workspace = SafeOpsWorkspace.Open(root);
                 using var bridge = new ExplorerOwnedInputBridge(workspace);
+                string staleFolder = Path.Combine(root, "Stale");
+                string stalePath = Path.Combine(staleFolder, "stale-context.txt");
+                Directory.CreateDirectory(staleFolder);
+                File.WriteAllText(stalePath, "stale context");
+                if (!bridge.SelfTestContextMenuSnapshotIsOneShot(staleFolder, stalePath))
+                {
+                    Environment.Exit(1);
+                }
+
                 Environment.Exit(0);
             }
             catch

@@ -7,7 +7,7 @@ namespace SafeOps.Notifications;
 
 public sealed class WindowsToastNotificationService
 {
-    public const string AppUserModelId = "SafeOps.Desktop";
+    public const string AppUserModelId = "SafeFileUndo.Desktop";
 
     public NotificationDeliveryResult Show(NotificationRequest request, string executablePath)
     {

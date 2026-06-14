@@ -150,7 +150,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         if (virtualKey == VirtualKeyReturn &&
             !string.IsNullOrWhiteSpace(_pendingRenamePath) &&
-            TryReadFocusedExplorerInlineRename(out string? editedName) &&
+            TryReadFocusedExplorerInlineRenameWithRetry(out string? editedName) &&
             Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
         {
             System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
@@ -307,7 +307,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         {
             MOUSEHOOKSTRUCT mouseDown = Marshal.PtrToStructure<MOUSEHOOKSTRUCT>(lParam);
             if (!string.IsNullOrWhiteSpace(_pendingRenamePath) &&
-                TryReadFocusedExplorerInlineRename(out string? editedName) &&
+                TryReadFocusedExplorerInlineRenameWithRetry(out string? editedName) &&
                 Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
             {
                 System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
@@ -1073,6 +1073,24 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         keybd_event((byte)virtualKey, 0, KeyEventKeyUp, UIntPtr.Zero);
     }
 
+    private static bool TryReadFocusedExplorerInlineRenameWithRetry(out string editedName)
+    {
+        for (int attempt = 0; attempt < 8; attempt++)
+        {
+            if (TryReadFocusedExplorerInlineRename(out editedName))
+            {
+                Trace($"inline rename read attempt={attempt + 1} value={editedName}");
+                return true;
+            }
+
+            Thread.Sleep(50);
+        }
+
+        editedName = string.Empty;
+        Trace("inline rename read failed after retry");
+        return false;
+    }
+
     private static bool TryReadFocusedExplorerInlineRename(out string editedName)
     {
         editedName = string.Empty;
@@ -1092,9 +1110,11 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         info.Size = Marshal.SizeOf<GUITHREADINFO>();
         if (!GetGUIThreadInfo(threadId, ref info) || info.Focus == IntPtr.Zero)
         {
+            Trace("inline rename focus unavailable; trying automation");
             return TryReadFocusedAutomationEdit(explorer, out editedName);
         }
 
+        Trace($"inline rename focus class={GetWindowClassName(info.Focus)} text={GetWindowTextValue(info.Focus)}");
         if (!string.Equals(GetWindowClassName(info.Focus), "Edit", StringComparison.Ordinal))
         {
             return TryReadFocusedAutomationEdit(explorer, out editedName);
@@ -1120,8 +1140,19 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             AutomationElementCollection edits = root.FindAll(
                 TreeScope.Descendants,
                 new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Edit));
+            Trace($"inline rename automation edit count={edits.Count}");
             foreach (AutomationElement edit in edits)
             {
+                string editName = string.Empty;
+                try
+                {
+                    editName = edit.Current.Name;
+                }
+                catch (ElementNotAvailableException)
+                {
+                }
+
+                Trace($"inline rename automation candidate name={editName}");
                 if (TryReadAutomationEditValue(edit, out editedName))
                 {
                     Trace($"inline rename automation edit name={edit.Current.Name}");

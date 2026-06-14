@@ -912,16 +912,19 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     {
         string details = string.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error;
         Trace($"operation failed message={message} details={details.Trim()}");
+        ShowNativeWarning(message + "\nNo file changes were made by Safe File Undo.");
     }
 
     private static void ShowUnavailable(string reason)
     {
         Trace($"operation blocked reason={reason}");
+        ShowNativeWarning(reason + "\nNo file changes were made.");
     }
 
     private static void ShowBridgeFailure(Exception exception)
     {
-        ShowUnavailable("Safe File Undo hit an internal ownership error before the Explorer operation could run: " + exception.Message);
+        Trace($"operation internal failure {exception.GetType().Name}: {exception.Message}");
+        ShowUnavailable("Safe File Undo blocked this Explorer action because an internal ownership error occurred.");
     }
 
     private static bool IsRecoverableBridgeException(Exception exception)
@@ -987,6 +990,16 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             : Path.Combine("...", Path.GetFileName(parent), Path.GetFileName(fullPath));
     }
 
+    private static void ShowNativeWarning(string message)
+    {
+        IntPtr owner = ExplorerCtrlZBridge.GetFocusedExplorerRootWindow();
+        _ = MessageBoxW(
+            owner,
+            message,
+            "Safe File Undo",
+            MessageBoxOk | MessageBoxIconWarning);
+    }
+
     private enum ExplorerOwnedInput
     {
         None,
@@ -996,6 +1009,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         Delete,
         Rename
     }
+
+    private const uint MessageBoxOk = 0x00000000;
+    private const uint MessageBoxIconWarning = 0x00000030;
 
     private enum ExplorerContextMenuCommand
     {
@@ -1264,6 +1280,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? moduleName);
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
 
     private static string GetWindowClassName(IntPtr window)
     {

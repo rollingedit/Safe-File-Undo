@@ -124,8 +124,11 @@ internal static class WindowsIntegrationRepair
             ?? throw new InvalidOperationException("Safe File Undo could not open startup registry key.");
         string installRoot = Path.GetDirectoryName(safeOpsExe) ?? "";
         string desktopExe = Path.Combine(installRoot, "Safe File Undo.Desktop.exe");
-        string startupExe = File.Exists(desktopExe) ? desktopExe : safeOpsExe;
-        string startupArguments = File.Exists(desktopExe) ? "--tray-ui" : "--ui --tray-ui";
-        startupRoot.SetValue("Safe File Undo", $"\"{startupExe}\" {startupArguments}", RegistryValueKind.String);
+        if (!File.Exists(desktopExe))
+        {
+            throw new FileNotFoundException("Safe File Undo desktop startup executable was not found.", desktopExe);
+        }
+
+        startupRoot.SetValue("Safe File Undo", $"\"{desktopExe}\" --tray-ui", RegistryValueKind.String);
     }
 }

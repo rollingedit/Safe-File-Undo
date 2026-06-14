@@ -271,7 +271,7 @@ function Assert-SparsePackageTrusted {
 
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
     if ($signature.Status -ne "Valid") {
-        throw "Sparse package registration requires a trusted signed MSIX. Use SafeFileUndoSetup.exe without --register-sparse-package for the no-paid-signing install path. MSIX signature status: $($signature.Status)."
+        throw "Sparse package registration requires a trusted signed MSIX. Use Safe File Undo Setup.exe without --register-sparse-package for the no-paid-signing install path. MSIX signature status: $($signature.Status)."
     }
 }
 

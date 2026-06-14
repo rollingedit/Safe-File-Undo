@@ -329,7 +329,7 @@ if (args is ["--from-explorer", "--manifest", var manifestPath])
 {
     if (!File.Exists(manifestPath))
     {
-        Console.Error.WriteLine($"SafeOps Explorer manifest was not found: {manifestPath}");
+        Console.Error.WriteLine($"Safe File Undo Explorer manifest was not found: {manifestPath}");
         Environment.ExitCode = 1;
         return;
     }
@@ -344,7 +344,7 @@ if (args is ["--from-explorer", "--manifest", var manifestPath])
     }
     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
     {
-        Console.Error.WriteLine($"SafeOps Explorer manifest could not be removed after reading: {ex.Message}");
+        Console.Error.WriteLine($"Safe File Undo Explorer manifest could not be removed after reading: {ex.Message}");
         Environment.ExitCode = 1;
         return;
     }
@@ -425,7 +425,7 @@ if (args is ["--self-test-explorer-chooser"])
         }
     }
 
-    Console.WriteLine("SafeOps Explorer chooser smoke passed.");
+    Console.WriteLine("Safe File Undo Explorer chooser smoke passed.");
     Console.WriteLine(root);
     return;
 }
@@ -564,6 +564,21 @@ if (args is ["--self-test-integration-repair"])
         AssertRegistryValue(classesRoot + @"\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
         AssertRegistryValue(startupRoot, "Safe File Undo", $"\"{desktopExe}\" --tray-ui");
+        File.Delete(desktopExe);
+        bool blockedConsoleStartupRepair = false;
+        try
+        {
+            WindowsIntegrationRepair.Repair(exe, shellDll, classesRoot, startupRoot);
+        }
+        catch (FileNotFoundException ex) when (string.Equals(ex.FileName, desktopExe, StringComparison.OrdinalIgnoreCase))
+        {
+            blockedConsoleStartupRepair = true;
+        }
+
+        if (!blockedConsoleStartupRepair)
+        {
+            throw new InvalidOperationException("Integration repair allowed console broker startup registration.");
+        }
     }
     finally
     {
@@ -936,7 +951,7 @@ if (args is ["--self-test-cli-operations"])
         throw new InvalidOperationException("CLI operation smoke did not persist all expected transactions.");
     }
 
-    Console.WriteLine("SafeOps CLI operation smoke test passed.");
+    Console.WriteLine("Safe File Undo CLI operation smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -955,7 +970,7 @@ if (args is ["--self-test-cli-failure"])
         throw new InvalidOperationException("CLI failure smoke did not return a clean operation error.");
     }
 
-    Console.WriteLine("SafeOps CLI failure smoke test passed.");
+    Console.WriteLine("Safe File Undo CLI failure smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1093,7 +1108,7 @@ if (args is ["--self-test-cli-undo-delete"])
         throw new InvalidOperationException("CLI undo smoke did not restore the deleted file.");
     }
 
-    Console.WriteLine("SafeOps CLI delete undo smoke test passed.");
+    Console.WriteLine("Safe File Undo CLI delete undo smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1127,7 +1142,7 @@ if (args is ["--self-test-cli-undo-move-rename"])
         throw new InvalidOperationException("CLI rename undo smoke did not restore the original name.");
     }
 
-    Console.WriteLine("SafeOps CLI move/rename undo smoke test passed.");
+    Console.WriteLine("Safe File Undo CLI move/rename undo smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1175,7 +1190,7 @@ if (args is ["--self-test-cli-undo-copy-replace"])
         throw new InvalidOperationException("CLI replace undo smoke did not restore the original destination.");
     }
 
-    Console.WriteLine("SafeOps CLI copy/replace undo smoke test passed.");
+    Console.WriteLine("Safe File Undo CLI copy/replace undo smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1204,7 +1219,7 @@ if (args is ["--self-test-cli-undo-folder-merge"])
         throw new InvalidOperationException("CLI folder merge undo smoke did not restore the destination state.");
     }
 
-    Console.WriteLine("SafeOps CLI folder merge undo smoke test passed.");
+    Console.WriteLine("Safe File Undo CLI folder merge undo smoke test passed.");
     Console.WriteLine(root);
     return;
 }
@@ -1629,7 +1644,7 @@ if (args is ["--self-test-journaled-folder-merge"])
 }
 
 Console.WriteLine("Safe File Undo developer build");
-Console.WriteLine("Exact undo contract: SafeOps reports only owned, verified operation states.");
+Console.WriteLine("Exact undo contract: Safe File Undo reports only owned, verified operation states.");
 Console.WriteLine($"Supported operations planned: {string.Join(", ", Enum.GetNames<OperationType>())}");
 
 static void WriteDeletePreview(string root, string path, TextWriter writer)

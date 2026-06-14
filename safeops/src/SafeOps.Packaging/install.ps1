@@ -207,6 +207,42 @@ function Stop-InstalledSafeOpsProcesses {
     }
 }
 
+function Invoke-ExistingUninstall {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Root,
+
+        [Parameter(Mandatory)]
+        [string]$ClassesRoot,
+
+        [Parameter(Mandatory)]
+        [string]$RunRoot,
+
+        [Parameter(Mandatory)]
+        [string]$ProgramsRoot
+    )
+
+    $existingTools = Join-Path $Root "tools"
+    $existingUninstall = Join-Path $existingTools "uninstall.ps1"
+    if (Test-Path -LiteralPath $existingUninstall) {
+        & $existingUninstall `
+            -InstallRoot $Root `
+            -RegistryRoot $ClassesRoot `
+            -StartupRegistryRoot $RunRoot `
+            -StartMenuProgramsRoot $ProgramsRoot `
+            -KeepFiles
+        if ($LASTEXITCODE -ne 0) {
+            throw "Existing Safe File Undo uninstall failed with exit code $LASTEXITCODE."
+        }
+    }
+    else {
+        $shortcutPath = Join-Path $ProgramsRoot "Safe File Undo.lnk"
+        if (Test-Path -LiteralPath $shortcutPath) {
+            Remove-Item -LiteralPath $shortcutPath -Force
+        }
+    }
+}
+
 function New-SafeOpsShortcut {
     param(
         [Parameter(Mandatory)]
@@ -262,19 +298,23 @@ if (-not $AllowUnsigned) {
 $existingExe = Join-Path $InstallRoot "Safe File Undo.exe"
 if (Test-Path $existingExe) {
     Invoke-UpgradeGuard -SafeFileUndoExe $existingExe
+}
+
+if (Test-Path -LiteralPath $InstallRoot) {
+    Stop-InstalledSafeOpsProcesses -Root $InstallRoot
+    Invoke-ExistingUninstall `
+        -Root $InstallRoot `
+        -ClassesRoot $RegistryRoot `
+        -RunRoot $StartupRegistryRoot `
+        -ProgramsRoot $StartMenuProgramsRoot
     Stop-InstalledSafeOpsProcesses -Root $InstallRoot
 }
 
 $installParent = Split-Path -Parent $InstallRoot
 New-Item -ItemType Directory -Path $installParent -Force | Out-Null
 $stagingRoot = "$InstallRoot.installing"
-$backupRoot = "$InstallRoot.previous"
 if (Test-Path $stagingRoot) {
     Remove-Item -LiteralPath $stagingRoot -Recurse -Force
-}
-
-if (Test-Path $backupRoot) {
-    Remove-Item -LiteralPath $backupRoot -Recurse -Force
 }
 
 New-Item -ItemType Directory -Path $stagingRoot -Force | Out-Null
@@ -282,16 +322,12 @@ Copy-Item -Path (Join-Path $packageRootPath "*") -Destination $stagingRoot -Recu
 
 try {
     if (Test-Path $InstallRoot) {
-        Move-Item -LiteralPath $InstallRoot -Destination $backupRoot
+        Remove-Item -LiteralPath $InstallRoot -Recurse -Force
     }
 
     Move-Item -LiteralPath $stagingRoot -Destination $InstallRoot
 }
 catch {
-    if ((-not (Test-Path $InstallRoot)) -and (Test-Path $backupRoot)) {
-        Move-Item -LiteralPath $backupRoot -Destination $InstallRoot
-    }
-
     throw
 }
 
@@ -334,10 +370,6 @@ $receipt = [ordered]@{
     startupRegistered = -not $NoStartup
 }
 $receipt | ConvertTo-Json | Set-Content -Path (Join-Path $InstallRoot "INSTALL_RECEIPT.json")
-
-if (Test-Path $backupRoot) {
-    Remove-Item -LiteralPath $backupRoot -Recurse -Force
-}
 
 if (-not $NoLaunch) {
     Start-Process -FilePath $installedDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $InstallRoot

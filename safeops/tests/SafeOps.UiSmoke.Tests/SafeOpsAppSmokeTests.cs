@@ -72,14 +72,16 @@ public sealed class SafeOpsAppSmokeTests
             CreateNoWindow = true
         }) ?? throw new InvalidOperationException("Failed to start dotnet.");
 
-        string output = process.StandardOutput.ReadToEnd();
-        string error = process.StandardError.ReadToEnd();
+        Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> errorTask = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(TimeSpan.FromSeconds(30)))
         {
             process.Kill(entireProcessTree: true);
             throw new TimeoutException("SafeOps app smoke command timed out.");
         }
 
+        string output = outputTask.GetAwaiter().GetResult();
+        string error = errorTask.GetAwaiter().GetResult();
         return new CommandResult(process.ExitCode, output, error);
     }
 

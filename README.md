@@ -10,11 +10,11 @@ The product goal is strict:
 - Safe File Undo owns normal Explorer file operations before mutation when it can prove the exact action, source, destination, and affected item.
 - Normal copy, cut, paste, move, delete, replace, and rename do not open Safe File Undo windows or confirmation prompts.
 - File Explorer filesystem `Ctrl+Z` is the only automatic decision UI.
-- Explorer filesystem `Ctrl+Z` must always interject through Safe File Undo. It either shows an exact compact `Approve` / `Reject` undo prompt or blocks clearly when exact undo is unavailable.
+- Explorer filesystem `Ctrl+Z` is owned by Safe File Undo. It shows an exact compact `Approve` / `Reject` undo prompt only when the tracked Safe File Undo stack has a real file operation to undo; if the tracked stack is empty, it silently does nothing and never falls through to native Explorer file undo.
 - Safe File Undo must not affect `Ctrl+Z` in other apps, text fields, dialogs, terminals, browsers, editors, or non-filesystem Explorer UI.
 - Safe File Undo must never guess, inspect Explorer's private native undo stack, or silently fall back to native Explorer file undo.
 
-Current release status: not ready for user audit. The repository is being rebuilt against the strict contract above. Any old flow that opens a main/history/status window, a rename prompt, a progress window, or a normal-operation confirmation during Explorer use is a release blocker.
+Current release status: not ready for user audit. Manual installed audit found a Ctrl+Z tracking miss after Explorer copy/paste, so the artifact must be rebuilt and re-proven from real installed Explorer operations before it can be treated as ready.
 
 ## Non-Negotiable UX
 
@@ -32,20 +32,18 @@ The final app must behave like this:
 6. Full paths, transaction ids, payload paths, and step logs stay under collapsed Details/Show more.
 7. Buttons are `Approve` and `Reject`.
 8. UI must not be clipped. Text must fit at Windows desktop scaling used in validation.
-9. If Safe File Undo cannot prove the exact undo, it shows a clear unavailable/blocked state. It does not run native Explorer file undo.
+9. If the tracked Safe File Undo stack has no file operation to undo, `Ctrl+Z` does nothing silently. It does not run native Explorer file undo.
 
 ## Development Status
 
-Public docs and source are currently being corrected after manual audit found old behavior in installed builds. Do not treat any generated artifact as shippable until the rebuilt installer and real Explorer validation pass.
+Public docs and source are being corrected after manual audit found old behavior in installed builds. Do not treat any generated artifact as shippable until the final isolated real Explorer validation passes after the latest ownership fixes.
 
-Known teardown targets:
+Remaining release blockers:
 
-- Remove old automatic main/history/status UI from production paths.
-- Remove old Safe File Undo rename prompt behavior from normal Explorer rename paths.
-- Remove normal-operation confirmation prompts.
-- Make installer/startup silent after install, with installer progress visible during install.
-- Make Ctrl+Z behavior match the strict contract for every Explorer filesystem undo kind.
-- Add real tests that fail on old UI, clipped UI, pass-through Explorer filesystem Ctrl+Z, and seeded-only proof.
+- Rebuild the one-EXE installer after the latest ownership and reinstall fixes.
+- Final isolated live Explorer proof after the latest ownership fixes.
+- User manual audit of the rebuilt one-EXE installer and installed File Explorer behavior.
+- Push only after explicit approval.
 
 ## Build
 

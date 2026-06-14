@@ -440,6 +440,9 @@ try {
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
+    $staleInstalledFile = Join-Path $releaseInstallRoot "stale-old-build.txt"
+    Set-Content -Path $staleInstalledFile -Value "old build file that reinstall must remove"
+
     & $releaseInstallScript `
         -PackageRoot $packageRootPath `
         -InstallRoot $releaseInstallRoot `
@@ -452,6 +455,16 @@ try {
     if (-not (Test-Path $releaseInstalledExe)) {
         throw "Installer upgrade did not preserve installed Safe File Undo.exe at $releaseInstallRoot"
     }
+
+    if (Test-Path $staleInstalledFile) {
+        throw "Installer reinstall layered over old files instead of removing stale installed app content: $staleInstalledFile"
+    }
+
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Name "SafeFileUndoExe" -Expected $releaseInstalledExe
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
     if ((Get-Content -Raw -Path $releaseDataSentinel).Trim() -ne "release transaction data sentinel") {
         throw "Installer upgrade changed release data sentinel: $releaseDataSentinel"

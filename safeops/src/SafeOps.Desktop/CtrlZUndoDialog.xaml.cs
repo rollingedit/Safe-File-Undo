@@ -15,30 +15,12 @@ public partial class CtrlZUndoDialog : Window
         DetailsText.Text = preview.Details;
     }
 
-    private CtrlZUndoDialog()
-    {
-        InitializeComponent();
-        OperationText.Text = "Cannot undo exactly";
-        MessageText.Text = "Safe File Undo does not know the exact Explorer undo for this window.\nNo file changes were made.";
-        DetailsExpander.Visibility = Visibility.Collapsed;
-        RunUndoButton.Visibility = Visibility.Collapsed;
-        RejectButton.Content = "_OK";
-        RejectButton.IsDefault = true;
-    }
-
     public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview)
     {
         var dialog = new CtrlZUndoDialog(preview);
         ConfigureOwnerAndPosition(dialog, ownerWindow);
 
         return dialog.ShowDialog() == true;
-    }
-
-    public static void ShowUnavailable(IntPtr ownerWindow)
-    {
-        var dialog = new CtrlZUndoDialog();
-        ConfigureOwnerAndPosition(dialog, ownerWindow);
-        dialog.ShowDialog();
     }
 
     private void RejectButton_Click(object sender, RoutedEventArgs e)

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Windows.Automation;
 using Forms = System.Windows.Forms;
 
 namespace SafeOps.Desktop;
@@ -9,22 +10,28 @@ namespace SafeOps.Desktop;
 internal enum ExplorerCtrlZAction
 {
     ForwardNativeCtrlZ,
-    BlockUnavailable,
+    SwallowNoOp,
+    SwallowTrackingMiss,
     ShowSafeOpsUndo
 }
 
 internal static class ExplorerCtrlZDecision
 {
-    public static ExplorerCtrlZAction Decide(bool isFileExplorerWindowFocused, bool hasOwnedUndo)
+    public static ExplorerCtrlZAction Decide(bool isFileExplorerWindowFocused, bool hasOwnedUndo, bool explorerUndoActive)
     {
         if (!isFileExplorerWindowFocused)
         {
             return ExplorerCtrlZAction.ForwardNativeCtrlZ;
         }
 
-        return hasOwnedUndo
-            ? ExplorerCtrlZAction.ShowSafeOpsUndo
-            : ExplorerCtrlZAction.BlockUnavailable;
+        if (hasOwnedUndo)
+        {
+            return ExplorerCtrlZAction.ShowSafeOpsUndo;
+        }
+
+        return explorerUndoActive
+            ? ExplorerCtrlZAction.SwallowTrackingMiss
+            : ExplorerCtrlZAction.SwallowNoOp;
     }
 }
 
@@ -53,16 +60,14 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     private readonly SafeOpsWorkspace _workspace;
     private readonly Action<OwnedUndoPreview> _showOwnedUndo;
-    private readonly Action _showUnavailable;
     private readonly HotKeyWindow _window;
     private bool _registered;
     private bool _disposed;
 
-    public ExplorerCtrlZBridge(SafeOpsWorkspace workspace, Action<OwnedUndoPreview> showOwnedUndo, Action showUnavailable)
+    public ExplorerCtrlZBridge(SafeOpsWorkspace workspace, Action<OwnedUndoPreview> showOwnedUndo)
     {
         _workspace = workspace;
         _showOwnedUndo = showOwnedUndo;
-        _showUnavailable = showUnavailable;
         _window = new HotKeyWindow(this);
         _registered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
         if (!_registered)
@@ -101,17 +106,24 @@ public sealed class ExplorerCtrlZBridge : IDisposable
     private void HandleHotKey(bool isFileExplorerWindowFocused, bool forwardNativeCtrlZ)
     {
         OwnedUndoPreview? ownedUndo = _workspace.FindMostRecentAvailableUndoPreview();
-        ExplorerCtrlZAction action = ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused, ownedUndo is not null);
-        Trace($"decision focused={isFileExplorerWindowFocused} ownedUndo={ownedUndo is not null} action={action}");
+        bool explorerUndoActive = isFileExplorerWindowFocused && IsExplorerUndoSignalActive();
+        ExplorerCtrlZAction action = ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused, ownedUndo is not null, explorerUndoActive);
+        Trace($"decision focused={isFileExplorerWindowFocused} ownedUndo={ownedUndo is not null} explorerUndoActive={explorerUndoActive} action={action}");
         if (action == ExplorerCtrlZAction.ShowSafeOpsUndo && ownedUndo is not null)
         {
             _showOwnedUndo(ownedUndo);
             return;
         }
 
-        if (action == ExplorerCtrlZAction.BlockUnavailable)
+        if (action == ExplorerCtrlZAction.SwallowNoOp)
         {
-            _showUnavailable();
+            Trace("swallow-no-op");
+            return;
+        }
+
+        if (action == ExplorerCtrlZAction.SwallowTrackingMiss)
+        {
+            Trace("swallow-tracking-miss");
             return;
         }
 
@@ -119,6 +131,55 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             ForwardCtrlZ();
         }
+    }
+
+    internal static bool IsExplorerUndoSignalActive()
+    {
+        IntPtr explorerRoot = GetFocusedExplorerRootWindow();
+        if (explorerRoot == IntPtr.Zero)
+        {
+            return false;
+        }
+
+        try
+        {
+            AutomationElement root = AutomationElement.FromHandle(explorerRoot);
+            var condition = new OrCondition(
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.Button),
+                new PropertyCondition(AutomationElement.ControlTypeProperty, ControlType.MenuItem));
+            AutomationElementCollection elements = root.FindAll(TreeScope.Descendants, condition);
+            foreach (AutomationElement element in elements)
+            {
+                string name = NormalizeAutomationName(element.Current.Name);
+                if ((name == "undo" || name.StartsWith("undo ", StringComparison.Ordinal)) &&
+                    element.Current.IsEnabled)
+                {
+                    Trace($"explorer-undo-signal=true name={element.Current.Name}");
+                    return true;
+                }
+            }
+        }
+        catch (ElementNotAvailableException)
+        {
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (COMException)
+        {
+        }
+
+        Trace("explorer-undo-signal=false");
+        return false;
+    }
+
+    private static string NormalizeAutomationName(string text)
+    {
+        return text
+            .Replace("&", "", StringComparison.Ordinal)
+            .Replace("_", "", StringComparison.Ordinal)
+            .Trim()
+            .ToLowerInvariant();
     }
 
     private void ForwardCtrlZ()
@@ -207,6 +268,12 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             using Process process = Process.GetProcessById((int)processId);
             bool isExplorer = string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
+            if (isExplorer && IsExplorerTextInputFocused(foregroundWindow))
+            {
+                Trace($"focused=false reason=text-input title={GetWindowTitle(foregroundWindow)}");
+                return false;
+            }
+
             Trace($"focused={isExplorer} class={GetWindowClassName(foregroundWindow)} title={GetWindowTitle(foregroundWindow)} process={process.ProcessName}");
             return isExplorer;
         }
@@ -219,6 +286,42 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return false;
         }
         catch (Win32Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsExplorerTextInputFocused(IntPtr explorerRoot)
+    {
+        _ = GetWindowThreadProcessId(explorerRoot, out uint threadId);
+        if (threadId != 0)
+        {
+            var info = new GUITHREADINFO
+            {
+                Size = Marshal.SizeOf<GUITHREADINFO>()
+            };
+            if (GetGUIThreadInfo(threadId, ref info) &&
+                info.Focus != IntPtr.Zero &&
+                string.Equals(GetWindowClassName(info.Focus), "Edit", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        try
+        {
+            AutomationElement focused = AutomationElement.FocusedElement;
+            return focused.Current.ControlType == ControlType.Edit;
+        }
+        catch (ElementNotAvailableException)
+        {
+            return false;
+        }
+        catch (InvalidOperationException)
+        {
+            return false;
+        }
+        catch (COMException)
         {
             return false;
         }
@@ -344,6 +447,29 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         public UIntPtr ExtraInfo;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GUITHREADINFO
+    {
+        public int Size;
+        public int Flags;
+        public IntPtr Active;
+        public IntPtr Focus;
+        public IntPtr Capture;
+        public IntPtr MenuOwner;
+        public IntPtr MoveSize;
+        public IntPtr Caret;
+        public RECT CaretRect;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct RECT
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
@@ -362,6 +488,9 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool GetGUIThreadInfo(uint threadId, ref GUITHREADINFO info);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern int GetClassName(IntPtr hWnd, ref char className, int maxCount);

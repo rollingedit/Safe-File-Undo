@@ -107,7 +107,7 @@ try {
         "- Safe File Undo never inspects or predicts Explorer's private native Ctrl+Z stack.",
         "- Explorer filesystem Ctrl+Z always interjects through Safe File Undo.",
         "- Exact undo applies only to operations performed through Safe File Undo.",
-        "- Current release status is blocked until ordinary Explorer copy, move, rename, delete, and replace operations create exact Safe File Undo transactions."
+        "- Current release status is not ready for user audit until the rebuilt installer passes isolated real Explorer ownership proof."
     )
     Set-Content -Path (Join-Path $bundleRoot "LOCAL_RELEASE_README.txt") -Value $readme
 

@@ -33,7 +33,7 @@ public sealed class TrayStatusController : IDisposable
         };
         if (enableCtrlZBridge)
         {
-            _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo, ShowUnavailableUndo);
+            _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
         }
 
         if (enableOwnedInputBridge)
@@ -93,16 +93,6 @@ public sealed class TrayStatusController : IDisposable
             }
 
             TraceCtrlZ("tray-dispatch-end");
-        });
-    }
-
-    private void ShowUnavailableUndo()
-    {
-        TraceCtrlZ("tray-show-unavailable-undo");
-        System.Windows.Application.Current.Dispatcher.Invoke(() =>
-        {
-            CtrlZUndoDialog.ShowUnavailable(ExplorerCtrlZBridge.GetFocusedExplorerRootWindow());
-            TraceCtrlZ("tray-unavailable-dialog-closed");
         });
     }
 

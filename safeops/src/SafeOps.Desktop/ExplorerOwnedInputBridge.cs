@@ -14,8 +14,12 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 {
     private const string TracePathEnvironmentVariable = "SAFEOPS_OWNED_INPUT_TRACE";
     private const string SafeOpsDropEffectFormat = "SafeOps Preferred DropEffect";
+    private const int CopyHotKeyId = 0x5a01;
+    private const int CutHotKeyId = 0x5a02;
+    private const int PasteHotKeyId = 0x5a03;
     private const int WhKeyboardLl = 13;
     private const int WhMouseLl = 14;
+    private const int WmHotKey = 0x0312;
     private const int WmKeyDown = 0x0100;
     private const int WmSysKeyDown = 0x0104;
     private const int WmRButtonUp = 0x0205;
@@ -30,13 +34,18 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private const ushort VirtualKeyF2 = 0x71;
     private const ushort VirtualKeyReturn = 0x0D;
     private const ushort VirtualKeyShift = 0x10;
+    private const uint ModControl = 0x0002;
+    private const uint ModNoRepeat = 0x4000;
     private const uint KeyEventKeyUp = 0x0002;
+    private const int InputKeyboard = 1;
 
     private readonly SafeOpsWorkspace _workspace;
     private readonly LowLevelHookProc _keyboardCallback;
     private readonly LowLevelHookProc _mouseCallback;
+    private readonly HotKeyWindow _hotKeyWindow;
     private IntPtr _keyboardHook;
     private IntPtr _mouseHook;
+    private readonly List<int> _registeredHotKeys = [];
     private ExplorerContext? _contextMenuContext;
     private DragCandidate? _dragCandidate;
     private SlowClickCandidate? _slowClickCandidate;
@@ -49,6 +58,11 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         _workspace = workspace;
         _keyboardCallback = KeyboardHookCallback;
         _mouseCallback = MouseHookCallback;
+        _hotKeyWindow = new HotKeyWindow(this);
+        RegisterOwnedHotKey(CopyHotKeyId, VirtualKeyC, "copy");
+        RegisterOwnedHotKey(CutHotKeyId, VirtualKeyX, "cut");
+        RegisterOwnedHotKey(PasteHotKeyId, VirtualKeyV, "paste");
+
         using Process currentProcess = Process.GetCurrentProcess();
         using ProcessModule? currentModule = currentProcess.MainModule;
         IntPtr module = GetModuleHandle(currentModule?.ModuleName);
@@ -88,6 +102,13 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             _mouseHook = IntPtr.Zero;
         }
 
+        foreach (int hotKeyId in _registeredHotKeys)
+        {
+            UnregisterHotKey(_hotKeyWindow.Handle, hotKeyId);
+        }
+
+        _registeredHotKeys.Clear();
+        _hotKeyWindow.DestroyHandle();
         _disposed = true;
     }
 
@@ -143,9 +164,6 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         bool controlDown = (GetAsyncKeyState(VirtualKeyControl) & 0x8000) != 0;
         ExplorerOwnedInput input = (controlDown, virtualKey) switch
         {
-            (true, VirtualKeyC) => ExplorerOwnedInput.Copy,
-            (true, VirtualKeyX) => ExplorerOwnedInput.Cut,
-            (true, VirtualKeyV) => ExplorerOwnedInput.Paste,
             (false, VirtualKeyDelete) => ExplorerOwnedInput.Delete,
             (false, VirtualKeyF2) => ExplorerOwnedInput.Rename,
             _ => ExplorerOwnedInput.None
@@ -202,6 +220,48 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         });
 
         return 1;
+    }
+
+    private void HandleHotKey(int hotKeyId)
+    {
+        ExplorerOwnedInput input = hotKeyId switch
+        {
+            CopyHotKeyId => ExplorerOwnedInput.Copy,
+            CutHotKeyId => ExplorerOwnedInput.Cut,
+            PasteHotKeyId => ExplorerOwnedInput.Paste,
+            _ => ExplorerOwnedInput.None
+        };
+        if (input == ExplorerOwnedInput.None)
+        {
+            return;
+        }
+
+        Trace($"hotkey input={input}");
+        if (!ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused())
+        {
+            Trace($"hotkey forward input={input} reason=not-file-explorer");
+            ForwardHotKey(hotKeyId, input);
+            return;
+        }
+
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        {
+            Trace($"hotkey busy input={input}");
+            return;
+        }
+
+        try
+        {
+            TryHandleOwnedInput(input);
+        }
+        catch (Exception ex) when (IsRecoverableBridgeException(ex))
+        {
+            ShowBridgeFailure(ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
     }
 
     private IntPtr MouseHookCallback(int code, IntPtr wParam, IntPtr lParam)
@@ -917,6 +977,80 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         return false;
     }
 
+    private void RegisterOwnedHotKey(int id, ushort virtualKey, string name)
+    {
+        if (!RegisterHotKey(_hotKeyWindow.Handle, id, ModControl | ModNoRepeat, virtualKey))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), $"Safe File Undo could not register Explorer {name} ownership.");
+        }
+
+        _registeredHotKeys.Add(id);
+    }
+
+    private void ForwardHotKey(int hotKeyId, ExplorerOwnedInput input)
+    {
+        ushort virtualKey = input switch
+        {
+            ExplorerOwnedInput.Copy => VirtualKeyC,
+            ExplorerOwnedInput.Cut => VirtualKeyX,
+            ExplorerOwnedInput.Paste => VirtualKeyV,
+            _ => 0
+        };
+        if (virtualKey == 0)
+        {
+            return;
+        }
+
+        bool wasRegistered = _registeredHotKeys.Remove(hotKeyId);
+        if (wasRegistered)
+        {
+            UnregisterHotKey(_hotKeyWindow.Handle, hotKeyId);
+        }
+
+        try
+        {
+            INPUT[] inputs =
+            [
+                KeyboardInput(VirtualKeyControl, 0),
+                KeyboardInput(virtualKey, 0),
+                KeyboardInput(virtualKey, KeyEventKeyUp),
+                KeyboardInput(VirtualKeyControl, KeyEventKeyUp)
+            ];
+
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            if (sent != inputs.Length)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), $"Safe File Undo could not forward Ctrl+{(char)virtualKey}.");
+            }
+        }
+        finally
+        {
+            if (wasRegistered && !_disposed)
+            {
+                RegisterOwnedHotKey(hotKeyId, virtualKey, input.ToString().ToLowerInvariant());
+            }
+        }
+    }
+
+    private static INPUT KeyboardInput(ushort virtualKey, uint flags)
+    {
+        return new INPUT
+        {
+            Type = InputKeyboard,
+            Data = new INPUTUNION
+            {
+                Keyboard = new KEYBDINPUT
+                {
+                    VirtualKey = virtualKey,
+                    Scan = 0,
+                    Flags = flags,
+                    Time = 0,
+                    ExtraInfo = UIntPtr.Zero
+                }
+            }
+        };
+    }
+
     private static void SendFunctionKey(ushort virtualKey)
     {
         keybd_event((byte)virtualKey, 0, 0, UIntPtr.Zero);
@@ -1107,6 +1241,28 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         Rename
     }
 
+    private sealed class HotKeyWindow : System.Windows.Forms.NativeWindow
+    {
+        private readonly ExplorerOwnedInputBridge _owner;
+
+        public HotKeyWindow(ExplorerOwnedInputBridge owner)
+        {
+            _owner = owner;
+            CreateHandle(new System.Windows.Forms.CreateParams());
+        }
+
+        protected override void WndProc(ref System.Windows.Forms.Message message)
+        {
+            if (message.Msg == WmHotKey)
+            {
+                _owner.HandleHotKey(message.WParam.ToInt32());
+                return;
+            }
+
+            base.WndProc(ref message);
+        }
+    }
+
     private sealed record ExplorerContext(string? FolderPath, IReadOnlyList<string> SelectedPaths)
     {
         public static ExplorerContext? TryReadFocused()
@@ -1283,6 +1439,30 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     private delegate IntPtr LowLevelHookProc(int code, IntPtr wParam, IntPtr lParam);
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct INPUT
+    {
+        public int Type;
+        public INPUTUNION Data;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct INPUTUNION
+    {
+        [FieldOffset(0)]
+        public KEYBDINPUT Keyboard;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct KEYBDINPUT
+    {
+        public ushort VirtualKey;
+        public ushort Scan;
+        public uint Flags;
+        public uint Time;
+        public UIntPtr ExtraInfo;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct POINT
     {
         public int X;
@@ -1323,6 +1503,14 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int hookId, LowLevelHookProc callback, IntPtr module, uint threadId);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, ushort vk);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
 
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
@@ -1370,6 +1558,9 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern uint SendInput(uint inputCount, INPUT[] inputs, int inputSize);
 
     private static string GetWindowClassName(IntPtr window)
     {

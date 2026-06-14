@@ -14,7 +14,7 @@ The product goal is strict:
 - Safe File Undo must not affect `Ctrl+Z` in other apps, text fields, dialogs, terminals, browsers, editors, or non-filesystem Explorer UI.
 - Safe File Undo must never derive undo details from Explorer's private native undo stack or silently fall back to native Explorer file undo.
 
-Current release status: prior isolated Windows Sandbox proof passed for the rebuilt owned-operation and Ctrl+Z flow. The live harness now has a stricter Ctrl+Z dialog contract gate, and the next live proof must satisfy that gate before claiming final manual-audit readiness. User manual audit and push still require explicit approval.
+Current release status: isolated Windows Sandbox proof passed for the rebuilt owned-operation and strict Ctrl+Z dialog flow. User manual audit and push still require explicit approval.
 
 ## Non-Negotiable UX
 
@@ -36,7 +36,7 @@ The final app must behave like this:
 
 ## Development Status
 
-Public docs and source have been corrected after manual audit found old behavior in installed builds. A prior isolated real Explorer validation passed after the slow-click rename and Ctrl+Z ownership fixes; the live validation harness has since been tightened so future passes must prove the exact compact Ctrl+Z dialog contract.
+Public docs and source have been corrected after manual audit found old behavior in installed builds. The latest isolated real Explorer validation passed after the inline rename modal fix and strict Ctrl+Z dialog contract gate.
 
 Remaining release blockers:
 

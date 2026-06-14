@@ -105,6 +105,15 @@ if ($null -eq $setupIcon) {
 }
 $setupIcon.Dispose()
 
+$setupUiSelfTest = Start-Process `
+    -FilePath $setupPath `
+    -ArgumentList @("--self-test-progress-ui") `
+    -Wait `
+    -PassThru
+if ($setupUiSelfTest.ExitCode -ne 0) {
+    throw "Safe File Undo Setup.exe progress UI self-test failed with exit code $($setupUiSelfTest.ExitCode)."
+}
+
 $archive = [System.IO.Compression.ZipFile]::OpenRead($bundleFullPath)
 try {
     $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('/', '\') })

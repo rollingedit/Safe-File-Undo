@@ -28,6 +28,11 @@ if (options.ShowHelp)
     return 0;
 }
 
+if (options.SelfTestProgressUi)
+{
+    return SetupProgressForm.SelfTestContract() ? 0 : 1;
+}
+
 if (options.Quiet)
 {
     try
@@ -251,11 +256,54 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         _title.Text = "Install failed";
         _close.Enabled = true;
     }
+
+    public static bool SelfTestContract()
+    {
+        using var form = new SetupProgressForm();
+        if (!string.Equals(form.Text, "Safe File Undo Setup", StringComparison.Ordinal) ||
+            form.StartPosition != FormStartPosition.CenterScreen ||
+            form.FormBorderStyle != FormBorderStyle.FixedDialog ||
+            form.MaximizeBox ||
+            form.MinimizeBox ||
+            form.ClientSize.Width < 320 ||
+            form.ClientSize.Height < 120 ||
+            !string.Equals(form._title.Text, "Installing Safe File Undo", StringComparison.Ordinal) ||
+            !string.Equals(form._message.Text, "Starting setup...", StringComparison.Ordinal) ||
+            form._progress.Minimum != 0 ||
+            form._progress.Maximum != 100 ||
+            form._progress.Value != 0 ||
+            form._close.Enabled)
+        {
+            return false;
+        }
+
+        form.Report(45, "Installing Safe File Undo...");
+        if (form._progress.Value != 45 ||
+            !string.Equals(form._message.Text, "Installing Safe File Undo...", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        form.MarkComplete("Safe File Undo installed.");
+        if (form._progress.Value != 100 ||
+            !string.Equals(form._title.Text, "Safe File Undo installed", StringComparison.Ordinal) ||
+            !form._close.Enabled)
+        {
+            return false;
+        }
+
+        using var failed = new SetupProgressForm();
+        failed.MarkFailed("Safe File Undo setup failed: test");
+        return failed._progress.Value == 0 &&
+            string.Equals(failed._title.Text, "Install failed", StringComparison.Ordinal) &&
+            failed._close.Enabled;
+    }
 }
 
 internal sealed record SetupOptions(
     bool Quiet,
     bool ShowHelp,
+    bool SelfTestProgressUi,
     string? InstallRoot,
     string? RegistryRoot,
     string? StartupRegistryRoot,
@@ -276,6 +324,7 @@ internal sealed record SetupOptions(
           --no-startup
           --no-launch
           --register-sparse-package
+          --self-test-progress-ui
           --help
         """;
 
@@ -283,6 +332,7 @@ internal sealed record SetupOptions(
     {
         bool quiet = false;
         bool help = false;
+        bool selfTestProgressUi = false;
         bool noStartup = false;
         bool noLaunch = false;
         bool registerSparsePackage = false;
@@ -303,6 +353,9 @@ internal sealed record SetupOptions(
                 case "-h":
                 case "/?":
                     help = true;
+                    break;
+                case "--self-test-progress-ui":
+                    selfTestProgressUi = true;
                     break;
                 case "--no-startup":
                     noStartup = true;
@@ -333,6 +386,7 @@ internal sealed record SetupOptions(
         return new SetupOptions(
             quiet,
             help,
+            selfTestProgressUi,
             installRoot,
             registryRoot,
             startupRegistryRoot,

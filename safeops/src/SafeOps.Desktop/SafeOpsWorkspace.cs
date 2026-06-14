@@ -62,6 +62,14 @@ public sealed class SafeOpsWorkspace : IDisposable
         return new SafeOpsHealthChecker(_database, _healthEvents, _transactions, PayloadRoot).Run(DateTimeOffset.UtcNow);
     }
 
+    public int RunRetentionSweep()
+    {
+        var retention = new RetentionManager(_payloads, _transactions);
+        int expired = retention.ExpireDuePayloads(DateTimeOffset.UtcNow).Count;
+        retention.PurgeExpiredPayloadFiles();
+        return expired;
+    }
+
     public IReadOnlyList<RepairResult> RunRepair()
     {
         return new SafeOpsRepairService(_database, PayloadRoot).Repair();

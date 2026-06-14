@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.IO;
 using System.Windows;
+using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace SafeOps.Desktop;
@@ -12,6 +13,7 @@ public sealed class TrayStatusController : IDisposable
     private readonly Forms.NotifyIcon _notifyIcon;
     private readonly ExplorerCtrlZBridge? _ctrlZBridge;
     private readonly ExplorerNativeOperationWatcher? _nativeOperationWatcher;
+    private readonly DispatcherTimer _retentionTimer;
     private bool _disposed;
 
     public TrayStatusController(
@@ -31,6 +33,15 @@ public sealed class TrayStatusController : IDisposable
             ContextMenuStrip = menu,
             Visible = true
         };
+
+        _retentionTimer = new DispatcherTimer(DispatcherPriority.Background, System.Windows.Application.Current.Dispatcher)
+        {
+            Interval = TimeSpan.FromHours(6)
+        };
+        _retentionTimer.Tick += (_, _) => RunRetentionSweepQuietly();
+        RunRetentionSweepQuietly();
+        _retentionTimer.Start();
+
         if (enableCtrlZBridge)
         {
             _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
@@ -64,6 +75,7 @@ public sealed class TrayStatusController : IDisposable
         }
 
         _notifyIcon.Visible = false;
+        _retentionTimer.Stop();
         _nativeOperationWatcher?.Dispose();
         _ctrlZBridge?.Dispose();
         _notifyIcon.Dispose();
@@ -93,6 +105,19 @@ public sealed class TrayStatusController : IDisposable
 
             TraceCtrlZ("tray-dispatch-end");
         });
+    }
+
+    private void RunRetentionSweepQuietly()
+    {
+        try
+        {
+            int expired = _workspace.RunRetentionSweep();
+            TraceCtrlZ($"retention-sweep expired={expired}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            TraceCtrlZ($"retention-sweep-failed {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private void Exit()

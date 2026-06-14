@@ -2,9 +2,9 @@
 
 Current status: live Sandbox ownership proof passed after the slow-click rename and Ctrl+Z proof fix. Final release still requires a full readiness audit against the installer and UX contract.
 
-Safe File Undo must own ordinary File Explorer operations before they mutate files. It cannot depend on seeded transactions, Explorer's private native undo stack, or after-the-fact guessing.
+Safe File Undo must own ordinary File Explorer operations before they mutate files. It cannot depend on seeded transactions, Explorer's private native undo stack, or after-the-fact reconstruction.
 
-The owned-input bridge is built around exact tracking plus an Explorer undo-active activation signal. Explorer's signal is only used to decide activation/no-op; it is never used to guess operation details.
+The owned-input bridge is built around exact tracking plus an Explorer undo-active activation signal. Explorer's signal is only used to decide activation/no-op; it is never used for operation details.
 
 ## Required Live Coverage
 

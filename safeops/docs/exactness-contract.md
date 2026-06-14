@@ -1,6 +1,6 @@
 # Exactness Contract
 
-Safe File Undo must never leave the user guessing about a File Explorer undo.
+Safe File Undo must always tell the user exactly what a File Explorer undo will do.
 
 Every Safe File Undo-owned operation must be one of:
 

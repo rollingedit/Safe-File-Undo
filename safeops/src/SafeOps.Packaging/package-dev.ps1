@@ -232,7 +232,7 @@ try {
     Copy-PackageDocument -Source $iconPath -Destination (Join-Path $publishRoot "Safe File Undo.ico")
     Invoke-Native { & $msbuild $shellProject /p:Configuration=$Configuration /p:Platform=x64 /m }
 
-    $shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
+    $shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\Safe File Undo.ShellExt.dll"
     if (-not (Test-Path $shellDll)) {
         throw "Shell extension DLL was not found after build: $shellDll"
     }

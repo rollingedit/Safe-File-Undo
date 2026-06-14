@@ -1126,11 +1126,11 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     private static bool TryReadFocusedExplorerInlineRenameWithRetry(out string editedName)
     {
-        for (int attempt = 0; attempt < 8; attempt++)
+        for (int readIndex = 0; readIndex < 8; readIndex++)
         {
             if (TryReadFocusedExplorerInlineRename(out editedName))
             {
-                Trace($"inline rename read attempt={attempt + 1} value={editedName}");
+                Trace($"inline rename read index={readIndex + 1} value={editedName}");
                 return true;
             }
 

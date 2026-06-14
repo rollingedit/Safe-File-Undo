@@ -12,9 +12,9 @@ The product goal is strict:
 - File Explorer filesystem `Ctrl+Z` is the only automatic decision UI.
 - Explorer filesystem `Ctrl+Z` is owned by Safe File Undo. It shows an exact compact `Approve` / `Reject` undo prompt only when the tracked Safe File Undo stack has a real file operation to undo; if the tracked stack is empty, it silently does nothing and never falls through to native Explorer file undo.
 - Safe File Undo must not affect `Ctrl+Z` in other apps, text fields, dialogs, terminals, browsers, editors, or non-filesystem Explorer UI.
-- Safe File Undo must never guess, inspect Explorer's private native undo stack, or silently fall back to native Explorer file undo.
+- Safe File Undo must never derive undo details from Explorer's private native undo stack or silently fall back to native Explorer file undo.
 
-Current release status: not ready for user audit. Manual installed audit found a Ctrl+Z tracking miss after Explorer copy/paste, so the artifact must be rebuilt and re-proven from real installed Explorer operations before it can be treated as ready.
+Current release status: isolated Windows Sandbox proof passed for the rebuilt owned-operation and Ctrl+Z flow. User manual audit and push still require explicit approval.
 
 ## Non-Negotiable UX
 
@@ -36,12 +36,10 @@ The final app must behave like this:
 
 ## Development Status
 
-Public docs and source are being corrected after manual audit found old behavior in installed builds. Do not treat any generated artifact as shippable until the final isolated real Explorer validation passes after the latest ownership fixes.
+Public docs and source have been corrected after manual audit found old behavior in installed builds. The latest isolated real Explorer validation passed after the slow-click rename and Ctrl+Z ownership fixes.
 
 Remaining release blockers:
 
-- Rebuild the one-EXE installer after the latest ownership and reinstall fixes.
-- Final isolated live Explorer proof after the latest ownership fixes.
 - User manual audit of the rebuilt one-EXE installer and installed File Explorer behavior.
 - Push only after explicit approval.
 

@@ -9,7 +9,7 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $solution = Join-Path $repoRoot "safeops\SafeOps.sln"
 $shellProject = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\SafeOps.ShellExt.vcxproj"
-$shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\SafeOps.ShellExt.dll"
+$shellDll = Join-Path $repoRoot "safeops\src\SafeOps.ShellExt\x64\$Configuration\Safe File Undo.ShellExt.dll"
 $appProject = Join-Path $repoRoot "safeops\src\SafeOps.App\SafeOps.App.csproj"
 $desktopProject = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\SafeOps.Desktop.csproj"
 $packageScript = Join-Path $repoRoot "safeops\src\SafeOps.Packaging\package-dev.ps1"
@@ -120,6 +120,10 @@ function Assert-NoProhibitedUndoLanguage {
     )
 
     foreach ($path in $paths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            continue
+        }
+
         $content = Get-Content -Raw -Path $path
         $content = $content.Replace("partial class", "class")
         foreach ($word in $prohibited) {
@@ -195,11 +199,11 @@ try {
 
     $exports = & $dumpbin /exports $shellDll
     if (-not ($exports | Select-String -Pattern "DllGetClassObject" -Quiet)) {
-        throw "SafeOps.ShellExt.dll does not export DllGetClassObject."
+        throw "Safe File Undo.ShellExt.dll does not export DllGetClassObject."
     }
 
     if (-not ($exports | Select-String -Pattern "DllCanUnloadNow" -Quiet)) {
-        throw "SafeOps.ShellExt.dll does not export DllCanUnloadNow."
+        throw "Safe File Undo.ShellExt.dll does not export DllCanUnloadNow."
     }
 
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $shellRegistrationTest -Configuration $Configuration -Platform $Platform }

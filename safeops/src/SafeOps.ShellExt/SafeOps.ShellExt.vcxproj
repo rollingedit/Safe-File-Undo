@@ -16,6 +16,7 @@
     <ProjectGuid>{8C3F0CE0-4111-4EAB-B1AC-11F208A1C67E}</ProjectGuid>
     <RootNamespace>SafeOpsShellExt</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <TargetName>Safe File Undo.ShellExt</TargetName>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">

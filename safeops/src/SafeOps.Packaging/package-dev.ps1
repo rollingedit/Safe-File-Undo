@@ -107,6 +107,7 @@ function Write-ReleaseNotes {
         "- Safe File Undo never inspects or predicts Explorer's private native Ctrl+Z stack.",
         "- Explorer filesystem Ctrl+Z always interjects through Safe File Undo.",
         "- Exact undo applies only to Safe File Undo-owned operations.",
+        "- Active Explorer undo with no exact Safe File Undo record is a tracking miss, not a shippable fallback.",
         "- Current automated release gates have passed; user manual audit and push approval are still required."
     )
 

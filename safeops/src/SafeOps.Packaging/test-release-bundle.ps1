@@ -162,6 +162,10 @@ try {
         if ($releaseText.IndexOf("Current automated release gates have passed; user manual audit and push approval are still required.", [StringComparison]::Ordinal) -lt 0) {
             throw "Release notes do not describe the current manual-audit approval status."
         }
+
+        if ($releaseText.IndexOf("Active Explorer undo with no exact Safe File Undo record is a tracking miss, not a shippable fallback.", [StringComparison]::Ordinal) -lt 0) {
+            throw "Release notes do not preserve the strict Ctrl+Z tracking-miss contract."
+        }
     }
 
     if (-not (Test-Path -LiteralPath $safeOpsIcon)) {

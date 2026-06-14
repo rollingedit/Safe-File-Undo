@@ -18,7 +18,8 @@ Release validation must prove ordinary Explorer user actions:
 - Folder operations create exact Safe File Undo transactions.
 - Explorer filesystem `Ctrl+Z` is intercepted by Safe File Undo.
 - Explorer filesystem `Ctrl+Z` shows compact `Approve` / `Reject` only when an exact tracked undo exists.
-- Explorer filesystem `Ctrl+Z` silently does nothing when the tracked Safe File Undo stack has no file operation to undo.
+- Explorer filesystem `Ctrl+Z` silently does nothing only when the tracked Safe File Undo stack has no file operation to undo and Explorer's undo signal is inactive.
+- Explorer filesystem `Ctrl+Z` treats an active Explorer undo signal without an exact tracked Safe File Undo operation as a tracking miss and release blocker.
 - `Ctrl+Z` outside Explorer filesystem context is not affected.
 
 ## Noncompliant Behavior

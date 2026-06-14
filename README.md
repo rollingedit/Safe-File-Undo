@@ -10,7 +10,7 @@ The product goal is strict:
 - Safe File Undo owns normal Explorer file operations before mutation when it can prove the exact action, source, destination, and affected item.
 - Normal copy, cut, paste, move, delete, replace, and rename do not open Safe File Undo windows or confirmation prompts.
 - File Explorer filesystem `Ctrl+Z` is the only automatic decision UI.
-- Explorer filesystem `Ctrl+Z` is owned by Safe File Undo. It shows an exact compact `Approve` / `Reject` undo prompt only when the tracked Safe File Undo stack has a real file operation to undo; if the tracked stack is empty, it silently does nothing and never falls through to native Explorer file undo.
+- Explorer filesystem `Ctrl+Z` is owned by Safe File Undo. It uses Safe File Undo's exact tracked stack for operation truth and a non-mutating Explorer undo-availability signal only for activation/no-op decisions. Exact tracked undo shows a compact `Approve` / `Reject` prompt; empty tracked stack plus inactive Explorer undo signal silently does nothing; active Explorer undo signal with no exact tracked operation is a tracking miss/release blocker. It never falls through to native Explorer file undo.
 - Safe File Undo must not affect `Ctrl+Z` in other apps, text fields, dialogs, terminals, browsers, editors, or non-filesystem Explorer UI.
 - Safe File Undo must never derive undo details from Explorer's private native undo stack or silently fall back to native Explorer file undo.
 
@@ -32,7 +32,7 @@ The final app must behave like this:
 6. Full paths, transaction ids, payload paths, and step logs stay under collapsed Details/Show more.
 7. Buttons are `Approve` and `Reject`.
 8. UI must not be clipped. Text must fit at Windows desktop scaling used in validation.
-9. If the tracked Safe File Undo stack has no file operation to undo, `Ctrl+Z` does nothing silently. It does not run native Explorer file undo.
+9. If the tracked Safe File Undo stack has no file operation to undo and Explorer's undo signal is inactive, `Ctrl+Z` does nothing silently. If Explorer's undo signal is active but Safe File Undo has no exact tracked operation, that is noncompliant and must be fixed before release. It does not run native Explorer file undo.
 
 ## Development Status
 

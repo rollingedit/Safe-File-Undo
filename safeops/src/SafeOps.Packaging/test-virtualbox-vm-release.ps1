@@ -226,19 +226,20 @@ try {
     "Installed" | Add-Content -Path $resultPath
 
     $safeOpsExe = Join-Path $installRoot "Safe File Undo.exe"
+    $safeOpsDesktopExe = Join-Path $installRoot "Safe File Undo.Desktop.exe"
     & $safeOpsExe --self-test-launch
     if ($LASTEXITCODE -ne 0) {
         throw "Safe File Undo launch smoke failed inside guest with exit code $LASTEXITCODE."
     }
 
-    & $safeOpsExe --ui --self-test-desktop-layout
-    if ($LASTEXITCODE -ne 0) {
-        throw "SafeOps desktop layout smoke failed inside guest with exit code $LASTEXITCODE."
+    $desktopSmoke = Start-Process -FilePath $safeOpsDesktopExe -ArgumentList "--self-test-desktop" -Wait -PassThru
+    if ($desktopSmoke.ExitCode -ne 0) {
+        throw "Safe File Undo desktop smoke failed inside guest with exit code $($desktopSmoke.ExitCode)."
     }
 
     & $uninstallScript
     if (Test-Path -LiteralPath $installRoot) {
-        throw "SafeOps uninstaller left install root behind inside guest: $installRoot"
+        throw "Safe File Undo uninstaller left install root behind inside guest: $installRoot"
     }
 
     "PASS" | Add-Content -Path $resultPath

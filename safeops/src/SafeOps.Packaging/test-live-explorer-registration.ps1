@@ -127,7 +127,7 @@ try {
 
     & $uninstallScript -InstallRoot $InstallRoot
 
-    Write-Host "SafeOps live Explorer registration test passed."
+    Write-Host "Safe File Undo live Explorer registration test passed."
 }
 finally {
     if (Test-Path $manifest) {

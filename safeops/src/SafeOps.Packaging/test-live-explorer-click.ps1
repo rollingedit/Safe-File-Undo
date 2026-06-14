@@ -133,7 +133,7 @@ if (-not $item) {
 
 $verbs = @($item.Verbs())
 $safeOpsVerb = $verbs |
-    Where-Object { (($_.Name -replace '&', '').Trim()) -like 'SafeOps*' } |
+    Where-Object { (($_.Name -replace '&', '').Trim()) -like 'Safe File Undo*' } |
     Select-Object -First 1
 
 if (-not $safeOpsVerb) {
@@ -159,7 +159,7 @@ while ((Get-Date) -lt $deadline) {
     Start-Sleep -Milliseconds 500
 }
 
-throw "Safe File Undo shell verb did not launch SafeOps and consume the selection manifest."
+throw "Safe File Undo shell verb did not launch the app and consume the selection manifest."
 '@
 
     try {
@@ -170,7 +170,7 @@ throw "Safe File Undo shell verb did not launch SafeOps and consume the selectio
             -ManifestRoot $manifestRoot `
             -BeforeManifestList $beforeListPath
         if ($LASTEXITCODE -ne 0) {
-            throw "SafeOps Explorer shell verb validation failed with exit code $LASTEXITCODE."
+            throw "Safe File Undo Explorer shell verb validation failed with exit code $LASTEXITCODE."
         }
     }
     finally {
@@ -179,7 +179,7 @@ throw "Safe File Undo shell verb did not launch SafeOps and consume the selectio
     }
 
     & $uninstallScript -InstallRoot $InstallRoot
-    Write-Host "SafeOps live Explorer click test passed."
+    Write-Host "Safe File Undo live Explorer click test passed."
 }
 finally {
     Get-Process "Safe File Undo","Safe File Undo.App","Safe File Undo.Desktop",SafeOps,SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue | Stop-Process -Force

@@ -5,8 +5,9 @@ Safe File Undo must always tell the user exactly what a File Explorer undo will 
 Every Safe File Undo-owned operation must be one of:
 
 - Exact undo available.
-- Exact undo unavailable, with an exact reason.
-- Blocked before mutation because exact ownership is unavailable.
+- Exact tracking miss found during validation and treated as a release blocker.
+
+Normal Explorer operations must not be replaced by a Safe File Undo OK popup, swallowed input, main window, or confirmation prompt. The user keeps using Explorer normally; Safe File Undo's automatic decision UI appears only at Explorer filesystem `Ctrl+Z`.
 
 Explorer filesystem `Ctrl+Z` has a stricter rule. If the next file undo is known because Safe File Undo owned the original operation, Safe File Undo shows a compact `Approve` / `Reject` prompt. If Safe File Undo has no tracked file operation and Explorer's undo signal is inactive, Safe File Undo does nothing and shows no UI. If Explorer says a file undo is active but Safe File Undo has no exact tracked operation, that is a tracking miss and release blocker. Safe File Undo must not silently pass through to Explorer native file undo.
 
@@ -30,4 +31,4 @@ Seeded transactions are not enough. A valid acceptance test starts with ordinary
 
 ## Current Status
 
-Live Sandbox ownership proof has passed for the tracked operation harness, including slow-click rename followed by Explorer Ctrl+Z and the stricter Ctrl+Z dialog contract assertion. Final release still requires user manual audit and push approval.
+Not ready. Manual audit found forbidden old normal-operation blocking behavior in an installed build. The source must be corrected, rebuilt, and manually re-audited before release.

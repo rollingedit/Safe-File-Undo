@@ -13,7 +13,19 @@ try
 }
 catch (Exception ex)
 {
-    MessageBox.Show("Safe File Undo setup failed: " + ex.Message, "Safe File Undo Setup", MessageBoxButtons.OK, MessageBoxIcon.Error);
+    if (args.Any(arg => string.Equals(arg, "--quiet", StringComparison.OrdinalIgnoreCase)))
+    {
+        return 1;
+    }
+
+    ApplicationConfiguration.Initialize();
+    using var failedForm = new SetupProgressForm();
+    failedForm.Shown += (_, _) =>
+    {
+        failedForm.ExitCode = 1;
+        failedForm.MarkFailed("Safe File Undo setup failed: " + ex.Message);
+    };
+    Application.Run(failedForm);
     return 1;
 }
 
@@ -24,7 +36,14 @@ if (options.ShowHelp)
         return 0;
     }
 
-    MessageBox.Show(SetupOptions.HelpText, "Safe File Undo Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
+    ApplicationConfiguration.Initialize();
+    using var helpForm = new SetupProgressForm();
+    helpForm.Shown += (_, _) =>
+    {
+        helpForm.ExitCode = 0;
+        helpForm.MarkComplete(SetupOptions.HelpText);
+    };
+    Application.Run(helpForm);
     return 0;
 }
 

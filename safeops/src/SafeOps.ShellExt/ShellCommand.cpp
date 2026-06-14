@@ -243,11 +243,6 @@ HRESULT LaunchSafeOps(const std::wstring& manifestPath)
     std::wstring executablePath = ResolveSafeOpsExecutable();
     if (executablePath.empty())
     {
-        MessageBoxW(
-            nullptr,
-            L"Safe File Undo.exe was not found next to the shell extension or on PATH. Reinstall or repair Safe File Undo.",
-            L"Safe File Undo",
-            MB_OK | MB_ICONERROR);
         DeleteFileW(manifestPath.c_str());
         return HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND);
     }

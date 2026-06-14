@@ -84,11 +84,10 @@ public sealed class TrayStatusController : IDisposable
                 BrokerResult result = _workspace.RunBroker(["--undo", preview.TransactionId.ToString("D")]);
                 if (result.ExitCode != 0)
                 {
-                    System.Windows.MessageBox.Show(
-                        string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim(),
-                        "Safe File Undo Ctrl+Z",
-                        MessageBoxButton.OK,
-                        MessageBoxImage.Error);
+                    TraceCtrlZ("ctrl-z-undo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
+                    _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Z";
+                    _notifyIcon.BalloonTipText = "Undo failed. No file changes were confirmed.";
+                    _notifyIcon.ShowBalloonTip(4000);
                 }
             }
 

@@ -153,22 +153,21 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             TryReadFocusedExplorerInlineRenameWithRetry(out string? editedName) &&
             Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
         {
-            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            bool renameCommitted = false;
+            try
             {
-                try
-                {
-                    TryCommitInlineRename(editedName);
-                }
-                catch (Exception ex) when (IsRecoverableBridgeException(ex))
-                {
-                    ShowBridgeFailure(ex);
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _busy, 0);
-                }
-            });
-            return 1;
+                renameCommitted = TryCommitInlineRename(editedName);
+            }
+            catch (Exception ex) when (IsRecoverableBridgeException(ex))
+            {
+                ShowBridgeFailure(ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _busy, 0);
+            }
+
+            return renameCommitted ? 1 : CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
         bool controlDown = (GetAsyncKeyState(VirtualKeyControl) & 0x8000) != 0;
@@ -213,23 +212,21 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return CallNextHookEx(_keyboardHook, code, wParam, lParam);
         }
 
-        System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+        bool keyboardHandled = false;
+        try
         {
-            try
-            {
-                TryHandleOwnedInput(input);
-            }
-            catch (Exception ex) when (IsRecoverableBridgeException(ex))
-            {
-                ShowBridgeFailure(ex);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _busy, 0);
-            }
-        });
+            keyboardHandled = TryHandleOwnedInput(input);
+        }
+        catch (Exception ex) when (IsRecoverableBridgeException(ex))
+        {
+            ShowBridgeFailure(ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
 
-        return 1;
+        return keyboardHandled ? 1 : CallNextHookEx(_keyboardHook, code, wParam, lParam);
     }
 
     private void HandleHotKey(int hotKeyId)
@@ -257,12 +254,14 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
         {
             Trace($"hotkey busy input={input}");
+            ForwardHotKey(hotKeyId, input);
             return;
         }
 
+        bool handled = false;
         try
         {
-            TryHandleOwnedInput(input);
+            handled = TryHandleOwnedInput(input);
         }
         catch (Exception ex) when (IsRecoverableBridgeException(ex))
         {
@@ -271,6 +270,11 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         finally
         {
             Interlocked.Exchange(ref _busy, 0);
+        }
+
+        if (!handled)
+        {
+            ForwardHotKey(hotKeyId, input);
         }
     }
 
@@ -310,66 +314,62 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 TryReadFocusedExplorerInlineRenameWithRetry(out string? editedName) &&
                 Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
             {
-                System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+                bool renameCommitted = false;
+                try
                 {
-                    try
-                    {
-                        TryCommitInlineRename(editedName);
-                    }
-                    catch (Exception ex) when (IsRecoverableBridgeException(ex))
-                    {
-                        ShowBridgeFailure(ex);
-                    }
-                    finally
-                    {
-                        Interlocked.Exchange(ref _busy, 0);
-                    }
-                });
-                return 1;
+                    renameCommitted = TryCommitInlineRename(editedName);
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    ShowBridgeFailure(ex);
+                }
+                finally
+                {
+                    Interlocked.Exchange(ref _busy, 0);
+                }
+
+                return renameCommitted ? 1 : CallNextHookEx(_mouseHook, code, wParam, lParam);
             }
 
             ExplorerContextMenuCommand command = TryReadExplorerCommandAtPoint(mouseDown.Point);
             if (command == ExplorerContextMenuCommand.Rename)
             {
-                System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+                try
                 {
-                    try
+                    ExplorerContext? context = ConsumeContextMenuContext() ?? ExplorerContext.TryReadFocused();
+                    if (CacheRenameSelection(context))
                     {
-                        ExplorerContext? context = ConsumeContextMenuContext();
-                        if (CacheRenameSelection(context ?? ExplorerContext.TryReadFocused()))
-                        {
-                            SendFunctionKey(VirtualKeyF2);
-                        }
+                        SendFunctionKey(VirtualKeyF2);
+                        return 1;
                     }
-                    catch (Exception ex) when (IsRecoverableBridgeException(ex))
-                    {
-                        Trace($"context rename cache unavailable {ex.GetType().Name}: {ex.Message}");
-                    }
-                });
-                return 1;
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    Trace($"context rename cache unavailable {ex.GetType().Name}: {ex.Message}");
+                }
+
+                return CallNextHookEx(_mouseHook, code, wParam, lParam);
             }
 
             if (command != ExplorerContextMenuCommand.None &&
                 Interlocked.CompareExchange(ref _busy, 1, 0) == 0)
             {
-                System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+                bool commandHandled = false;
+                try
                 {
-                    try
-                    {
-                        TryHandleContextMenuCommand(command, ExplorerContext.TryReadFocused());
-                    }
-                    catch (Exception ex) when (IsRecoverableBridgeException(ex))
-                    {
-                        ShowBridgeFailure(ex);
-                    }
-                    finally
-                    {
-                        _contextMenuContext = null;
-                        Interlocked.Exchange(ref _busy, 0);
-                    }
-                });
+                    commandHandled = TryHandleContextMenuCommand(command, ExplorerContext.TryReadFocused());
+                }
+                catch (Exception ex) when (IsRecoverableBridgeException(ex))
+                {
+                    ShowBridgeFailure(ex);
+                }
+                finally
+                {
+                    _contextMenuContext = null;
+                    Interlocked.Exchange(ref _busy, 0);
+                }
 
-                return 1;
+                return commandHandled ? 1 : CallNextHookEx(_mouseHook, code, wParam, lParam);
             }
 
             if (TryClaimSlowClickRename(mouseDown.Point, out IntPtr slowClickExplorerRoot))
@@ -422,26 +422,24 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
             {
                 Trace("drag drop skipped reason=busy");
-                return 1;
+                return CallNextHookEx(_mouseHook, code, wParam, lParam);
             }
 
-            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            bool dragHandled = false;
+            try
             {
-                try
-                {
-                    TryHandleDragDrop(dragCandidate.Context, mouseUp.Point);
-                }
-                catch (Exception ex) when (IsRecoverableBridgeException(ex))
-                {
-                    ShowBridgeFailure(ex);
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref _busy, 0);
-                }
-            });
+                dragHandled = TryHandleDragDrop(dragCandidate.Context, mouseUp.Point);
+            }
+            catch (Exception ex) when (IsRecoverableBridgeException(ex))
+            {
+                ShowBridgeFailure(ex);
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _busy, 0);
+            }
 
-            return 1;
+            return dragHandled ? 1 : CallNextHookEx(_mouseHook, code, wParam, lParam);
         }
 
         if (message == WmLButtonUp)
@@ -458,22 +456,21 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         ExplorerContextMenuCommand menuCommand = TryReadExplorerCommandAtPoint(hook.Point);
         if (menuCommand == ExplorerContextMenuCommand.Rename)
         {
-            System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+            try
             {
-                try
+                ExplorerContext? context = ConsumeContextMenuContext() ?? ExplorerContext.TryReadFocused();
+                if (CacheRenameSelection(context))
                 {
-                    ExplorerContext? context = ConsumeContextMenuContext();
-                    if (CacheRenameSelection(context ?? ExplorerContext.TryReadFocused()))
-                    {
-                        SendFunctionKey(VirtualKeyF2);
-                    }
+                    SendFunctionKey(VirtualKeyF2);
+                    return 1;
                 }
-                catch (Exception ex) when (IsRecoverableBridgeException(ex))
-                {
-                    Trace($"menu rename cache unavailable {ex.GetType().Name}: {ex.Message}");
-                }
-            });
-            return 1;
+            }
+            catch (Exception ex) when (IsRecoverableBridgeException(ex))
+            {
+                Trace($"menu rename cache unavailable {ex.GetType().Name}: {ex.Message}");
+            }
+
+            return CallNextHookEx(_mouseHook, code, wParam, lParam);
         }
 
         if (menuCommand == ExplorerContextMenuCommand.None ||
@@ -482,24 +479,22 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             return CallNextHookEx(_mouseHook, code, wParam, lParam);
         }
 
-        System.Windows.Application.Current.Dispatcher.BeginInvoke(() =>
+        bool menuHandled = false;
+        try
         {
-            try
-            {
-                ExplorerContext? context = ConsumeContextMenuContext() ?? ExplorerContext.TryReadFocused();
-                TryHandleContextMenuCommand(menuCommand, context);
-            }
-            catch (Exception ex) when (IsRecoverableBridgeException(ex))
-            {
-                ShowBridgeFailure(ex);
-            }
-            finally
-            {
-                Interlocked.Exchange(ref _busy, 0);
-            }
-        });
+            ExplorerContext? context = ConsumeContextMenuContext() ?? ExplorerContext.TryReadFocused();
+            menuHandled = TryHandleContextMenuCommand(menuCommand, context);
+        }
+        catch (Exception ex) when (IsRecoverableBridgeException(ex))
+        {
+            ShowBridgeFailure(ex);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _busy, 0);
+        }
 
-        return 1;
+        return menuHandled ? 1 : CallNextHookEx(_mouseHook, code, wParam, lParam);
     }
 
     private bool TryClaimSlowClickRename(POINT point, out IntPtr explorerRoot)
@@ -592,7 +587,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         Trace($"drag drop destination={destinationFolder ?? "<null>"}");
         if (string.IsNullOrWhiteSpace(destinationFolder) || !Directory.Exists(destinationFolder))
         {
-            ShowUnavailable("Safe File Undo blocked Explorer drag/drop because the exact destination folder was unavailable.");
+            ShowUnavailable("drag/drop destination unavailable");
             return false;
         }
 
@@ -618,11 +613,6 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     private static ExplorerContextMenuCommand TryReadExplorerCommandAtPoint(POINT point)
     {
-        if (!IsExplorerCommandSurfaceAtPoint(point))
-        {
-            return ExplorerContextMenuCommand.None;
-        }
-
         try
         {
             AutomationElement? element = AutomationElement.FromPoint(new System.Windows.Point(point.X, point.Y));
@@ -632,6 +622,11 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
                 Trace($"command-point controlType={controlType.ProgrammaticName} name={element.Current.Name}");
                 if (controlType == ControlType.MenuItem || controlType == ControlType.Button)
                 {
+                    if (!IsExplorerCommandSurfaceElement(element))
+                    {
+                        return ExplorerContextMenuCommand.None;
+                    }
+
                     string name = NormalizeMenuText(element.Current.Name);
                     Trace($"command-point normalized={name}");
                     return name switch
@@ -665,49 +660,51 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         }
     }
 
-    private static bool IsExplorerCommandSurfaceAtPoint(POINT point)
+    private static bool IsExplorerCommandSurfaceElement(AutomationElement element)
     {
-        IntPtr window = WindowFromPoint(point);
-        if (window == IntPtr.Zero)
+        IntPtr elementWindow = IntPtr.Zero;
+        try
         {
-            return false;
+            elementWindow = new IntPtr(element.Current.NativeWindowHandle);
+        }
+        catch (ElementNotAvailableException)
+        {
         }
 
-        IntPtr root = GetAncestor(window, 2);
-        if (root == IntPtr.Zero)
-        {
-            root = window;
-        }
-
-        string rootClass = GetWindowClassName(root);
-        if (string.Equals(rootClass, "#32768", StringComparison.Ordinal))
+        IntPtr root = elementWindow == IntPtr.Zero ? IntPtr.Zero : GetAncestor(elementWindow, 2);
+        if (root != IntPtr.Zero && string.Equals(GetWindowClassName(root), "#32768", StringComparison.Ordinal))
         {
             return true;
         }
 
-        _ = GetWindowThreadProcessId(root, out uint processId);
-        if (processId == 0)
+        AutomationElement? current = element;
+        for (int depth = 0; current is not null && depth < 8; depth++)
         {
-            return false;
+            string className;
+            string automationId;
+            string name;
+            try
+            {
+                className = current.Current.ClassName ?? "";
+                automationId = current.Current.AutomationId ?? "";
+                name = current.Current.Name ?? "";
+            }
+            catch (ElementNotAvailableException)
+            {
+                return false;
+            }
+
+            if (className.IndexOf("Command", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                automationId.IndexOf("Command", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                name.Equals("Command bar", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            current = TreeWalker.ControlViewWalker.GetParent(current);
         }
 
-        try
-        {
-            using Process process = Process.GetProcessById((int)processId);
-            return string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
-        }
-        catch (ArgumentException)
-        {
-            return false;
-        }
-        catch (InvalidOperationException)
-        {
-            return false;
-        }
-        catch (Win32Exception)
-        {
-            return false;
-        }
+        return false;
     }
 
     private static string NormalizeMenuText(string text)
@@ -919,7 +916,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
         if (string.IsNullOrWhiteSpace(path))
         {
-            ShowUnavailable("Safe File Undo rename requires exactly one selected file or folder before rename starts.");
+            ShowUnavailable("rename selection unavailable");
             return false;
         }
 
@@ -942,7 +939,7 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         if (string.IsNullOrWhiteSpace(path) || (!File.Exists(path) && !Directory.Exists(path)))
         {
             _pendingRenamePath = null;
-            ShowUnavailable("Safe File Undo blocked Explorer inline rename because the original selected file or folder was unavailable.");
+            ShowUnavailable("inline rename original path unavailable");
             return false;
         }
 
@@ -1264,19 +1261,16 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
     {
         string details = string.IsNullOrWhiteSpace(result.Error) ? result.Output : result.Error;
         Trace($"operation failed message={message} details={details.Trim()}");
-        ShowNativeWarning(message + "\nNo file changes were made by Safe File Undo.");
     }
 
     private static void ShowUnavailable(string reason)
     {
-        Trace($"operation blocked reason={reason}");
-        ShowNativeWarning(reason + "\nNo file changes were made.");
+        Trace($"operation unavailable reason={reason}");
     }
 
     private static void ShowBridgeFailure(Exception exception)
     {
         Trace($"operation internal failure {exception.GetType().Name}: {exception.Message}");
-        ShowUnavailable("Safe File Undo blocked this Explorer action because an internal ownership error occurred.");
     }
 
     private static bool IsRecoverableBridgeException(Exception exception)
@@ -1342,16 +1336,6 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
             : Path.Combine("...", Path.GetFileName(parent), Path.GetFileName(fullPath));
     }
 
-    private static void ShowNativeWarning(string message)
-    {
-        IntPtr owner = ExplorerCtrlZBridge.GetFocusedExplorerRootWindow();
-        _ = MessageBoxW(
-            owner,
-            message,
-            "Safe File Undo",
-            MessageBoxOk | MessageBoxIconWarning);
-    }
-
     private enum ExplorerOwnedInput
     {
         None,
@@ -1361,9 +1345,6 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
         Delete,
         Rename
     }
-
-    private const uint MessageBoxOk = 0x00000000;
-    private const uint MessageBoxIconWarning = 0x00000030;
 
     private enum ExplorerContextMenuCommand
     {
@@ -1704,9 +1685,6 @@ public sealed class ExplorerOwnedInputBridge : IDisposable
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern IntPtr GetModuleHandle(string? moduleName);
-
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-    private static extern int MessageBoxW(IntPtr owner, string text, string caption, uint type);
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint inputCount, INPUT[] inputs, int inputSize);

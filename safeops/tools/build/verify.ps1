@@ -178,6 +178,26 @@ function Assert-PlatformStack {
     }
 }
 
+function Assert-NoNormalOperationModalBlocks {
+    $bridgePath = Join-Path $repoRoot "safeops\src\SafeOps.Desktop\ExplorerOwnedInputBridge.cs"
+    $bridge = Get-Content -Raw -Path $bridgePath
+
+    $forbidden = @(
+        "ShowNativeWarning",
+        "MessageBoxW",
+        "No file changes were made",
+        "requires exactly one selected",
+        "blocked Explorer",
+        "blocked this Explorer action"
+    )
+
+    foreach ($text in $forbidden) {
+        if ($bridge.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            throw "Normal Explorer operation bridge must not contain modal/blocking text '$text' in $bridgePath."
+        }
+    }
+}
+
 $vsInstallationPath = Get-VsInstallationPath
 $msbuild = Get-VsTool $vsInstallationPath "MSBuild\Current\Bin\amd64\MSBuild.exe"
 $dumpbin = Get-ChildItem -Path (Join-Path $vsInstallationPath "VC\Tools\MSVC") -Recurse -Filter dumpbin.exe |
@@ -192,6 +212,7 @@ Push-Location $repoRoot
 try {
     Assert-NoProhibitedUndoLanguage
     Assert-PlatformStack
+    Assert-NoNormalOperationModalBlocks
     Invoke-Native { & $dotnet build $solution }
     Invoke-Native { & $dotnet test $solution --no-build }
 

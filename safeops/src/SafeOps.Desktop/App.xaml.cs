@@ -184,6 +184,12 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            if (!CtrlZUndoDialog.SelfTestCompactContract(preview))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
             BrokerResult undoResult = lookupWorkspace.RunBroker(["--undo", transactionId.ToString("D")]);
             using SafeOpsWorkspace verifyWorkspace = SafeOpsWorkspace.Open(root);
             bool passed = undoResult.ExitCode == 0 &&

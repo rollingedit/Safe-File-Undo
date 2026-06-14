@@ -7,6 +7,8 @@ namespace SafeOps.Desktop;
 
 public partial class CtrlZUndoDialog : Window
 {
+    private const double CompactWidth = 280;
+
     public CtrlZUndoDialog(OwnedUndoPreview preview)
     {
         InitializeComponent();
@@ -21,6 +23,28 @@ public partial class CtrlZUndoDialog : Window
         ConfigureOwnerAndPosition(dialog, ownerWindow);
 
         return dialog.ShowDialog() == true;
+    }
+
+    internal static bool SelfTestCompactContract(OwnedUndoPreview preview)
+    {
+        var dialog = new CtrlZUndoDialog(preview);
+        try
+        {
+            string visibleText = dialog.MessageText.Text;
+            return Math.Abs(dialog.Width - CompactWidth) < 0.1 &&
+                dialog.SizeToContent == SizeToContent.Height &&
+                dialog.ResizeMode == ResizeMode.NoResize &&
+                !dialog.DetailsExpander.IsExpanded &&
+                string.Equals(dialog.RejectButton.Content?.ToString(), "_Reject", StringComparison.Ordinal) &&
+                string.Equals(dialog.RunUndoButton.Content?.ToString(), "_Approve", StringComparison.Ordinal) &&
+                !visibleText.Contains(preview.TransactionId.ToString("D"), StringComparison.OrdinalIgnoreCase) &&
+                !visibleText.Contains("Transaction:", StringComparison.OrdinalIgnoreCase) &&
+                !visibleText.Contains("Payload", StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            dialog.Close();
+        }
     }
 
     private void RejectButton_Click(object sender, RoutedEventArgs e)

@@ -26,6 +26,7 @@ $bundleFullPath = Resolve-InputPath $BundlePath
 $bundleChecksumPath = "$bundleFullPath.sha256"
 $setupPath = Join-Path (Split-Path -Parent $bundleFullPath) "Safe File Undo Setup.exe"
 $setupChecksumPath = "$setupPath.sha256"
+$setupProject = Join-Path $repoRoot "safeops\src\SafeOps.Setup\SafeOps.Setup.csproj"
 $testRoot = Join-Path $env:TEMP ("SafeOpsReleaseBundleTest-" + [guid]::NewGuid().ToString("N"))
 $extractRoot = Join-Path $testRoot "Extracted"
 $installRoot = Join-Path $testRoot "InstallRoot"
@@ -73,6 +74,15 @@ if (-not (Test-Path -LiteralPath $setupPath)) {
 }
 if (-not (Test-Path -LiteralPath $setupChecksumPath)) {
     throw "Safe File Undo setup checksum was not found: $setupChecksumPath"
+}
+
+[xml]$setupProjectXml = Get-Content -Raw -LiteralPath $setupProject
+$setupProperties = $setupProjectXml.Project.PropertyGroup | Select-Object -First 1
+if ($setupProperties.OutputType -ne "WinExe" -or
+    $setupProperties.PublishSingleFile -ne "true" -or
+    $setupProperties.SelfContained -ne "true" -or
+    $setupProperties.IncludeNativeLibrariesForSelfExtract -ne "true") {
+    throw "Safe File Undo setup must remain a self-contained single-file WinExe so users never see a raw .NET runtime-required prompt."
 }
 
 $expectedLine = Get-Content -Path $bundleChecksumPath -TotalCount 1

@@ -562,7 +562,7 @@ if (args is ["--self-test-integration-repair"])
         AssertRegistryValue(classesRoot + @"\Directory\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + @"\*\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
         AssertRegistryValue(classesRoot + @"\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
-        AssertRegistryValue(classesRoot + @"\safeops\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
+        AssertRegistryValue(classesRoot + @"\safefileundo\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
         AssertRegistryValue(startupRoot, "Safe File Undo", $"\"{desktopExe}\" --tray-ui");
         File.Delete(desktopExe);
         bool blockedConsoleStartupRepair = false;

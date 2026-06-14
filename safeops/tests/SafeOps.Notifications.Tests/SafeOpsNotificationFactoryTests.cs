@@ -21,13 +21,13 @@ public sealed class SafeOpsNotificationFactoryTests
             {
                 Assert.Equal(NotificationActionKind.Undo, action.Kind);
                 Assert.Equal("Undo", action.Label);
-                Assert.Equal($"safeops://undo/{transaction.Id:D}", action.Arguments);
+                Assert.Equal($"safefileundo://undo/{transaction.Id:D}", action.Arguments);
             },
             action =>
             {
                 Assert.Equal(NotificationActionKind.View, action.Kind);
                 Assert.Equal("View", action.Label);
-                Assert.Equal($"safeops://transaction/{transaction.Id:D}", action.Arguments);
+                Assert.Equal($"safefileundo://transaction/{transaction.Id:D}", action.Arguments);
             });
     }
 
@@ -47,7 +47,7 @@ public sealed class SafeOpsNotificationFactoryTests
 
         NotificationAction action = Assert.Single(request.Actions);
         Assert.Equal(NotificationActionKind.View, action.Kind);
-        Assert.Equal($"safeops://transaction/{transaction.Id:D}", action.Arguments);
+        Assert.Equal($"safefileundo://transaction/{transaction.Id:D}", action.Arguments);
     }
 
     [Fact]
@@ -59,9 +59,9 @@ public sealed class SafeOpsNotificationFactoryTests
         string xml = WindowsToastNotificationService.BuildToastXml(request);
 
         Assert.Contains("activationType=\"protocol\"", xml, StringComparison.Ordinal);
-        Assert.Contains($"launch=\"safeops://transaction/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
-        Assert.Contains($"arguments=\"safeops://undo/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
-        Assert.Contains($"arguments=\"safeops://transaction/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
+        Assert.Contains($"launch=\"safefileundo://transaction/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
+        Assert.Contains($"arguments=\"safefileundo://undo/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
+        Assert.Contains($"arguments=\"safefileundo://transaction/{transaction.Id:D}\"", xml, StringComparison.Ordinal);
     }
 
     private static TransactionRecord NewTransaction(UndoStatus undoStatus)

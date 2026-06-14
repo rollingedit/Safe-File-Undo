@@ -44,7 +44,7 @@ public sealed class WindowsToastNotificationService
 
         string launch = request.Actions.FirstOrDefault(action => action.Kind == NotificationActionKind.View)?.Arguments
             ?? request.Actions.FirstOrDefault()?.Arguments
-            ?? "safeops://";
+            ?? "safefileundo://";
         string actions = string.Concat(request.Actions.Select(action =>
             $"""<action content="{Escape(action.Label)}" arguments="{Escape(action.Arguments)}" activationType="protocol" />"""));
 

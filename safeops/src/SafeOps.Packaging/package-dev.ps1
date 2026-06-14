@@ -179,7 +179,7 @@ function Write-PackageManifest {
         entryPoint = "Safe File Undo.exe"
         desktopEntryPoint = "Safe File Undo.Desktop.exe"
         shellExtension = "Safe File Undo.ShellExt.dll"
-        notificationProtocol = "safeops"
+        notificationProtocol = "safefileundo"
         startupCommand = "Safe File Undo.Desktop.exe --tray-ui"
         signed = $false
         requiredFiles = $RequiredFiles

@@ -7,7 +7,7 @@ public static class SafeOpsNotificationRouteParser
         route = new NotificationRoute(NotificationRouteKind.Transaction, Guid.Empty);
 
         if (!Uri.TryCreate(value, UriKind.Absolute, out Uri? uri) ||
-            !string.Equals(uri.Scheme, "safeops", StringComparison.OrdinalIgnoreCase))
+            !string.Equals(uri.Scheme, "safefileundo", StringComparison.OrdinalIgnoreCase))
         {
             return false;
         }

@@ -15,7 +15,7 @@ if (-not (Test-Path $SafeFileUndoExe)) {
 }
 
 $safeOpsExePath = (Resolve-Path $SafeFileUndoExe).Path
-$protocolRoot = Join-Path $RegistryRoot "safeops"
+$protocolRoot = Join-Path $RegistryRoot "safefileundo"
 $commandRoot = Join-Path $protocolRoot "shell\open\command"
 $defaultIconRoot = Join-Path $protocolRoot "DefaultIcon"
 

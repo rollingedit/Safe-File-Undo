@@ -103,7 +103,7 @@ internal static class WindowsIntegrationRepair
     [SupportedOSPlatform("windows")]
     private static void RepairProtocol(RegistryKey classesRoot, string safeOpsExe)
     {
-        using RegistryKey protocolRoot = classesRoot.CreateSubKey("safeops", writable: true)
+        using RegistryKey protocolRoot = classesRoot.CreateSubKey("safefileundo", writable: true)
             ?? throw new InvalidOperationException("Safe File Undo could not open protocol registry key.");
         protocolRoot.SetValue("", "URL:Safe File Undo", RegistryValueKind.String);
         protocolRoot.SetValue("URL Protocol", "", RegistryValueKind.String);

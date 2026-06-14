@@ -17,7 +17,7 @@ public sealed class SafeOpsAppSmokeTests
     [Fact]
     public void NotificationRoute_WithUnknownRoute_ReturnsCleanError()
     {
-        CommandResult result = RunApp(["--handle-notification", "safeops://delete/00000000-0000-0000-0000-000000000001"]);
+        CommandResult result = RunApp(["--handle-notification", "safefileundo://delete/00000000-0000-0000-0000-000000000001"]);
 
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("Safe File Undo notification action was not recognized.", result.Error, StringComparison.Ordinal);

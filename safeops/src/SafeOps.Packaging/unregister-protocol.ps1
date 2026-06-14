@@ -5,9 +5,15 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$protocolRoot = Join-Path $RegistryRoot "safeops"
-if (Test-Path $protocolRoot) {
-    Remove-Item -Path $protocolRoot -Recurse -Force
+$protocolRoots = @(
+    (Join-Path $RegistryRoot "safefileundo"),
+    (Join-Path $RegistryRoot "safeops")
+)
+
+foreach ($protocolRoot in $protocolRoots) {
+    if (Test-Path $protocolRoot) {
+        Remove-Item -Path $protocolRoot -Recurse -Force
+    }
 }
 
 Write-Host "Safe File Undo protocol registration removed."

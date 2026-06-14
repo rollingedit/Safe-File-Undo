@@ -13,7 +13,7 @@ public sealed class SafeOpsNotificationFactory
             new NotificationAction(
                 NotificationActionKind.View,
                 "View",
-                $"safeops://transaction/{transaction.Id:D}")
+                $"safefileundo://transaction/{transaction.Id:D}")
         ];
 
         if (transaction.UndoStatus == UndoStatus.Available)
@@ -23,7 +23,7 @@ public sealed class SafeOpsNotificationFactory
                 new NotificationAction(
                     NotificationActionKind.Undo,
                     "Undo",
-                    $"safeops://undo/{transaction.Id:D}"));
+                    $"safefileundo://undo/{transaction.Id:D}"));
         }
 
         return new NotificationRequest(

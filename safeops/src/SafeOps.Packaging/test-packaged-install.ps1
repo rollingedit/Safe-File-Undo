@@ -203,7 +203,7 @@ $manifest = Get-Content -Raw -Path $packageManifest | ConvertFrom-Json
 if ($manifest.entryPoint -ne "Safe File Undo.exe" -or
     $manifest.desktopEntryPoint -ne "Safe File Undo.Desktop.exe" -or
     $manifest.shellExtension -ne "Safe File Undo.ShellExt.dll" -or
-    $manifest.notificationProtocol -ne "safeops" -or
+    $manifest.notificationProtocol -ne "safefileundo" -or
     $manifest.startupCommand -ne "Safe File Undo.Desktop.exe --tray-ui") {
     throw "Package manifest does not describe the expected Safe File Undo entry points."
 }
@@ -273,7 +273,7 @@ try {
         Assert-RegistryValue -Path $copyHook -Name "(default)" -Expected $clsid
     }
 
-    $protocolRoot = Join-Path $registryRoot "safeops"
+    $protocolRoot = Join-Path $registryRoot "safefileundo"
     Assert-RegistryValue -Path $protocolRoot -Name "(default)" -Expected "URL:Safe File Undo"
     Assert-RegistryValue -Path $protocolRoot -Name "URL Protocol" -Expected ""
     Assert-RegistryValue -Path (Join-Path $protocolRoot "DefaultIcon") -Name "(default)" -Expected "`"$installedExe`",0"
@@ -315,6 +315,7 @@ try {
         (Join-Path $registryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $registryRoot "CLSID\$clsid"),
+        (Join-Path $registryRoot "safefileundo"),
         (Join-Path $registryRoot "safeops")
     )) {
         if (Test-Path $removedPath) {
@@ -410,7 +411,7 @@ try {
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safefileundo\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
     if (-not (Test-Path $toastShortcut)) {
         throw "Installer did not create Safe File Undo Start Menu shortcut: $toastShortcut"
@@ -422,7 +423,7 @@ try {
     Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid") -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-Item -Path (Join-Path $releaseRegistryRoot "safeops") -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path (Join-Path $releaseRegistryRoot "safefileundo") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-ItemProperty -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue
 
     $repairOutput = Invoke-InstalledSafeOpsWithEnvironment `
@@ -442,7 +443,7 @@ try {
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "Safe File Undo.ShellExt.dll")
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
+    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safefileundo\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
     $staleInstalledFile = Join-Path $releaseInstallRoot "stale-old-build.txt"
@@ -517,6 +518,7 @@ try {
         (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
+        (Join-Path $releaseRegistryRoot "safefileundo"),
         (Join-Path $releaseRegistryRoot "safeops")
     )) {
         if (Test-Path $removedPath) {

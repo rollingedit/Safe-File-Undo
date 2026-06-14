@@ -180,14 +180,19 @@ try {
         throw "Extracted release bundle uninstaller left install root behind: $installRoot"
     }
 
-    & $setupPath `
-        --quiet `
-        --install-root $setupInstallRoot `
-        --registry-root $setupRegistryRoot `
-        --startup-registry-root $setupStartupRegistryRoot `
-        --start-menu-programs-root $setupStartMenuProgramsRoot
-    if ($LASTEXITCODE -ne 0) {
-        throw "Safe File Undo Setup.exe failed with exit code $LASTEXITCODE."
+    $setupProcess = Start-Process `
+        -FilePath $setupPath `
+        -ArgumentList @(
+            "--quiet",
+            "--install-root", $setupInstallRoot,
+            "--registry-root", $setupRegistryRoot,
+            "--startup-registry-root", $setupStartupRegistryRoot,
+            "--start-menu-programs-root", $setupStartMenuProgramsRoot
+        ) `
+        -Wait `
+        -PassThru
+    if ($setupProcess.ExitCode -ne 0) {
+        throw "Safe File Undo Setup.exe failed with exit code $($setupProcess.ExitCode)."
     }
 
     $setupInstalledExe = Join-Path $setupInstallRoot "Safe File Undo.exe"

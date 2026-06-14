@@ -213,7 +213,7 @@ function Invoke-SafeOpsWithEnvironment {
     $errorText = $process.StandardError.ReadToEnd()
     $process.WaitForExit()
     if ($process.ExitCode -ne 0) {
-        throw "SafeOps command failed with exit code $($process.ExitCode): $($Arguments -join ' ')`n$output`n$errorText"
+        throw "Safe File Undo command failed with exit code $($process.ExitCode): $($Arguments -join ' ')`n$output`n$errorText"
     }
 
     return $output

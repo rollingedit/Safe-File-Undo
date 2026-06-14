@@ -243,7 +243,7 @@ try {
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxInstallMediaScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxWindows11ReadinessScript)) | Out-Null
     [scriptblock]::Create((Get-Content -Raw -Path $virtualBoxWindows11InstallScript)) | Out-Null
-    $sandboxRunner = Join-Path $repoRoot "artifacts\Sandbox\run-safeops-sandbox.ps1"
+    $sandboxRunner = Join-Path $repoRoot "artifacts\Sandbox\run-safe-file-undo-sandbox.ps1"
     $sandboxRunnerContent = Get-Content -Raw -Path $sandboxRunner
     if ($sandboxRunnerContent.IndexOf('$installParameters = @{', [StringComparison]::Ordinal) -lt 0) {
         throw "Windows Sandbox runner must bind installer arguments by name."

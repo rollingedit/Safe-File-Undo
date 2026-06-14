@@ -97,7 +97,7 @@ try {
     $installedExe = Join-Path $InstallRoot "Safe File Undo.exe"
     $installedShellDll = Join-Path $InstallRoot "Safe File Undo.ShellExt.dll"
     if (-not (Test-Path $installedExe) -or -not (Test-Path $installedShellDll)) {
-        throw "Live explorer install did not copy SafeOps binaries."
+        throw "Live explorer install did not copy Safe File Undo binaries."
     }
 
     $clsidRoot = "HKCU:\Software\Classes\CLSID\$clsid"

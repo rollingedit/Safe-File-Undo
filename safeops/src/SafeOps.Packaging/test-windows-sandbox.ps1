@@ -13,8 +13,8 @@ $ErrorActionPreference = "Stop"
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..\..\..")
 $artifactsRoot = Resolve-Path (Join-Path $repoRoot "artifacts")
 $sandboxRoot = Join-Path $artifactsRoot "Sandbox"
-$runnerPath = Join-Path $sandboxRoot "run-safeops-sandbox.ps1"
-$wsbPath = Join-Path $sandboxRoot "SafeOpsSandbox.wsb"
+$runnerPath = Join-Path $sandboxRoot "run-safe-file-undo-sandbox.ps1"
+$wsbPath = Join-Path $sandboxRoot "Safe File Undo Sandbox.wsb"
 $resultPath = Join-Path $sandboxRoot "sandbox-result.txt"
 $ownedInputLiveSource = Join-Path $PSScriptRoot "test-live-explorer-owned-input.ps1"
 $ownedInputLiveRunner = Join-Path $sandboxRoot "test-live-explorer-owned-input.ps1"
@@ -67,7 +67,7 @@ $desktopArtifacts = Join-Path $env:USERPROFILE "Desktop\artifacts"
 $packageRoot = __SANDBOX_PACKAGE_ROOT__
 $resultPath = Join-Path $desktopArtifacts "Sandbox\sandbox-result.txt"
 $installRoot = Join-Path $env:LOCALAPPDATA "SafeOps\App"
-$manifest = Join-Path $env:TEMP "safeops-sandbox-explorer.txt"
+$manifest = Join-Path $env:TEMP "safe-file-undo-sandbox-explorer.txt"
 
 function Invoke-SafeOps {
     param(
@@ -78,7 +78,7 @@ function Invoke-SafeOps {
     $exe = Join-Path $installRoot "Safe File Undo.exe"
     & $exe @Arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "SafeOps command failed with exit code ${LASTEXITCODE}: $($Arguments -join ' ')"
+        throw "Safe File Undo command failed with exit code ${LASTEXITCODE}: $($Arguments -join ' ')"
     }
 }
 
@@ -118,7 +118,7 @@ try {
         "OwnedInputLivePASS" | Add-Content -Path $resultPath
     }
 
-    Set-Content -Path $manifest -Value @("C:\Temp\safeops-sandbox.txt")
+    Set-Content -Path $manifest -Value @("C:\Temp\safe-file-undo-sandbox.txt")
     Invoke-SafeOps -Arguments @("--from-explorer", "--manifest", $manifest)
     if (Test-Path $manifest) {
         throw "Desktop Explorer activation manifest was not consumed inside Windows Sandbox."
@@ -152,7 +152,7 @@ $wsb = @"
     </MappedFolder>
   </MappedFolders>
   <LogonCommand>
-    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "&amp; (Join-Path `$env:USERPROFILE 'Desktop\artifacts\Sandbox\run-safeops-sandbox.ps1')"</Command>
+    <Command>powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "&amp; (Join-Path `$env:USERPROFILE 'Desktop\artifacts\Sandbox\run-safe-file-undo-sandbox.ps1')"</Command>
   </LogonCommand>
 </Configuration>
 "@

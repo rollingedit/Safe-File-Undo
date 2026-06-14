@@ -66,7 +66,7 @@ function Invoke-InstalledSafeOps {
 
     & $Exe @Arguments
     if ($LASTEXITCODE -ne 0) {
-        throw "Installed SafeOps command failed with exit code ${LASTEXITCODE}: $Exe $($Arguments -join ' ')"
+        throw "Installed Safe File Undo command failed with exit code ${LASTEXITCODE}: $Exe $($Arguments -join ' ')"
     }
 }
 
@@ -91,7 +91,7 @@ function Invoke-InstalledSafeOpsWithEnvironment {
     try {
         $output = & $Exe @Arguments 2>&1
         if ($LASTEXITCODE -ne 0) {
-            throw "Installed SafeOps command failed with exit code ${LASTEXITCODE}: $Exe $($Arguments -join ' ')`n$($output -join [Environment]::NewLine)"
+            throw "Installed Safe File Undo command failed with exit code ${LASTEXITCODE}: $Exe $($Arguments -join ' ')`n$($output -join [Environment]::NewLine)"
         }
 
         return ($output -join [Environment]::NewLine)
@@ -234,9 +234,9 @@ try {
     $installedExe = Join-Path $installRoot "Safe File Undo.exe"
     $installedDesktopExe = Join-Path $installRoot "Safe File Undo.Desktop.exe"
     $installedShellDll = Join-Path $installRoot "Safe File Undo.ShellExt.dll"
-    $installedNotificationsDll = Join-Path $installRoot "SafeOps.Notifications.dll"
+    $installedNotificationsDll = Join-Path $installRoot "Safe File Undo.Notifications.dll"
     if (-not (Test-Path $installedExe) -or -not (Test-Path $installedDesktopExe) -or -not (Test-Path $installedShellDll) -or -not (Test-Path $installedNotificationsDll)) {
-        throw "Developer install did not copy required SafeOps binaries to $installRoot"
+        throw "Developer install did not copy required Safe File Undo binaries to $installRoot"
     }
 
     $installedPlatformDoc = Join-Path $installRoot "docs\platform.md"
@@ -279,7 +279,7 @@ try {
     Assert-RegistryValue -Path (Join-Path $protocolRoot "DefaultIcon") -Name "(default)" -Expected "`"$installedExe`",0"
     Assert-RegistryValue -Path (Join-Path $protocolRoot "shell\open\command") -Name "(default)" -Expected "`"$installedExe`" --ui --handle-notification `"%1`""
 
-    Assert-RegistryValue -Path $startupRegistryRoot -Name "SafeOps" -Expected "`"$installedDesktopExe`" --tray-ui"
+    Assert-RegistryValue -Path $startupRegistryRoot -Name "Safe File Undo" -Expected "`"$installedDesktopExe`" --tray-ui"
 
     & $uninstallScript `
         -InstallRoot $installRoot `
@@ -317,7 +317,7 @@ try {
         }
     }
 
-    if ((Test-Path $startupRegistryRoot) -and (Get-ItemProperty -Path $startupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue)) {
+    if ((Test-Path $startupRegistryRoot) -and (Get-ItemProperty -Path $startupRegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue)) {
         throw "Developer uninstall left startup registration behind: $startupRegistryRoot"
     }
 
@@ -351,7 +351,7 @@ try {
             -AllowUnsigned
 
         $releaseLaunchDesktopExe = Join-Path $releaseLaunchInstallRoot "Safe File Undo.Desktop.exe"
-        Assert-RegistryValue -Path $releaseLaunchStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseLaunchDesktopExe`" --tray-ui"
+        Assert-RegistryValue -Path $releaseLaunchStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseLaunchDesktopExe`" --tray-ui"
         Assert-ReleaseInstallerLaunchesDesktopTrayOnly -Root $releaseLaunchInstallRoot
     }
     finally {
@@ -406,9 +406,9 @@ try {
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
-    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
+    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
     if (-not (Test-Path $toastShortcut)) {
-        throw "Installer did not create SafeOps Start Menu shortcut: $toastShortcut"
+        throw "Installer did not create Safe File Undo Start Menu shortcut: $toastShortcut"
     }
 
     Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
@@ -418,7 +418,7 @@ try {
     Remove-Item -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "safeops") -Recurse -Force -ErrorAction SilentlyContinue
-    Remove-ItemProperty -Path $releaseStartupRegistryRoot -Name "SafeOps" -ErrorAction SilentlyContinue
+    Remove-ItemProperty -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -ErrorAction SilentlyContinue
 
     $repairOutput = Invoke-InstalledSafeOpsWithEnvironment `
         -Exe $releaseInstalledExe `
@@ -438,7 +438,7 @@ try {
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "Safe File Undo.ShellExt.dll")
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safeops\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
-    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "SafeOps" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
+    Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
     & $releaseInstallScript `
         -PackageRoot $packageRootPath `

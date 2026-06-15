@@ -11,9 +11,12 @@ public sealed class TrayStatusController : IDisposable
     private const string CtrlZTracePathEnvironmentVariable = "SAFEOPS_CTRLZ_TRACE";
     private readonly SafeOpsWorkspace _workspace;
     private readonly Forms.NotifyIcon _notifyIcon;
-    private readonly ExplorerCtrlZBridge? _ctrlZBridge;
-    private readonly ExplorerNativeOperationWatcher? _nativeOperationWatcher;
+    private readonly Forms.ToolStripMenuItem _enabledMenuItem;
+    private readonly bool _allowCtrlZBridge;
+    private readonly bool _allowNativeOperationWatcher;
     private readonly DispatcherTimer _retentionTimer;
+    private ExplorerCtrlZBridge? _ctrlZBridge;
+    private ExplorerNativeOperationWatcher? _nativeOperationWatcher;
     private bool _disposed;
 
     public TrayStatusController(
@@ -22,8 +25,16 @@ public sealed class TrayStatusController : IDisposable
         bool enableNativeOperationWatcher = false)
     {
         _workspace = workspace;
+        _allowCtrlZBridge = enableCtrlZBridge;
+        _allowNativeOperationWatcher = enableNativeOperationWatcher;
         var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Run Health Check", null, (_, _) => RunHealthCheck());
+        _enabledMenuItem = new Forms.ToolStripMenuItem("Enabled")
+        {
+            Checked = enableCtrlZBridge || enableNativeOperationWatcher,
+            CheckOnClick = false
+        };
+        _enabledMenuItem.Click += (_, _) => SetProtectionEnabled(!IsProtectionEnabled);
+        menu.Items.Add(_enabledMenuItem);
         menu.Items.Add("Exit", null, (_, _) => Exit());
 
         _notifyIcon = new Forms.NotifyIcon
@@ -42,16 +53,10 @@ public sealed class TrayStatusController : IDisposable
         RunRetentionSweepQuietly();
         _retentionTimer.Start();
 
-        if (enableCtrlZBridge)
-        {
-            _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
-        }
-
-        if (enableNativeOperationWatcher)
-        {
-            _nativeOperationWatcher = new ExplorerNativeOperationWatcher(_workspace, System.Windows.Application.Current.Dispatcher);
-        }
+        SetProtectionEnabled(enableCtrlZBridge || enableNativeOperationWatcher);
     }
+
+    internal bool IsProtectionEnabled => _ctrlZBridge is not null || _nativeOperationWatcher is not null;
 
     public void RunHealthCheck()
     {
@@ -67,6 +72,37 @@ public sealed class TrayStatusController : IDisposable
         _notifyIcon.ShowBalloonTip(4000);
     }
 
+    internal void SetProtectionEnabled(bool enabled)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (enabled)
+        {
+            if (_allowCtrlZBridge && _ctrlZBridge is null)
+            {
+                _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
+            }
+
+            if (_allowNativeOperationWatcher && _nativeOperationWatcher is null)
+            {
+                _nativeOperationWatcher = new ExplorerNativeOperationWatcher(_workspace, System.Windows.Application.Current.Dispatcher);
+            }
+        }
+        else
+        {
+            _nativeOperationWatcher?.Dispose();
+            _nativeOperationWatcher = null;
+            _ctrlZBridge?.Dispose();
+            _ctrlZBridge = null;
+        }
+
+        _enabledMenuItem.Checked = IsProtectionEnabled;
+        TraceCtrlZ($"tray-enabled={IsProtectionEnabled}");
+    }
+
     public void Dispose()
     {
         if (_disposed)
@@ -76,8 +112,7 @@ public sealed class TrayStatusController : IDisposable
 
         _notifyIcon.Visible = false;
         _retentionTimer.Stop();
-        _nativeOperationWatcher?.Dispose();
-        _ctrlZBridge?.Dispose();
+        SetProtectionEnabled(false);
         _notifyIcon.Dispose();
         _workspace.Dispose();
         _disposed = true;

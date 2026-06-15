@@ -348,6 +348,7 @@ try {
     $releaseLaunchInstallRoot = Join-Path $testRoot "ReleaseLaunchApp"
     $releaseLaunchRegistryRoot = "HKCU:\Software\Classes\SafeOpsReleaseLaunchInstallTest-$([guid]::NewGuid().ToString("N"))"
     $releaseLaunchStartupRegistryRoot = "HKCU:\Software\SafeOpsReleaseLaunchStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
+    $releaseLaunchInstanceSuffix = ".ReleaseLaunchInstallTest-$([guid]::NewGuid().ToString("N"))"
     try {
         & $releaseInstallScript `
             -PackageRoot $packageRootPath `
@@ -355,6 +356,7 @@ try {
             -RegistryRoot $releaseLaunchRegistryRoot `
             -StartupRegistryRoot $releaseLaunchStartupRegistryRoot `
             -StartMenuProgramsRoot $startMenuProgramsRoot `
+            -InstanceSuffix $releaseLaunchInstanceSuffix `
             -AllowUnsigned
 
         $releaseLaunchDesktopExe = Join-Path $releaseLaunchInstallRoot "Safe File Undo.Desktop.exe"

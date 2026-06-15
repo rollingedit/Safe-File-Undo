@@ -8,7 +8,8 @@ param(
     [switch]$NoStartup,
     [switch]$NoLaunch,
     [switch]$RegisterSparsePackage,
-    [switch]$AllowUnsigned
+    [switch]$AllowUnsigned,
+    [string]$InstanceSuffix = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -518,7 +519,20 @@ $receipt = [ordered]@{
 $receipt | ConvertTo-Json | Set-Content -Path (Join-Path $InstallRoot "INSTALL_RECEIPT.json")
 
 if (-not $NoLaunch) {
-    $trayProcess = Start-Process -FilePath $installedDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $InstallRoot -PassThru
+    $previousInstanceSuffix = [Environment]::GetEnvironmentVariable("SAFEOPS_INSTANCE_SUFFIX", "Process")
+    if (-not [string]::IsNullOrWhiteSpace($InstanceSuffix)) {
+        [Environment]::SetEnvironmentVariable("SAFEOPS_INSTANCE_SUFFIX", $InstanceSuffix, "Process")
+    }
+
+    try {
+        $trayProcess = Start-Process -FilePath $installedDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $InstallRoot -PassThru
+    }
+    finally {
+        if (-not [string]::IsNullOrWhiteSpace($InstanceSuffix)) {
+            [Environment]::SetEnvironmentVariable("SAFEOPS_INSTANCE_SUFFIX", $previousInstanceSuffix, "Process")
+        }
+    }
+
     Start-Sleep -Milliseconds 1500
     try {
         $trayProcess.Refresh()

@@ -155,7 +155,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnCreated(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || !IsExplorerUserActionContext() || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
+        if (_disposed || !IsExplorerUserActionContext(allowTextInputFocus: false) || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -165,7 +165,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnChanged(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || !IsExplorerUserActionContext() || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
+        if (_disposed || !IsExplorerUserActionContext(allowTextInputFocus: false) || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -181,7 +181,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void OnRenamed(object sender, RenamedEventArgs args)
     {
         if (_disposed ||
-            !IsExplorerUserActionContext() ||
+            !IsExplorerUserActionContext(allowTextInputFocus: true) ||
             IsWorkspacePath(args.OldFullPath) ||
             IsWorkspacePath(args.FullPath) ||
             IsIgnoredNoisePath(args.OldFullPath) ||
@@ -195,7 +195,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnDeleted(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || !IsExplorerUserActionContext() || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
+        if (_disposed || !IsExplorerUserActionContext(allowTextInputFocus: false) || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -411,11 +411,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
     }
 
-    private static bool IsExplorerUserActionContext()
+    private static bool IsExplorerUserActionContext(bool allowTextInputFocus)
     {
         try
         {
-            return ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused();
+            return ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused(allowTextInputFocus);
         }
         catch (Exception ex) when (ex is InvalidOperationException or ExternalException or COMException)
         {

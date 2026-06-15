@@ -393,6 +393,11 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     internal static bool IsFileExplorerFileSystemWindowFocused()
     {
+        return IsFileExplorerFileSystemWindowFocused(allowTextInputFocus: false);
+    }
+
+    internal static bool IsFileExplorerFileSystemWindowFocused(bool allowTextInputFocus)
+    {
         IntPtr explorerRoot = GetFocusedExplorerRootWindow();
         if (explorerRoot == IntPtr.Zero)
         {
@@ -417,7 +422,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             using Process process = Process.GetProcessById((int)processId);
             bool isExplorer = string.Equals(process.ProcessName, "explorer", StringComparison.OrdinalIgnoreCase);
-            if (isExplorer && IsExplorerTextInputFocused(explorerRoot))
+            if (isExplorer && !allowTextInputFocus && IsExplorerTextInputFocused(explorerRoot))
             {
                 Trace($"focused=false reason=text-input title={GetWindowTitle(explorerRoot)}");
                 return false;

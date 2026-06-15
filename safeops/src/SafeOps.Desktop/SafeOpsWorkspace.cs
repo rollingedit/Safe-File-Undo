@@ -461,6 +461,45 @@ public sealed class SafeOpsWorkspace : IDisposable
         return null;
     }
 
+    public OwnedUndoPreview? FindMostRecentAvailableRedoPreview()
+    {
+        foreach (Guid transactionId in ListActiveUndoTransactionIds(ActiveUndoLookupLimit))
+        {
+            TransactionRecord? transaction = _transactions.Get(transactionId);
+            if (transaction is null)
+            {
+                continue;
+            }
+
+            OwnedUndoPreview? preview = TryCreateOwnedRedoPreview(transaction);
+            if (preview is not null)
+            {
+                return preview;
+            }
+        }
+
+        return null;
+    }
+
+    public BrokerResult RunRedo(Guid transactionId)
+    {
+        TransactionRecord transaction = _transactions.Get(transactionId)
+            ?? throw new InvalidOperationException($"Transaction was not found: {transactionId:D}");
+        BrokerResult result = RunBroker(BuildRedoBrokerArguments(transaction));
+        if (result.ExitCode != 0)
+        {
+            return result;
+        }
+
+        if (!TryParseBrokerTransactionId(result.Output, out Guid redoTransactionId))
+        {
+            return new BrokerResult(1, result.Output, "Safe File Undo redo did not return a transaction id.");
+        }
+
+        RegisterExistingActiveUndo(redoTransactionId);
+        return result;
+    }
+
     public void ResetActiveUndoSession()
     {
         using SqliteConnection connection = _database.OpenConnection();
@@ -468,6 +507,19 @@ public sealed class SafeOpsWorkspace : IDisposable
         command.CommandText = "DELETE FROM active_undo_entries;";
         command.ExecuteNonQuery();
         _activeSequence = 0;
+    }
+
+    public void RegisterExistingActiveUndo(Guid transactionId)
+    {
+        TransactionRecord transaction = _transactions.Get(transactionId)
+            ?? throw new InvalidOperationException($"Transaction was not found: {transactionId:D}");
+        if (transaction.Status != TransactionStatus.Completed ||
+            transaction.UndoStatus != UndoStatus.Available)
+        {
+            throw new InvalidOperationException($"Transaction is not active-undo eligible: {transaction.Id:D} {transaction.Status}/{transaction.UndoStatus}.");
+        }
+
+        RegisterActiveUndo(transactionId, transaction.CreatedAtUtc);
     }
 
     internal IReadOnlyList<Guid> ListActiveUndoTransactionIdsForSelfTest(int limit) => ListActiveUndoTransactionIds(limit);
@@ -665,6 +717,71 @@ public sealed class SafeOpsWorkspace : IDisposable
             details);
     }
 
+    private OwnedUndoPreview? TryCreateOwnedRedoPreview(TransactionRecord transaction)
+    {
+        if (transaction.Status != TransactionStatus.Undone ||
+            transaction.UndoStatus != UndoStatus.Undone)
+        {
+            return null;
+        }
+
+        IReadOnlyList<TransactionStepRecord> completedSteps = _steps
+            .List(transaction.Id)
+            .Where(step => string.Equals(step.Status, "Completed", StringComparison.Ordinal))
+            .OrderBy(step => step.StepOrder)
+            .ToArray();
+        if (completedSteps.Count == 0)
+        {
+            return null;
+        }
+
+        UndoPromptText? prompt = transaction.OperationType switch
+        {
+            OperationType.Delete => BuildRedoDeletePrompt(completedSteps),
+            OperationType.Move => BuildSinglePathUndoPrompt(
+                completedSteps,
+                "Move",
+                "Redo move?",
+                "Move again",
+                step => step.FromPath,
+                step => step.ToPath),
+            OperationType.Rename => BuildSinglePathUndoPrompt(
+                completedSteps,
+                "Rename",
+                "Redo rename?",
+                "Rename again",
+                step => step.FromPath,
+                step => step.ToPath),
+            OperationType.Copy => BuildRedoCopyPrompt(completedSteps),
+            OperationType.Replace => BuildRedoReplacePrompt(completedSteps),
+            OperationType.FolderMerge => BuildRedoFolderMergePrompt(transaction.Id),
+            _ => null
+        };
+
+        if (prompt is null)
+        {
+            return null;
+        }
+
+        string details = string.Join(Environment.NewLine, completedSteps.Select(FormatStep));
+        if (string.IsNullOrWhiteSpace(details))
+        {
+            return null;
+        }
+
+        return new OwnedUndoPreview(
+            transaction.Id,
+            transaction.OperationType.ToString(),
+            TransactionRow.SummaryText(transaction.Summary),
+            prompt.Message,
+            prompt.Title,
+            prompt.Action,
+            prompt.Item,
+            prompt.FromPath,
+            prompt.ToPath,
+            details);
+    }
+
     private bool RequiredPayloadsAreAvailable(Guid transactionId, IReadOnlyList<TransactionStepRecord> completedSteps)
     {
         bool requiresPayload = completedSteps.Any(step => !string.IsNullOrWhiteSpace(step.PayloadPath));
@@ -751,6 +868,23 @@ public sealed class SafeOpsWorkspace : IDisposable
             $"Restore \"{Path.GetFileName(step.FromPath)}\" to \"{step.FromPath}\".");
     }
 
+    private static UndoPromptText? BuildRedoDeletePrompt(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord? step = steps.FirstOrDefault(candidate => string.Equals(candidate.StepType, "MoveToPayload", StringComparison.Ordinal));
+        if (step is null || string.IsNullOrWhiteSpace(step.FromPath))
+        {
+            return null;
+        }
+
+        return new UndoPromptText(
+            "Redo delete?",
+            "Delete again",
+            Path.GetFileName(step.FromPath),
+            step.FromPath,
+            null,
+            $"Delete \"{Path.GetFileName(step.FromPath)}\" again.");
+    }
+
     private static UndoPromptText? BuildCopyUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
         TransactionStepRecord? copyStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal));
@@ -774,6 +908,23 @@ public sealed class SafeOpsWorkspace : IDisposable
                 : $"{action} \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\".");
     }
 
+    private static UndoPromptText? BuildRedoCopyPrompt(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord? copyStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal));
+        if (copyStep is null || string.IsNullOrWhiteSpace(copyStep.FromPath) || string.IsNullOrWhiteSpace(copyStep.ToPath))
+        {
+            return null;
+        }
+
+        return new UndoPromptText(
+            "Redo copy?",
+            "Copy again",
+            Path.GetFileName(copyStep.ToPath),
+            copyStep.FromPath,
+            copyStep.ToPath,
+            $"Copy \"{Path.GetFileName(copyStep.FromPath)}\" to \"{copyStep.ToPath}\" again.");
+    }
+
     private static UndoPromptText? BuildReplaceUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
         TransactionStepRecord? replaceStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Replace", StringComparison.Ordinal));
@@ -795,6 +946,23 @@ public sealed class SafeOpsWorkspace : IDisposable
             $"Restore previous \"{Path.GetFileName(preserveStep.FromPath)}\" to \"{replaceStep.ToPath}\".");
     }
 
+    private static UndoPromptText? BuildRedoReplacePrompt(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord? replaceStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Replace", StringComparison.Ordinal));
+        if (replaceStep is null || string.IsNullOrWhiteSpace(replaceStep.FromPath) || string.IsNullOrWhiteSpace(replaceStep.ToPath))
+        {
+            return null;
+        }
+
+        return new UndoPromptText(
+            "Redo replace?",
+            "Replace again",
+            Path.GetFileName(replaceStep.ToPath),
+            replaceStep.FromPath,
+            replaceStep.ToPath,
+            $"Replace \"{Path.GetFileName(replaceStep.ToPath)}\" with \"{Path.GetFileName(replaceStep.FromPath)}\" again.");
+    }
+
     private static UndoPromptText? BuildFolderMergeUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
         TransactionStepRecord[] mergeSteps = steps
@@ -813,6 +981,25 @@ public sealed class SafeOpsWorkspace : IDisposable
             mergeSteps[0].FromPath,
             mergeSteps[0].ToPath,
             $"Reverse {mergeSteps.Length} recorded folder item change(s).");
+    }
+
+    private UndoPromptText? BuildRedoFolderMergePrompt(Guid transactionId)
+    {
+        TransactionItemRecord? root = _items
+            .List(transactionId)
+            .FirstOrDefault(item => string.Equals(item.ItemKind, "FolderMergeRoot", StringComparison.Ordinal));
+        if (root is null || string.IsNullOrWhiteSpace(root.OriginalPath) || string.IsNullOrWhiteSpace(root.CurrentPath))
+        {
+            return null;
+        }
+
+        return new UndoPromptText(
+            "Redo folder merge?",
+            "Merge again",
+            Path.GetFileName(root.CurrentPath),
+            root.OriginalPath,
+            root.CurrentPath,
+            $"Merge \"{Path.GetFileName(root.OriginalPath)}\" into \"{root.CurrentPath}\" again.");
     }
 
     private sealed record UndoPromptText(
@@ -885,6 +1072,123 @@ public sealed class SafeOpsWorkspace : IDisposable
         }
 
         return new BrokerResult(process.ExitCode, output, error);
+    }
+
+    private string[] BuildRedoBrokerArguments(TransactionRecord transaction)
+    {
+        if (transaction.Status != TransactionStatus.Undone ||
+            transaction.UndoStatus != UndoStatus.Undone)
+        {
+            throw new InvalidOperationException($"Redo is not available for this transaction: {transaction.Id:D} {transaction.Status}/{transaction.UndoStatus}.");
+        }
+
+        IReadOnlyList<TransactionStepRecord> steps = _steps.List(transaction.Id);
+        return transaction.OperationType switch
+        {
+            OperationType.Delete => BuildRedoDeleteArguments(steps),
+            OperationType.Move => BuildRedoMoveArguments(steps),
+            OperationType.Rename => BuildRedoRenameArguments(steps),
+            OperationType.Copy => BuildRedoCopyArguments(steps),
+            OperationType.Replace => BuildRedoReplaceArguments(steps),
+            OperationType.FolderMerge => BuildRedoFolderMergeArguments(transaction.Id),
+            _ => throw new NotSupportedException($"Redo is not available for {transaction.OperationType}.")
+        };
+    }
+
+    private static string[] BuildRedoDeleteArguments(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord step = steps.FirstOrDefault(candidate => candidate.StepType == "MoveToPayload" && candidate.Status == "Completed")
+            ?? throw new InvalidOperationException("Redo delete is missing its original delete step.");
+        if (string.IsNullOrWhiteSpace(step.FromPath))
+        {
+            throw new InvalidOperationException("Redo delete is missing the original path.");
+        }
+
+        return ["--safe-delete", step.FromPath];
+    }
+
+    private static string[] BuildRedoMoveArguments(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord step = steps.FirstOrDefault(candidate => candidate.StepType == "Move" && candidate.Status == "Completed")
+            ?? throw new InvalidOperationException("Redo move is missing its original move step.");
+        if (string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            throw new InvalidOperationException("Redo move is missing exact paths.");
+        }
+
+        return ["--safe-move", step.FromPath, step.ToPath];
+    }
+
+    private static string[] BuildRedoRenameArguments(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord step = steps.FirstOrDefault(candidate => candidate.StepType == "Rename" && candidate.Status == "Completed")
+            ?? throw new InvalidOperationException("Redo rename is missing its original rename step.");
+        if (string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            throw new InvalidOperationException("Redo rename is missing exact paths.");
+        }
+
+        string newName = Path.GetFileName(step.ToPath);
+        if (string.IsNullOrWhiteSpace(newName))
+        {
+            throw new InvalidOperationException("Redo rename is missing the new item name.");
+        }
+
+        return ["--safe-rename", step.FromPath, newName];
+    }
+
+    private static string[] BuildRedoCopyArguments(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord step = steps.FirstOrDefault(candidate => candidate.StepType == "Copy" && candidate.Status == "Completed")
+            ?? throw new InvalidOperationException("Redo copy is missing its original copy step.");
+        if (string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            throw new InvalidOperationException("Redo copy is missing exact paths.");
+        }
+
+        return ["--safe-copy", step.FromPath, step.ToPath];
+    }
+
+    private static string[] BuildRedoReplaceArguments(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord step = steps.FirstOrDefault(candidate => candidate.StepType == "Replace" && candidate.Status == "Completed")
+            ?? throw new InvalidOperationException("Redo replace is missing its original replace step.");
+        if (string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.ToPath))
+        {
+            throw new InvalidOperationException("Redo replace is missing exact paths.");
+        }
+
+        return ["--safe-replace", step.FromPath, step.ToPath];
+    }
+
+    private string[] BuildRedoFolderMergeArguments(Guid transactionId)
+    {
+        TransactionItemRecord root = _items
+            .List(transactionId)
+            .FirstOrDefault(item => string.Equals(item.ItemKind, "FolderMergeRoot", StringComparison.Ordinal))
+            ?? throw new InvalidOperationException("Redo folder merge is missing its root metadata.");
+        if (string.IsNullOrWhiteSpace(root.OriginalPath) || string.IsNullOrWhiteSpace(root.CurrentPath))
+        {
+            throw new InvalidOperationException("Redo folder merge is missing exact root paths.");
+        }
+
+        return ["--safe-folder-merge", root.OriginalPath, root.CurrentPath];
+    }
+
+    private static bool TryParseBrokerTransactionId(string output, out Guid transactionId)
+    {
+        foreach (string line in output.Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries))
+        {
+            const string prefix = "Transaction: ";
+            if (line.StartsWith(prefix, StringComparison.Ordinal) &&
+                Guid.TryParse(line[prefix.Length..].Trim(), out transactionId))
+            {
+                return true;
+            }
+        }
+
+        transactionId = Guid.Empty;
+        return false;
     }
 
     public void Dispose()

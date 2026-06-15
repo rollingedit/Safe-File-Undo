@@ -11,6 +11,7 @@ namespace SafeOps.Desktop;
 internal enum ExplorerCtrlZAction
 {
     ForwardNativeCtrlZ,
+    ForwardNativeCtrlShiftZ,
     SwallowNoOp,
     SwallowTrackingMiss,
     ShowSafeOpsUndo
@@ -40,10 +41,13 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 {
     private const string TracePathEnvironmentVariable = "SAFEOPS_CTRLZ_TRACE";
     private const int HotKeyId = 0x5afe;
+    private const int RedoHotKeyId = 0x5aff;
     private const int WmHotKey = 0x0312;
     private const uint ModControl = 0x0002;
+    private const uint ModShift = 0x0004;
     private const uint ModNoRepeat = 0x4000;
     private const ushort VirtualKeyControl = 0x11;
+    private const ushort VirtualKeyShift = 0x10;
     private const ushort VirtualKeyZ = 0x5A;
     private const uint KeyEventFKeyUp = 0x0002;
     private const int InputKeyboard = 1;
@@ -61,25 +65,35 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     private readonly SafeOpsWorkspace _workspace;
     private readonly Action<OwnedUndoPreview> _showOwnedUndo;
+    private readonly Action<OwnedUndoPreview> _showOwnedRedo;
     private readonly HotKeyWindow _window;
-    private bool _registered;
+    private bool _undoRegistered;
+    private bool _redoRegistered;
     private bool _disposed;
 
-    public ExplorerCtrlZBridge(SafeOpsWorkspace workspace, Action<OwnedUndoPreview> showOwnedUndo)
+    public ExplorerCtrlZBridge(SafeOpsWorkspace workspace, Action<OwnedUndoPreview> showOwnedUndo, Action<OwnedUndoPreview> showOwnedRedo)
     {
         _workspace = workspace;
         _showOwnedUndo = showOwnedUndo;
+        _showOwnedRedo = showOwnedRedo;
         _window = new HotKeyWindow(this);
-        _registered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
-        if (!_registered)
+        _undoRegistered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
+        if (!_undoRegistered)
         {
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not register Explorer Ctrl+Z interception.");
+        }
+
+        _redoRegistered = RegisterHotKey(_window.Handle, RedoHotKeyId, ModControl | ModShift | ModNoRepeat, VirtualKeyZ);
+        if (!_redoRegistered)
+        {
+            Unregister();
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not register Explorer Ctrl+Shift+Z interception.");
         }
 
         Trace("registered");
     }
 
-    public bool IsRegistered => _registered;
+    public bool IsRegistered => _undoRegistered && _redoRegistered;
 
     public void Dispose()
     {
@@ -95,16 +109,21 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     internal void HandleHotKeyForSelfTest(bool isFileExplorerWindowFocused)
     {
-        HandleHotKey(isFileExplorerWindowFocused, forwardNativeCtrlZ: false);
+        HandleUndoHotKey(isFileExplorerWindowFocused, forwardNativeCtrlZ: false);
     }
 
-    private void HandleHotKey()
+    internal void HandleRedoHotKeyForSelfTest(bool isFileExplorerWindowFocused)
+    {
+        HandleRedoHotKey(isFileExplorerWindowFocused, forwardNativeCtrlShiftZ: false);
+    }
+
+    private void HandleUndoHotKey()
     {
         Trace("hotkey");
-        HandleHotKey(IsFileExplorerFileSystemWindowFocused(), forwardNativeCtrlZ: true);
+        HandleUndoHotKey(IsFileExplorerFileSystemWindowFocused(), forwardNativeCtrlZ: true);
     }
 
-    private void HandleHotKey(bool isFileExplorerWindowFocused, bool forwardNativeCtrlZ)
+    private void HandleUndoHotKey(bool isFileExplorerWindowFocused, bool forwardNativeCtrlZ)
     {
         OwnedUndoPreview? ownedUndo = _workspace.FindMostRecentAvailableUndoPreview();
         bool explorerUndoActive = isFileExplorerWindowFocused && IsExplorerUndoSignalActive();
@@ -134,7 +153,53 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         }
     }
 
+    private void HandleRedoHotKey()
+    {
+        Trace("redo-hotkey");
+        HandleRedoHotKey(IsFileExplorerFileSystemWindowFocused(), forwardNativeCtrlShiftZ: true);
+    }
+
+    private void HandleRedoHotKey(bool isFileExplorerWindowFocused, bool forwardNativeCtrlShiftZ)
+    {
+        OwnedUndoPreview? ownedRedo = _workspace.FindMostRecentAvailableRedoPreview();
+        bool explorerRedoActive = isFileExplorerWindowFocused && IsExplorerRedoSignalActive();
+        ExplorerCtrlZAction action = ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused, ownedRedo is not null, explorerRedoActive);
+        Trace($"redo-decision focused={isFileExplorerWindowFocused} ownedRedo={ownedRedo is not null} explorerRedoActive={explorerRedoActive} action={action}");
+        if (action == ExplorerCtrlZAction.ShowSafeOpsUndo && ownedRedo is not null)
+        {
+            _showOwnedRedo(ownedRedo);
+            return;
+        }
+
+        if (action == ExplorerCtrlZAction.SwallowNoOp)
+        {
+            Trace("redo-swallow-no-op");
+            return;
+        }
+
+        if (action == ExplorerCtrlZAction.SwallowTrackingMiss)
+        {
+            Trace("redo-swallow-tracking-miss");
+            return;
+        }
+
+        if (forwardNativeCtrlShiftZ)
+        {
+            ForwardCtrlShiftZ();
+        }
+    }
+
     internal static bool IsExplorerUndoSignalActive()
+    {
+        return IsExplorerCommandSignalActive("undo");
+    }
+
+    internal static bool IsExplorerRedoSignalActive()
+    {
+        return IsExplorerCommandSignalActive("redo");
+    }
+
+    private static bool IsExplorerCommandSignalActive(string commandName)
     {
         IntPtr explorerRoot = GetFocusedExplorerRootWindow();
         if (explorerRoot == IntPtr.Zero)
@@ -152,10 +217,10 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             foreach (AutomationElement element in elements)
             {
                 string name = NormalizeAutomationName(element.Current.Name);
-                if ((name == "undo" || name.StartsWith("undo ", StringComparison.Ordinal)) &&
+                if ((name == commandName || name.StartsWith(commandName + " ", StringComparison.Ordinal)) &&
                     element.Current.IsEnabled)
                 {
-                    Trace($"explorer-undo-signal=true name={element.Current.Name}");
+                    Trace($"explorer-{commandName}-signal=true name={element.Current.Name}");
                     return true;
                 }
             }
@@ -170,7 +235,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
         }
 
-        Trace("explorer-undo-signal=false");
+        Trace($"explorer-{commandName}-signal=false");
         return false;
     }
 
@@ -185,10 +250,10 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     private void ForwardCtrlZ()
     {
-        bool wasRegistered = _registered;
+        bool wasRegistered = _undoRegistered;
         if (wasRegistered)
         {
-            Unregister();
+            UnregisterUndo();
         }
 
         try
@@ -211,8 +276,8 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             if (wasRegistered && !_disposed)
             {
-                _registered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
-                if (!_registered)
+                _undoRegistered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
+                if (!_undoRegistered)
                 {
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not restore Explorer Ctrl+Z interception.");
                 }
@@ -220,15 +285,71 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         }
     }
 
+    private void ForwardCtrlShiftZ()
+    {
+        bool wasRegistered = _redoRegistered;
+        if (wasRegistered)
+        {
+            UnregisterRedo();
+        }
+
+        try
+        {
+            INPUT[] inputs =
+            [
+                KeyboardInput(VirtualKeyControl, 0),
+                KeyboardInput(VirtualKeyShift, 0),
+                KeyboardInput(VirtualKeyZ, 0),
+                KeyboardInput(VirtualKeyZ, KeyEventFKeyUp),
+                KeyboardInput(VirtualKeyShift, KeyEventFKeyUp),
+                KeyboardInput(VirtualKeyControl, KeyEventFKeyUp)
+            ];
+
+            uint sent = SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
+            if (sent != inputs.Length)
+            {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not forward Ctrl+Shift+Z.");
+            }
+        }
+        finally
+        {
+            if (wasRegistered && !_disposed)
+            {
+                _redoRegistered = RegisterHotKey(_window.Handle, RedoHotKeyId, ModControl | ModShift | ModNoRepeat, VirtualKeyZ);
+                if (!_redoRegistered)
+                {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not restore Explorer Ctrl+Shift+Z interception.");
+                }
+            }
+        }
+    }
+
     private void Unregister()
     {
-        if (!_registered)
+        UnregisterUndo();
+        UnregisterRedo();
+    }
+
+    private void UnregisterUndo()
+    {
+        if (!_undoRegistered)
         {
             return;
         }
 
         UnregisterHotKey(_window.Handle, HotKeyId);
-        _registered = false;
+        _undoRegistered = false;
+    }
+
+    private void UnregisterRedo()
+    {
+        if (!_redoRegistered)
+        {
+            return;
+        }
+
+        UnregisterHotKey(_window.Handle, RedoHotKeyId);
+        _redoRegistered = false;
     }
 
     internal static bool IsFileExplorerFileSystemWindowFocused()
@@ -468,7 +589,13 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             if (message.Msg == WmHotKey && message.WParam.ToInt32() == HotKeyId)
             {
-                _owner.HandleHotKey();
+                _owner.HandleUndoHotKey();
+                return;
+            }
+
+            if (message.Msg == WmHotKey && message.WParam.ToInt32() == RedoHotKeyId)
+            {
+                _owner.HandleRedoHotKey();
                 return;
             }
 

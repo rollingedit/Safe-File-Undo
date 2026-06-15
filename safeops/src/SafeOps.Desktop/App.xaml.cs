@@ -224,7 +224,44 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
-            setupWorkspace.RecordObservedCopy(source, destination);
+            Guid redoSourceTransactionId = setupWorkspace.RecordObservedCopy(source, destination);
+            BrokerResult activeCopyUndoResult = setupWorkspace.RunBroker(["--undo", redoSourceTransactionId.ToString("D")]);
+            if (activeCopyUndoResult.ExitCode != 0 || File.Exists(destination))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            OwnedUndoPreview redoPreview = setupWorkspace.FindMostRecentAvailableRedoPreview()
+                ?? throw new InvalidOperationException("Safe File Undo Ctrl+Shift+Z smoke did not find an owned redo transaction.");
+            if (redoPreview.TransactionId != redoSourceTransactionId ||
+                redoPreview.Title != "Redo copy?" ||
+                redoPreview.Action != "Copy again" ||
+                redoPreview.Item != Path.GetFileName(destination) ||
+                redoPreview.FromPath != source ||
+                redoPreview.ToPath != destination)
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            if (!CtrlZUndoDialog.SelfTestCompactContract(redoPreview))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            BrokerResult redoResult = setupWorkspace.RunRedo(redoPreview.TransactionId);
+            OwnedUndoPreview? redoneUndoPreview = setupWorkspace.FindMostRecentAvailableUndoPreview();
+            if (redoResult.ExitCode != 0 ||
+                !File.Exists(destination) ||
+                redoneUndoPreview is null ||
+                redoneUndoPreview.TransactionId == redoSourceTransactionId ||
+                redoneUndoPreview.Title != "Undo copy?")
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
 
             string deletedOriginal = Path.Combine(dataRoot, "deleted-original.txt");
             string observedDeletePayload = Path.Combine(dataRoot, "deleted-payload.txt");

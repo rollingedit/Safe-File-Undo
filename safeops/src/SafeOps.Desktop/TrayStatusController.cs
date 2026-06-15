@@ -84,7 +84,7 @@ public sealed class TrayStatusController : IDisposable
         {
             if (_allowCtrlZBridge && _ctrlZBridge is null)
             {
-                _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo);
+                _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo, ShowOwnedRedo);
             }
 
             if (_allowNativeOperationWatcher && _nativeOperationWatcher is null)
@@ -141,6 +141,30 @@ public sealed class TrayStatusController : IDisposable
             }
 
             TraceCtrlZ("tray-dispatch-end");
+        });
+    }
+
+    private void ShowOwnedRedo(OwnedUndoPreview preview)
+    {
+        TraceCtrlZ("tray-show-owned-redo");
+        System.Windows.Application.Current.Dispatcher.Invoke(() =>
+        {
+            TraceCtrlZ("tray-redo-dispatch-start");
+            bool confirmed = CtrlZUndoDialog.Confirm(ExplorerCtrlZBridge.GetFocusedExplorerRootWindow(), preview);
+            TraceCtrlZ($"ctrl-shift-z-dialog-result={confirmed}");
+            if (confirmed)
+            {
+                BrokerResult result = _workspace.RunRedo(preview.TransactionId);
+                if (result.ExitCode != 0)
+                {
+                    TraceCtrlZ("ctrl-shift-z-redo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
+                    _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Shift+Z";
+                    _notifyIcon.BalloonTipText = "Redo failed. No file changes were confirmed.";
+                    _notifyIcon.ShowBalloonTip(4000);
+                }
+            }
+
+            TraceCtrlZ("tray-redo-dispatch-end");
         });
     }
 

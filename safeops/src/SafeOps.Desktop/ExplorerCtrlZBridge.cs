@@ -196,7 +196,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
     {
         try
         {
-            DateTime deadline = DateTime.UtcNow.AddMilliseconds(225);
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(750);
             do
             {
                 Forms.Application.DoEvents();

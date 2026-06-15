@@ -103,6 +103,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         RefreshClipboardSnapshot();
+        FlushPendingClipboardBatches(force: true);
         FlushPendingMoveBatches(force: true);
         FlushPendingRenameBatches(force: true);
         FlushPendingDeleteBatches(force: true);
@@ -189,7 +190,6 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
-                !IsExplorerUserActionContext() ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
                 IsWorkspacePath(destinationPath))
             {
@@ -216,7 +216,6 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
-                !IsExplorerUserActionContext() ||
                 IsWorkspacePath(destinationPath) ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
                 !_preOverwriteSnapshots.Remove(Path.GetFullPath(destinationPath), out PreOverwriteSnapshot? snapshot))
@@ -251,7 +250,6 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
-                !IsExplorerUserActionContext() ||
                 (!File.Exists(newPath) && !Directory.Exists(newPath)) ||
                 IsWorkspacePath(oldPath) ||
                 IsWorkspacePath(newPath) ||
@@ -284,7 +282,6 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
-                !IsExplorerUserActionContext() ||
                 IsWorkspacePath(deletedPath))
             {
                 return;
@@ -322,7 +319,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 SnapshotOverwriteCandidates(snapshot);
             }
 
-            FlushPendingClipboardBatches();
+            FlushPendingClipboardBatches(force: false);
             FlushPendingMoveBatches(force: false);
             FlushPendingRenameBatches(force: false);
             FlushPendingDeleteBatches(force: false);
@@ -591,12 +588,13 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
     }
 
-    private void FlushPendingClipboardBatches()
+    private void FlushPendingClipboardBatches(bool force)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;
         foreach ((string key, PendingClipboardBatch batch) in _pendingClipboardBatches.ToArray())
         {
-            if (now - batch.LastUpdatedUtc >= PendingClipboardBatchDelay ||
+            if (force ||
+                now - batch.LastUpdatedUtc >= PendingClipboardBatchDelay ||
                 batch.Pairs.Count >= Math.Max(1, batch.Snapshot.Paths.Length))
             {
                 FlushPendingClipboardBatch(key, batch);

@@ -2085,7 +2085,7 @@ $multiDeleteSourceB = Join-Path $multiDeleteRoot "multi-delete-b.txt"
 $multiRenameRoot = Join-Path $testRoot "MultiRename"
 $multiRenameSourceA = Join-Path $multiRenameRoot "multi-rename-a.txt"
 $multiRenameSourceB = Join-Path $multiRenameRoot "multi-rename-b.txt"
-$multiRenameDestinationA = Join-Path $multiRenameRoot "multi-renamed.txt"
+$multiRenameDestinationA = Join-Path $multiRenameRoot "multi-renamed (1).txt"
 $multiRenameDestinationB = Join-Path $multiRenameRoot "multi-renamed (2).txt"
 $approveCopySource = Join-Path $sourceRoot "approve-copy-source.txt"
 $approveCopyDestination = Join-Path $destinationRoot "approve-copy-source.txt"
@@ -2313,7 +2313,7 @@ try {
     [System.Windows.Forms.SendKeys]::SendWait("^a")
     Start-Sleep -Milliseconds 500
     [SafeOpsOwnedInputNative]::SendF2()
-    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $multiRenameDestinationA)
+    Rename-ExplorerInlineSelection -NewName "multi-renamed.txt"
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer multi-file F2 rename commit"
 
     $deadline = (Get-Date).AddSeconds(20)

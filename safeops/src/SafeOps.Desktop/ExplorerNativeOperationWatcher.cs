@@ -33,6 +33,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private readonly DispatcherTimer _clipboardTimer;
     private ClipboardSnapshot _clipboardSnapshot = ClipboardSnapshot.Empty;
     private string _lastSnapshotKey = string.Empty;
+    private int _selfOperationSuppressionDepth;
+    private DateTimeOffset _selfOperationSuppressedUntilUtc = DateTimeOffset.MinValue;
     private bool _disposed;
 
     public ExplorerNativeOperationWatcher(SafeOpsWorkspace workspace, Dispatcher dispatcher)
@@ -91,6 +93,45 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         FlushPendingMoveBatches(force: true);
         FlushPendingRenameBatches(force: true);
         FlushPendingDeleteBatches(force: true);
+    }
+
+    public IDisposable SuppressSelfOperationTracking()
+    {
+        if (_disposed)
+        {
+            return new SelfOperationSuppression(this);
+        }
+
+        _selfOperationSuppressionDepth++;
+        _selfOperationSuppressedUntilUtc = DateTimeOffset.UtcNow.AddSeconds(3);
+        ClearPendingObservedBatches();
+        Trace("native self-operation suppression entered");
+        return new SelfOperationSuppression(this);
+    }
+
+    private void EndSelfOperationSuppression()
+    {
+        if (_selfOperationSuppressionDepth > 0)
+        {
+            _selfOperationSuppressionDepth--;
+        }
+
+        _selfOperationSuppressedUntilUtc = DateTimeOffset.UtcNow.AddSeconds(3);
+        ClearPendingObservedBatches();
+        Trace("native self-operation suppression exited");
+    }
+
+    private bool IsSelfOperationSuppressed()
+    {
+        return _selfOperationSuppressionDepth > 0 || DateTimeOffset.UtcNow <= _selfOperationSuppressedUntilUtc;
+    }
+
+    private void ClearPendingObservedBatches()
+    {
+        _pendingClipboardBatches.Clear();
+        _pendingMoveBatches.Clear();
+        _pendingRenameBatches.Clear();
+        _pendingDeleteBatches.Clear();
     }
 
     private void AddWatcherRoot(string root)
@@ -235,6 +276,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                IsSelfOperationSuppressed() ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
                 IsWorkspacePath(destinationPath))
             {
@@ -261,6 +303,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                IsSelfOperationSuppressed() ||
                 IsWorkspacePath(destinationPath) ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
                 !_preOverwriteSnapshots.Remove(Path.GetFullPath(destinationPath), out PreOverwriteSnapshot? snapshot))
@@ -295,6 +338,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                IsSelfOperationSuppressed() ||
                 (!File.Exists(newPath) && !Directory.Exists(newPath)) ||
                 IsWorkspacePath(oldPath) ||
                 IsWorkspacePath(newPath) ||
@@ -327,6 +371,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                IsSelfOperationSuppressed() ||
                 IsWorkspacePath(deletedPath))
             {
                 return;
@@ -679,6 +724,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void FlushPendingClipboardBatch(string key, PendingClipboardBatch batch)
     {
         _pendingClipboardBatches.Remove(key);
+        if (IsSelfOperationSuppressed())
+        {
+            return;
+        }
+
         SupplementClipboardBatchPairs(batch);
         if (batch.Pairs.Count == 0)
         {
@@ -760,6 +810,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void FlushPendingMoveBatch(string key, PendingPathPairBatch batch)
     {
         _pendingMoveBatches.Remove(key);
+        if (IsSelfOperationSuppressed())
+        {
+            return;
+        }
+
         SupplementMoveBatchPairs(key, batch);
         if (batch.Pairs.Count == 0)
         {
@@ -864,6 +919,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void FlushPendingRenameBatch(string key, PendingPathPairBatch batch)
     {
         _pendingRenameBatches.Remove(key);
+        if (IsSelfOperationSuppressed())
+        {
+            return;
+        }
+
         if (batch.Pairs.Count == 0)
         {
             return;
@@ -920,6 +980,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void FlushPendingDeleteBatch(string key, PendingDeleteBatch batch)
     {
         _pendingDeleteBatches.Remove(key);
+        if (IsSelfOperationSuppressed())
+        {
+            return;
+        }
+
         if (batch.Deletes.Count == 0)
         {
             return;
@@ -1450,5 +1515,21 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         public DateTimeOffset LastUpdatedUtc { get; set; } = createdAtUtc;
 
         public Dictionary<string, RecycleBinPayload> Deletes { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class SelfOperationSuppression(ExplorerNativeOperationWatcher owner) : IDisposable
+    {
+        private bool _disposed;
+
+        public void Dispose()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            owner.EndSelfOperationSuppression();
+            _disposed = true;
+        }
     }
 }

@@ -30,11 +30,6 @@ internal static class ExplorerCtrlZDecision
             return ExplorerCtrlZAction.ShowSafeOpsUndo;
         }
 
-        if (explorerUndoActive)
-        {
-            return ExplorerCtrlZAction.BlockTrackingMiss;
-        }
-
         return ExplorerCtrlZAction.ForwardNativeCtrlZ;
     }
 }
@@ -205,11 +200,6 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         if (hasOwnedRedo)
         {
             return ExplorerCtrlZAction.ShowSafeOpsUndo;
-        }
-
-        if (explorerRedoActive)
-        {
-            return ExplorerCtrlZAction.BlockTrackingMiss;
         }
 
         return ExplorerCtrlZAction.ForwardNativeCtrlShiftZ;

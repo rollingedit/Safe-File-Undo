@@ -211,6 +211,46 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            string activeLimitRoot = Path.Combine(root, "ActiveLimit");
+            Directory.CreateDirectory(activeLimitRoot);
+            string oldestDestination = "";
+            for (int index = 0; index < 16; index++)
+            {
+                string activeSource = Path.Combine(activeLimitRoot, $"source-{index:D2}.txt");
+                string activeDestination = Path.Combine(activeLimitRoot, $"destination-{index:D2}.txt");
+                File.WriteAllText(activeSource, $"active limit source {index}");
+                BrokerResult activeCreateResult = lookupWorkspace.RunBroker(["--safe-copy", activeSource, activeDestination]);
+                if (activeCreateResult.ExitCode != 0 || !File.Exists(activeDestination))
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+
+                if (index == 0)
+                {
+                    oldestDestination = activeDestination;
+                }
+            }
+
+            for (int index = 15; index >= 1; index--)
+            {
+                OwnedUndoPreview activePreview = lookupWorkspace.FindMostRecentAvailableUndoPreview()
+                    ?? throw new InvalidOperationException("Safe File Undo active limit smoke lost an expected active undo.");
+                BrokerResult activeUndoResult = lookupWorkspace.RunBroker(["--undo", activePreview.TransactionId.ToString("D")]);
+                if (activeUndoResult.ExitCode != 0)
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+            }
+
+            if (lookupWorkspace.FindMostRecentAvailableUndoPreview() is not null ||
+                !File.Exists(oldestDestination))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
             BrokerResult undoResult = lookupWorkspace.RunBroker(["--undo", transactionId.ToString("D")]);
             using SafeOpsWorkspace verifyWorkspace = SafeOpsWorkspace.Open(root);
             bool passed = undoResult.ExitCode == 0 &&

@@ -11,6 +11,7 @@ namespace SafeOps.Desktop;
 public sealed class SafeOpsWorkspace : IDisposable
 {
     private const string AppDataRootEnvironmentVariable = "SAFEOPS_APPDATA_ROOT";
+    private const int ActiveUndoLookupLimit = 15;
 
     private readonly SafeOpsDatabase _database;
     private readonly SqliteTransactionRepository _transactions;
@@ -430,7 +431,7 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     public OwnedUndoPreview? FindMostRecentAvailableUndoPreview()
     {
-        foreach (TransactionRecord transaction in _transactions.ListRecent(100))
+        foreach (TransactionRecord transaction in _transactions.ListRecent(ActiveUndoLookupLimit))
         {
             OwnedUndoPreview? preview = TryCreateOwnedUndoPreview(transaction);
             if (preview is not null)

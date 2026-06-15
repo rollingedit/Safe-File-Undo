@@ -74,6 +74,21 @@ public sealed class SafeOpsDatabase : IDisposable
                     command.Parameters.AddWithValue("$version", 2);
                     command.Parameters.AddWithValue("$appliedAtUtc", DateTimeOffset.UtcNow.ToString("O"));
                 });
+            schemaVersion = 2;
+        }
+
+        if (schemaVersion < 3)
+        {
+            ApplySchemaVersion3(connection, transaction);
+            Execute(
+                connection,
+                transaction,
+                "INSERT INTO schema_migrations (version, applied_at_utc) VALUES ($version, $appliedAtUtc);",
+                command =>
+                {
+                    command.Parameters.AddWithValue("$version", 3);
+                    command.Parameters.AddWithValue("$appliedAtUtc", DateTimeOffset.UtcNow.ToString("O"));
+                });
         }
 
         transaction.Commit();
@@ -189,6 +204,23 @@ public sealed class SafeOpsDatabase : IDisposable
     private static void ApplySchemaVersion2(SqliteConnection connection, SqliteTransaction transaction)
     {
         Execute(connection, transaction, "ALTER TABLE transaction_items ADD COLUMN modified_utc_after TEXT NULL;");
+    }
+
+    private static void ApplySchemaVersion3(SqliteConnection connection, SqliteTransaction transaction)
+    {
+        Execute(connection, transaction, """
+            CREATE TABLE active_undo_entries (
+                session_id TEXT NOT NULL,
+                transaction_id TEXT NOT NULL,
+                sequence INTEGER NOT NULL,
+                created_at_utc TEXT NOT NULL,
+                PRIMARY KEY(session_id, transaction_id),
+                FOREIGN KEY(transaction_id) REFERENCES transactions(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX ix_active_undo_entries_session_sequence
+                ON active_undo_entries(session_id, sequence DESC);
+            """);
     }
 
     private static void Execute(

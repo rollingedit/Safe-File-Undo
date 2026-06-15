@@ -50,6 +50,7 @@ public sealed class TrayStatusController : IDisposable
             Interval = TimeSpan.FromHours(6)
         };
         _retentionTimer.Tick += (_, _) => RunRetentionSweepQuietly();
+        _workspace.ResetActiveUndoSession();
         RunRetentionSweepQuietly();
         _retentionTimer.Start();
 
@@ -97,6 +98,7 @@ public sealed class TrayStatusController : IDisposable
             _nativeOperationWatcher = null;
             _ctrlZBridge?.Dispose();
             _ctrlZBridge = null;
+            _workspace.ResetActiveUndoSession();
         }
 
         _enabledMenuItem.Checked = IsProtectionEnabled;

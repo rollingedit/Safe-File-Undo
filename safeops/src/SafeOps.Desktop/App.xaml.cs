@@ -182,17 +182,23 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
-            BrokerResult createResult = setupWorkspace.RunBroker(["--safe-copy", source, destination]);
-            if (createResult.ExitCode != 0 || !File.Exists(destination))
+            File.Copy(source, destination);
+            Guid transactionId = setupWorkspace.RecordObservedCopy(source, destination);
+            if (!File.Exists(destination))
             {
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
-            using SafeOpsWorkspace lookupWorkspace = SafeOpsWorkspace.Open(root);
-            OwnedUndoPreview preview = lookupWorkspace.FindMostRecentAvailableUndoPreview()
+            using SafeOpsWorkspace staleLookupWorkspace = SafeOpsWorkspace.Open(root);
+            if (staleLookupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            OwnedUndoPreview preview = setupWorkspace.FindMostRecentAvailableUndoPreview()
                 ?? throw new InvalidOperationException("Safe File Undo Ctrl+Z smoke did not find an owned undo transaction.");
-            Guid transactionId = ParseTransactionId(createResult.Output);
             if (preview.TransactionId != transactionId ||
                 preview.Title != "Undo copy?" ||
                 preview.Action != "Remove copied file" ||
@@ -211,11 +217,20 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            setupWorkspace.ResetActiveUndoSession();
+            if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            setupWorkspace.RecordObservedCopy(source, destination);
+
             string deletedOriginal = Path.Combine(dataRoot, "deleted-original.txt");
             string observedDeletePayload = Path.Combine(dataRoot, "deleted-payload.txt");
             File.WriteAllText(observedDeletePayload, "payload backed delete");
-            Guid deleteTransactionId = lookupWorkspace.RecordObservedDeleteFromPayload(deletedOriginal, observedDeletePayload);
-            OwnedUndoPreview deletePreview = lookupWorkspace.FindMostRecentAvailableUndoPreview()
+            Guid deleteTransactionId = setupWorkspace.RecordObservedDeleteFromPayload(deletedOriginal, observedDeletePayload);
+            OwnedUndoPreview deletePreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
                 ?? throw new InvalidOperationException("Safe File Undo Ctrl+Z smoke did not find the payload backed delete.");
             if (deletePreview.TransactionId != deleteTransactionId ||
                 deletePreview.Title != "Undo delete?" ||
@@ -228,7 +243,7 @@ public partial class App : System.Windows.Application
             string storedPayload = Directory.EnumerateFiles(dataRoot, Path.GetFileName(deletedOriginal), SearchOption.AllDirectories).Single();
             File.Delete(storedPayload);
 
-            OwnedUndoPreview? unavailablePayloadPreview = lookupWorkspace.FindMostRecentAvailableUndoPreview();
+            OwnedUndoPreview? unavailablePayloadPreview = setupWorkspace.FindMostRecentAvailableUndoPreview();
             if (unavailablePayloadPreview is not null &&
                 unavailablePayloadPreview.TransactionId == deleteTransactionId)
             {
@@ -244,8 +259,9 @@ public partial class App : System.Windows.Application
                 string activeSource = Path.Combine(activeLimitRoot, $"source-{index:D2}.txt");
                 string activeDestination = Path.Combine(activeLimitRoot, $"destination-{index:D2}.txt");
                 File.WriteAllText(activeSource, $"active limit source {index}");
-                BrokerResult activeCreateResult = lookupWorkspace.RunBroker(["--safe-copy", activeSource, activeDestination]);
-                if (activeCreateResult.ExitCode != 0 || !File.Exists(activeDestination))
+                File.Copy(activeSource, activeDestination);
+                setupWorkspace.RecordObservedCopy(activeSource, activeDestination);
+                if (!File.Exists(activeDestination))
                 {
                     Shutdown(1);
                     return Task.CompletedTask;
@@ -259,9 +275,9 @@ public partial class App : System.Windows.Application
 
             for (int index = 15; index >= 1; index--)
             {
-                OwnedUndoPreview activePreview = lookupWorkspace.FindMostRecentAvailableUndoPreview()
+                OwnedUndoPreview activePreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
                     ?? throw new InvalidOperationException("Safe File Undo active limit smoke lost an expected active undo.");
-                BrokerResult activeUndoResult = lookupWorkspace.RunBroker(["--undo", activePreview.TransactionId.ToString("D")]);
+                BrokerResult activeUndoResult = setupWorkspace.RunBroker(["--undo", activePreview.TransactionId.ToString("D")]);
                 if (activeUndoResult.ExitCode != 0)
                 {
                     Shutdown(1);
@@ -269,14 +285,14 @@ public partial class App : System.Windows.Application
                 }
             }
 
-            if (lookupWorkspace.FindMostRecentAvailableUndoPreview() is not null ||
+            if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null ||
                 !File.Exists(oldestDestination))
             {
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
-            BrokerResult undoResult = lookupWorkspace.RunBroker(["--undo", transactionId.ToString("D")]);
+            BrokerResult undoResult = setupWorkspace.RunBroker(["--undo", transactionId.ToString("D")]);
             using SafeOpsWorkspace verifyWorkspace = SafeOpsWorkspace.Open(root);
             bool passed = undoResult.ExitCode == 0 &&
                 !File.Exists(destination) &&

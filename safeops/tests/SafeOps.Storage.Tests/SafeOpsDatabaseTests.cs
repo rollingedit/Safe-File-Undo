@@ -31,6 +31,20 @@ public sealed class SafeOpsDatabaseTests
     }
 
     [Fact]
+    public void Migrate_AddsActiveUndoEntriesTable()
+    {
+        string path = CreateDatabasePath();
+        var database = new SafeOpsDatabase(path);
+
+        database.Migrate();
+
+        using SqliteConnection connection = database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT session_id, transaction_id, sequence, created_at_utc FROM active_undo_entries LIMIT 0;";
+        command.ExecuteNonQuery();
+    }
+
+    [Fact]
     public void OpenConnection_EnablesWalJournalMode()
     {
         string path = CreateDatabasePath();

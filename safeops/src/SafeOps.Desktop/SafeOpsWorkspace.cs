@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using SafeOps.Core;
 using SafeOps.FileSystem;
 using SafeOps.Storage;
@@ -19,6 +20,8 @@ public sealed class SafeOpsWorkspace : IDisposable
     private readonly SqlitePayloadRepository _payloads;
     private readonly SqliteTransactionItemRepository _items;
     private readonly SqliteHealthEventRepository _healthEvents;
+    private readonly string _activeSessionId = Guid.NewGuid().ToString("N");
+    private long _activeSequence;
 
     private SafeOpsWorkspace(string root)
     {
@@ -67,10 +70,7 @@ public sealed class SafeOpsWorkspace : IDisposable
     {
         var retention = new RetentionManager(_payloads, _transactions);
         DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
-        HashSet<Guid> activeTransactions = _transactions
-            .ListRecent(ActiveUndoLookupLimit)
-            .Select(transaction => transaction.Id)
-            .ToHashSet();
+        HashSet<Guid> activeTransactions = ListActiveUndoTransactionIds(ActiveUndoLookupLimit).ToHashSet();
         retention.ArmInactivePayloadGrace(RetentionSettings.DefaultInactivePayloadGrace, activeTransactions, nowUtc);
         int expired = retention.ExpireDuePayloads(nowUtc).Count;
         expired += retention.EnforcePayloadQuota(RetentionSettings.Default, activeTransactions, nowUtc).Count;
@@ -185,6 +185,7 @@ public sealed class SafeOpsWorkspace : IDisposable
             null,
             "Completed",
             null));
+        RegisterActiveUndo(transactionId, now);
         return transactionId;
     }
 
@@ -281,6 +282,7 @@ public sealed class SafeOpsWorkspace : IDisposable
             null,
             "Completed",
             null));
+        RegisterActiveUndo(transactionId, now);
         return transactionId;
     }
 
@@ -350,6 +352,7 @@ public sealed class SafeOpsWorkspace : IDisposable
             null,
             "Completed",
             null));
+        RegisterActiveUndo(transactionId, now);
         return transactionId;
     }
 
@@ -418,6 +421,7 @@ public sealed class SafeOpsWorkspace : IDisposable
             null,
             "Completed",
             null));
+        RegisterActiveUndo(transactionId, now);
         return transactionId;
     }
 
@@ -439,8 +443,14 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     public OwnedUndoPreview? FindMostRecentAvailableUndoPreview()
     {
-        foreach (TransactionRecord transaction in _transactions.ListRecent(ActiveUndoLookupLimit))
+        foreach (Guid transactionId in ListActiveUndoTransactionIds(ActiveUndoLookupLimit))
         {
+            TransactionRecord? transaction = _transactions.Get(transactionId);
+            if (transaction is null)
+            {
+                continue;
+            }
+
             OwnedUndoPreview? preview = TryCreateOwnedUndoPreview(transaction);
             if (preview is not null)
             {
@@ -449,6 +459,85 @@ public sealed class SafeOpsWorkspace : IDisposable
         }
 
         return null;
+    }
+
+    public void ResetActiveUndoSession()
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM active_undo_entries;";
+        command.ExecuteNonQuery();
+        _activeSequence = 0;
+    }
+
+    internal IReadOnlyList<Guid> ListActiveUndoTransactionIdsForSelfTest(int limit) => ListActiveUndoTransactionIds(limit);
+
+    private void RegisterActiveUndo(Guid transactionId, DateTimeOffset createdAtUtc)
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            INSERT INTO active_undo_entries (session_id, transaction_id, sequence, created_at_utc)
+            VALUES ($sessionId, $transactionId, $sequence, $createdAtUtc)
+            ON CONFLICT(session_id, transaction_id) DO UPDATE SET
+                sequence = excluded.sequence,
+                created_at_utc = excluded.created_at_utc;
+            """;
+        command.Parameters.AddWithValue("$sessionId", _activeSessionId);
+        command.Parameters.AddWithValue("$transactionId", transactionId.ToString("D"));
+        command.Parameters.AddWithValue("$sequence", ++_activeSequence);
+        command.Parameters.AddWithValue("$createdAtUtc", createdAtUtc.ToString("O"));
+        command.ExecuteNonQuery();
+        PruneActiveUndoEntries();
+    }
+
+    private IReadOnlyList<Guid> ListActiveUndoTransactionIds(int limit)
+    {
+        if (limit <= 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(limit), "Limit must be positive.");
+        }
+
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT transaction_id
+            FROM active_undo_entries
+            WHERE session_id = $sessionId
+            ORDER BY sequence DESC
+            LIMIT $limit;
+            """;
+        command.Parameters.AddWithValue("$sessionId", _activeSessionId);
+        command.Parameters.AddWithValue("$limit", limit);
+
+        var transactionIds = new List<Guid>();
+        using SqliteDataReader reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            transactionIds.Add(Guid.Parse(reader.GetString(0)));
+        }
+
+        return transactionIds;
+    }
+
+    private void PruneActiveUndoEntries()
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM active_undo_entries
+            WHERE session_id = $sessionId
+              AND transaction_id NOT IN (
+                  SELECT transaction_id
+                  FROM active_undo_entries
+                  WHERE session_id = $sessionId
+                  ORDER BY sequence DESC
+                  LIMIT $limit
+              );
+            """;
+        command.Parameters.AddWithValue("$sessionId", _activeSessionId);
+        command.Parameters.AddWithValue("$limit", ActiveUndoLookupLimit);
+        command.ExecuteNonQuery();
     }
 
     public string GetTransactionDetail(Guid id)

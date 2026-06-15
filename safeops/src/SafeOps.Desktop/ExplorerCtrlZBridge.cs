@@ -163,7 +163,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
     {
         OwnedUndoPreview? ownedRedo = _workspace.FindMostRecentAvailableRedoPreview();
         bool explorerRedoActive = isFileExplorerWindowFocused && IsExplorerRedoSignalActive();
-        ExplorerCtrlZAction action = ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused, ownedRedo is not null, explorerRedoActive);
+        ExplorerCtrlZAction action = DecideRedo(isFileExplorerWindowFocused, ownedRedo is not null, explorerRedoActive);
         Trace($"redo-decision focused={isFileExplorerWindowFocused} ownedRedo={ownedRedo is not null} explorerRedoActive={explorerRedoActive} action={action}");
         if (action == ExplorerCtrlZAction.ShowSafeOpsUndo && ownedRedo is not null)
         {
@@ -187,6 +187,23 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             ForwardCtrlShiftZ();
         }
+    }
+
+    private static ExplorerCtrlZAction DecideRedo(bool isFileExplorerWindowFocused, bool hasOwnedRedo, bool explorerRedoActive)
+    {
+        if (!isFileExplorerWindowFocused)
+        {
+            return ExplorerCtrlZAction.ForwardNativeCtrlShiftZ;
+        }
+
+        if (hasOwnedRedo)
+        {
+            return ExplorerCtrlZAction.ShowSafeOpsUndo;
+        }
+
+        return explorerRedoActive
+            ? ExplorerCtrlZAction.SwallowTrackingMiss
+            : ExplorerCtrlZAction.SwallowNoOp;
     }
 
     internal static bool IsExplorerUndoSignalActive()

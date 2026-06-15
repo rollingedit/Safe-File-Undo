@@ -2275,7 +2275,7 @@ try {
         -ExpectedExistingPaths @($multiMoveDestinationA, $multiMoveDestinationB) `
         -ExpectedAbsentPaths @($multiMoveSourceA, $multiMoveSourceB) `
         -ExpectedTitle "Undo move?" `
-        -ExpectedAction "Move back" `
+        -ExpectedAction "Move 2 items back" `
         -ExpectedItem "2 files" `
         -ForbiddenFullPath $multiMoveDestinationRoot `
         -ScreenshotName "ctrl-z-dialog-multi-move.png"
@@ -2331,7 +2331,7 @@ try {
         -ExpectedExistingPaths @($multiRenameDestinationA, $multiRenameDestinationB) `
         -ExpectedAbsentPaths @($multiRenameSourceA, $multiRenameSourceB) `
         -ExpectedTitle "Undo rename?" `
-        -ExpectedAction "Rename back" `
+        -ExpectedAction "Rename 2 items back" `
         -ExpectedItem "2 files" `
         -ForbiddenFullPath $multiRenameRoot `
         -ScreenshotName "ctrl-z-dialog-multi-rename.png"

@@ -14,7 +14,7 @@ public sealed class SafeRenameOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "renamed.txt");
         File.WriteAllText(source, "journaled rename");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqliteTransactionItemRepository items, SafeRenameOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items, SafeRenameOperationRunner runner) = CreateRunner(root);
 
         SafeRenameOperationResult result = runner.Run(source, "renamed.txt");
 
@@ -39,6 +39,7 @@ public sealed class SafeRenameOperationRunnerTests
         Assert.Equal("Completed", item.Status);
         Assert.NotNull(item.SizeAfter);
         Assert.NotNull(item.ModifiedUtcAfter);
+        Assert.Empty(payloads.ListByTransaction(result.Transaction.Id));
     }
 
     [Fact]
@@ -48,7 +49,7 @@ public sealed class SafeRenameOperationRunnerTests
         string source = Path.Combine(root, "source.txt");
         string destination = Path.Combine(root, "renamed.txt");
         File.WriteAllText(source, "journaled rename undo");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SafeRenameOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, _, SafeRenameOperationRunner runner) = CreateRunner(root);
         SafeRenameOperationResult result = runner.Run(source, "renamed.txt");
 
         TransactionRecord undone = runner.Undo(result.Plan);
@@ -73,7 +74,7 @@ public sealed class SafeRenameOperationRunnerTests
         string root = CreateRoot();
         string source = Path.Combine(root, "source.txt");
         File.WriteAllText(source, "journaled rename conflict");
-        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SafeRenameOperationRunner runner) = CreateRunner(root);
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, _, SafeRenameOperationRunner runner) = CreateRunner(root);
         SafeRenameOperationResult result = runner.Run(source, "renamed.txt");
         File.WriteAllText(source, "conflict");
 
@@ -90,6 +91,7 @@ public sealed class SafeRenameOperationRunnerTests
     private static (
         SqliteTransactionRepository Transactions,
         SqliteTransactionStepRepository Steps,
+        SqlitePayloadRepository Payloads,
         SqliteTransactionItemRepository Items,
         SafeRenameOperationRunner Runner) CreateRunner(string root)
     {
@@ -97,8 +99,9 @@ public sealed class SafeRenameOperationRunnerTests
         database.Migrate();
         var transactions = new SqliteTransactionRepository(database);
         var steps = new SqliteTransactionStepRepository(database);
+        var payloads = new SqlitePayloadRepository(database);
         var items = new SqliteTransactionItemRepository(database);
-        return (transactions, steps, items, new SafeRenameOperationRunner(new SafeRenameService(), transactions, steps, items));
+        return (transactions, steps, payloads, items, new SafeRenameOperationRunner(new SafeRenameService(), transactions, steps, items));
     }
 
     private static string CreateRoot()

@@ -12,6 +12,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private const string TracePathEnvironmentVariable = "SAFEOPS_OWNED_INPUT_TRACE";
     private static readonly TimeSpan ClipboardSnapshotTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecordedPathTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan PreOverwriteSnapshotTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan OverwriteSnapshotScanBudget = TimeSpan.FromMilliseconds(75);
     private const int MaxOverwriteSnapshotPaths = 1;
     private const int MaxOverwriteSnapshotCandidates = 32;
@@ -23,6 +24,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly Dictionary<string, DateTimeOffset> _recordedDestinations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingClipboardBatch> _pendingClipboardBatches = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PendingPathPairBatch> _pendingMoveBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingPathPairBatch> _pendingRenameBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingDeleteBatch> _pendingDeleteBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PreOverwriteSnapshot> _preOverwriteSnapshots = new(StringComparer.OrdinalIgnoreCase);
@@ -35,6 +37,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     {
         _workspace = workspace;
         _dispatcher = dispatcher;
+        PrunePreOverwriteSnapshotDirectory();
         foreach (string root in GetWatchRoots())
         {
             try
@@ -100,6 +103,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         RefreshClipboardSnapshot();
+        FlushPendingMoveBatches(force: true);
         FlushPendingRenameBatches(force: true);
         FlushPendingDeleteBatches(force: true);
     }
@@ -117,6 +121,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void OnChanged(object sender, FileSystemEventArgs args)
     {
         if (_disposed || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
+        {
+            return;
+        }
+
+        if (!HasPreOverwriteSnapshot(args.FullPath))
         {
             return;
         }
@@ -257,8 +266,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             }
             else
             {
-                Guid transactionId = _workspace.RecordObservedMove(oldPath, newPath);
-                Trace($"native observed move transaction={transactionId:D} old={oldPath} new={newPath}");
+                QueueMoveBatch(oldPath, newPath);
             }
         }
         catch (Exception ex) when (IsRecoverableWatcherException(ex))
@@ -310,9 +318,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             }
 
             FlushPendingClipboardBatches();
+            FlushPendingMoveBatches(force: false);
             FlushPendingRenameBatches(force: false);
             FlushPendingDeleteBatches(force: false);
             PruneRecordedDestinations();
+            PrunePreOverwriteSnapshots();
         }
         catch (Exception ex) when (IsRecoverableWatcherException(ex) || ex is ThreadStateException)
         {
@@ -322,6 +332,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void SnapshotOverwriteCandidates(ClipboardSnapshot snapshot)
     {
+        PrunePreOverwriteSnapshots();
         if (snapshot.Paths.Length == 0)
         {
             _lastSnapshotKey = string.Empty;
@@ -398,6 +409,70 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native pre-overwrite snapshot unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private bool HasPreOverwriteSnapshot(string path)
+    {
+        try
+        {
+            PrunePreOverwriteSnapshots();
+            return _preOverwriteSnapshots.ContainsKey(Path.GetFullPath(path));
+        }
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
+        {
+            Trace($"native pre-overwrite snapshot lookup skipped {ex.GetType().Name}: {ex.Message}");
+            return false;
+        }
+    }
+
+    private void PrunePreOverwriteSnapshots()
+    {
+        DateTimeOffset cutoff = DateTimeOffset.UtcNow - PreOverwriteSnapshotTtl;
+        foreach ((string destination, PreOverwriteSnapshot snapshot) in _preOverwriteSnapshots.ToArray())
+        {
+            if (snapshot.CapturedAtUtc >= cutoff)
+            {
+                continue;
+            }
+
+            _preOverwriteSnapshots.Remove(destination);
+            TryDeletePath(snapshot.PayloadPath);
+            TryDeleteEmptyParent(snapshot.PayloadPath);
+            Trace($"native pre-overwrite snapshot pruned destination={destination} payload={snapshot.PayloadPath}");
+        }
+    }
+
+    private void PrunePreOverwriteSnapshotDirectory()
+    {
+        try
+        {
+            string root = Path.Combine(_workspace.Root, "PreOverwriteSnapshots");
+            if (!Directory.Exists(root))
+            {
+                return;
+            }
+
+            DateTime cutoff = DateTime.UtcNow - PreOverwriteSnapshotTtl;
+            foreach (string directory in Directory.EnumerateDirectories(root))
+            {
+                try
+                {
+                    if (Directory.GetLastWriteTimeUtc(directory) < cutoff)
+                    {
+                        Directory.Delete(directory, recursive: true);
+                        Trace($"native pre-overwrite snapshot directory pruned path={directory}");
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+                {
+                    Trace($"native pre-overwrite snapshot directory prune skipped {ex.GetType().Name}: {ex.Message}");
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            Trace($"native pre-overwrite snapshot directory prune unavailable {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -514,6 +589,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void FlushPendingClipboardBatch(string key, PendingClipboardBatch batch)
     {
         _pendingClipboardBatches.Remove(key);
+        SupplementClipboardBatchPairs(batch);
         if (batch.Pairs.Count == 0)
         {
             return;
@@ -559,6 +635,128 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         batch.Pairs[destination] = source;
         batch.LastUpdatedUtc = DateTimeOffset.UtcNow;
         Trace($"native rename batch queued key={batchKey} old={source} new={destination} count={batch.Pairs.Count}");
+    }
+
+    private void QueueMoveBatch(string oldPath, string newPath)
+    {
+        string source = Path.GetFullPath(oldPath);
+        string destination = Path.GetFullPath(newPath);
+        string sourceParent = Path.GetDirectoryName(source) ?? source;
+        string destinationParent = Path.GetDirectoryName(destination) ?? destination;
+        string batchKey = $"{sourceParent}|{destinationParent}";
+        if (!_pendingMoveBatches.TryGetValue(batchKey, out PendingPathPairBatch? batch))
+        {
+            batch = new PendingPathPairBatch(destinationParent, DateTimeOffset.UtcNow);
+            _pendingMoveBatches[batchKey] = batch;
+        }
+
+        batch.Pairs[destination] = source;
+        batch.LastUpdatedUtc = DateTimeOffset.UtcNow;
+        Trace($"native move batch queued key={batchKey} old={source} new={destination} count={batch.Pairs.Count}");
+    }
+
+    private void FlushPendingMoveBatches(bool force)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach ((string key, PendingPathPairBatch batch) in _pendingMoveBatches.ToArray())
+        {
+            if (force || now - batch.LastUpdatedUtc >= PendingClipboardBatchDelay)
+            {
+                FlushPendingMoveBatch(key, batch);
+            }
+        }
+    }
+
+    private void FlushPendingMoveBatch(string key, PendingPathPairBatch batch)
+    {
+        _pendingMoveBatches.Remove(key);
+        SupplementMoveBatchPairs(key, batch);
+        if (batch.Pairs.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<ObservedPathPair> pairs = batch.Pairs
+                .Select(pair => new ObservedPathPair(pair.Value, pair.Key))
+                .Where(pair => File.Exists(pair.DestinationPath) || Directory.Exists(pair.DestinationPath))
+                .ToArray();
+            if (pairs.Count == 0)
+            {
+                return;
+            }
+
+            Guid transactionId = _workspace.RecordObservedMoveBatch(pairs);
+            Trace($"native observed move batch transaction={transactionId:D} count={pairs.Count}");
+        }
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
+        {
+            Trace($"native observed move batch unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private static void SupplementClipboardBatchPairs(PendingClipboardBatch batch)
+    {
+        if (DateTimeOffset.UtcNow - batch.Snapshot.CapturedAtUtc > ClipboardSnapshotTtl)
+        {
+            return;
+        }
+
+        foreach (string source in batch.Snapshot.Paths)
+        {
+            string itemName = Path.GetFileName(source);
+            if (string.IsNullOrWhiteSpace(itemName))
+            {
+                continue;
+            }
+
+            string destination = Path.Combine(batch.DestinationParent, itemName);
+            if (!batch.Pairs.ContainsKey(destination) &&
+                (File.Exists(destination) || Directory.Exists(destination)))
+            {
+                batch.Pairs[destination] = source;
+            }
+        }
+    }
+
+    private void SupplementMoveBatchPairs(string key, PendingPathPairBatch batch)
+    {
+        if (!_clipboardSnapshot.Move ||
+            DateTimeOffset.UtcNow - _clipboardSnapshot.CapturedAtUtc > ClipboardSnapshotTtl)
+        {
+            return;
+        }
+
+        string[] keyParts = key.Split('|', 2);
+        if (keyParts.Length != 2)
+        {
+            return;
+        }
+
+        string sourceParent = keyParts[0];
+        string destinationParent = keyParts[1];
+        foreach (string source in _clipboardSnapshot.Paths)
+        {
+            if (!string.Equals(Path.GetDirectoryName(source), sourceParent, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string itemName = Path.GetFileName(source);
+            if (string.IsNullOrWhiteSpace(itemName))
+            {
+                continue;
+            }
+
+            string destination = Path.Combine(destinationParent, itemName);
+            if (!batch.Pairs.ContainsKey(destination) &&
+                (File.Exists(destination) || Directory.Exists(destination)))
+            {
+                batch.Pairs[destination] = source;
+                Trace($"native move batch supplemented source={source} destination={destination} count={batch.Pairs.Count}");
+            }
+        }
     }
 
     private void FlushPendingRenameBatches(bool force)
@@ -888,6 +1086,24 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             Trace($"native payload cleanup skipped {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private static void TryDeleteEmptyParent(string path)
+    {
+        try
+        {
+            string? parent = Path.GetDirectoryName(path);
+            if (!string.IsNullOrWhiteSpace(parent) &&
+                Directory.Exists(parent) &&
+                !Directory.EnumerateFileSystemEntries(parent).Any())
+            {
+                Directory.Delete(parent);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or ArgumentException)
+        {
+            Trace($"native payload parent cleanup skipped {ex.GetType().Name}: {ex.Message}");
         }
     }
 

@@ -667,10 +667,15 @@ function New-LargeBinaryFiles {
         [string]$Folder,
         [string]$Prefix,
         [int]$Count,
-        [int]$MegabytesPerFile
+        [int]$MegabytesPerFile,
+        [string]$Extension = ".flac"
     )
 
     New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+    if (-not $Extension.StartsWith(".")) {
+        $Extension = ".$Extension"
+    }
+
     $bufferSize = 1024 * 1024
     $buffer = New-Object byte[] $bufferSize
     for ($index = 0; $index -lt $buffer.Length; $index++) {
@@ -679,7 +684,47 @@ function New-LargeBinaryFiles {
 
     $paths = New-Object System.Collections.Generic.List[string]
     for ($fileIndex = 0; $fileIndex -lt $Count; $fileIndex++) {
-        $path = Join-Path $Folder ("{0}-{1:D2}.flac" -f $Prefix, $fileIndex)
+        $path = Join-Path $Folder ("{0}-{1:D3}{2}" -f $Prefix, $fileIndex, $Extension)
+        $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            for ($megabyte = 0; $megabyte -lt $MegabytesPerFile; $megabyte++) {
+                $stream.Write($buffer, 0, $buffer.Length)
+            }
+        }
+        finally {
+            $stream.Dispose()
+        }
+
+        $paths.Add($path)
+    }
+
+    return $paths.ToArray()
+}
+
+function New-MixedBinaryFiles {
+    param(
+        [string]$Folder,
+        [string]$Prefix,
+        [int]$Count,
+        [int]$MegabytesPerFile,
+        [string[]]$Extensions
+    )
+
+    New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+    $bufferSize = 1024 * 1024
+    $buffer = New-Object byte[] $bufferSize
+    for ($index = 0; $index -lt $buffer.Length; $index++) {
+        $buffer[$index] = [byte](($index * 17 + 43) % 251)
+    }
+
+    $paths = New-Object System.Collections.Generic.List[string]
+    for ($fileIndex = 0; $fileIndex -lt $Count; $fileIndex++) {
+        $extension = $Extensions[$fileIndex % $Extensions.Count]
+        if (-not $extension.StartsWith(".")) {
+            $extension = ".$extension"
+        }
+
+        $path = Join-Path $Folder ("{0}-{1:D3}{2}" -f $Prefix, $fileIndex, $extension)
         $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
         try {
             for ($megabyte = 0; $megabyte -lt $MegabytesPerFile; $megabyte++) {
@@ -2799,6 +2844,8 @@ $stressMoveSourceRootB = Join-Path $testRoot "StressMoveSourceB"
 $stressMoveDestinationRootB = Join-Path $testRoot "StressMoveDestinationB"
 $stressMoveSourceRootThirty = Join-Path $testRoot "StressMoveSourceThirty"
 $stressMoveDestinationRootThirty = Join-Path $testRoot "StressMoveDestinationThirty"
+$stressMoveSourceRootMixedThreeHundred = Join-Path $testRoot "StressMoveSourceMixedThreeHundred"
+$stressMoveDestinationRootMixedThreeHundred = Join-Path $testRoot "StressMoveDestinationMixedThreeHundred"
 $stressCopySourceRoot = Join-Path $testRoot "StressCopySource"
 $stressCopyDestinationRoot = Join-Path $testRoot "StressCopyDestination"
 $stressDeleteRoot = Join-Path $testRoot "StressDelete"
@@ -2880,6 +2927,8 @@ try {
         $stressMoveDestinationRootB,
         $stressMoveSourceRootThirty,
         $stressMoveDestinationRootThirty,
+        $stressMoveSourceRootMixedThreeHundred,
+        $stressMoveDestinationRootMixedThreeHundred,
         $stressCopySourceRoot,
         $stressCopyDestinationRoot,
         $stressDeleteRoot,
@@ -2910,6 +2959,8 @@ try {
     $stressMoveDestinationsB = Join-LeafPaths -Folder $stressMoveDestinationRootB -SourcePaths $stressMoveSourcesB
     $stressMoveSourcesThirty = New-LargeBinaryFiles -Folder $stressMoveSourceRootThirty -Prefix "stress-move-thirty" -Count 30 -MegabytesPerFile 1
     $stressMoveDestinationsThirty = Join-LeafPaths -Folder $stressMoveDestinationRootThirty -SourcePaths $stressMoveSourcesThirty
+    $stressMoveSourcesMixedThreeHundred = New-MixedBinaryFiles -Folder $stressMoveSourceRootMixedThreeHundred -Prefix "stress-move-mixed" -Count 300 -MegabytesPerFile 1 -Extensions @(".wav", ".txt", ".dll", ".bin", ".mp4", ".dat")
+    $stressMoveDestinationsMixedThreeHundred = Join-LeafPaths -Folder $stressMoveDestinationRootMixedThreeHundred -SourcePaths $stressMoveSourcesMixedThreeHundred
     $stressCopySources = New-LargeBinaryFiles -Folder $stressCopySourceRoot -Prefix "stress-copy" -Count 29 -MegabytesPerFile 1
     $stressCopyDestinations = Join-LeafPaths -Folder $stressCopyDestinationRoot -SourcePaths $stressCopySources
     $stressDeleteSources = New-LargeBinaryFiles -Folder $stressDeleteRoot -Prefix "stress-delete" -Count 8 -MegabytesPerFile 4
@@ -3197,6 +3248,36 @@ try {
         -ExpectedItem "30 files" `
         -ForbiddenFullPath $stressMoveDestinationRootThirty `
         -ScreenshotName "ctrl-z-dialog-stress-move-30.png"
+
+    Write-LiveLog "Proving Explorer 300-file mixed-type Ctrl+X then Ctrl+V move ownership without compounding latency."
+    Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $stressMoveSourceRootMixedThreeHundred -ExpectedClipboardPaths $stressMoveSourcesMixedThreeHundred
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $stressMoveDestinationRootMixedThreeHundred | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer 300-file mixed-type Ctrl+X then Ctrl+V"
+
+    $deadline = (Get-Date).AddSeconds(90)
+    while ((Get-Date) -lt $deadline -and (@($stressMoveDestinationsMixedThreeHundred | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($stressMoveDestinationsMixedThreeHundred | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+        @($stressMoveSourcesMixedThreeHundred | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer 300-file mixed-type move did not move exactly from $stressMoveSourceRootMixedThreeHundred to $stressMoveDestinationRootMixedThreeHundred"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer 300-file mixed-type Ctrl+X/Ctrl+V move" `
+        -FocusFolder $stressMoveDestinationRootMixedThreeHundred `
+        -ExpectedExistingPaths $stressMoveDestinationsMixedThreeHundred `
+        -ExpectedAbsentPaths $stressMoveSourcesMixedThreeHundred `
+        -ExpectedTitle "Undo move?" `
+        -ExpectedAction "Move 300 items back" `
+        -ExpectedItem "300 files" `
+        -ForbiddenFullPath $stressMoveDestinationRootMixedThreeHundred `
+        -ScreenshotName "ctrl-z-dialog-stress-move-300-mixed.png" `
+        -MaxPromptSeconds 5.0
 
     Close-TestExplorerWindows -Root $testRoot
     Start-Sleep -Milliseconds 1000

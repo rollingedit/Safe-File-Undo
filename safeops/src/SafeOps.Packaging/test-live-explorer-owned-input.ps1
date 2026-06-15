@@ -3,7 +3,8 @@ param(
     [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [switch]$AllowForegroundAutomation,
     [switch]$UseDefaultAppData,
-    [string]$TestRootParent
+    [string]$TestRootParent,
+    [switch]$InitialCopyOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -1842,21 +1843,25 @@ function Assert-ForegroundExplorerWindow {
         [string]$Context
     )
 
+    $expectedRoot = Get-ExplorerRootWindow -Window $Window
     $deadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $deadline) {
         $foreground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+        $foregroundRoot = Get-ExplorerRootWindow -Window $foreground
         if ($foreground -eq $Window -or
-            [SafeOpsOwnedInputNative]::GetAncestor($foreground, 2) -eq $Window -or
-            [SafeOpsOwnedInputNative]::GetAncestor($Window, 2) -eq $foreground) {
+            $foreground -eq $expectedRoot -or
+            $foregroundRoot -eq $Window -or
+            $foregroundRoot -eq $expectedRoot) {
             return
         }
 
-        [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($Window)
+        [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($expectedRoot)
         Start-Sleep -Milliseconds 250
     }
 
     $actualForeground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
-    throw "$Context did not make the intended Explorer window foreground. Expected=$Window Actual=$actualForeground"
+    $actualRoot = Get-ExplorerRootWindow -Window $actualForeground
+    throw "$Context did not make the intended Explorer window foreground. Expected=$Window ExpectedRoot=$expectedRoot Actual=$actualForeground ActualRoot=$actualRoot"
 }
 
 function Focus-ExplorerFilePane {
@@ -1865,8 +1870,9 @@ function Focus-ExplorerFilePane {
         [string]$Context
     )
 
+    $rootWindow = Get-ExplorerRootWindow -Window $Window
     $rect = [SafeOpsOwnedInputNative+RECT]::new()
-    if (-not [SafeOpsOwnedInputNative]::GetWindowRect($Window, [ref]$rect)) {
+    if (-not [SafeOpsOwnedInputNative]::GetWindowRect($rootWindow, [ref]$rect)) {
         throw "$Context could not read Explorer window rectangle."
     }
 
@@ -1882,6 +1888,21 @@ function Focus-ExplorerFilePane {
     Start-Sleep -Milliseconds 250
 }
 
+function Get-ExplorerRootWindow {
+    param([IntPtr]$Window)
+
+    if ($Window -eq [IntPtr]::Zero) {
+        return [IntPtr]::Zero
+    }
+
+    $root = [SafeOpsOwnedInputNative]::GetAncestor($Window, 2)
+    if ($root -ne [IntPtr]::Zero) {
+        return $root
+    }
+
+    return $Window
+}
+
 function Focus-ExplorerSelection {
     param([string]$Path)
 
@@ -1892,26 +1913,76 @@ function Focus-ExplorerSelection {
         throw "Could not find live File Explorer window for $folder"
     }
 
-    try {
-        Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
-    }
-    catch {
-        Write-LiveLog "Explorer UI selection for '$itemName' fell back to keyboard type-select: $($_.Exception.Message)"
-        [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($window)
-        Start-Sleep -Milliseconds 250
+    if (-not (Select-ExplorerItemByShellView -ExplorerWindow $window -Path $Path)) {
         try {
-            Focus-ExplorerFilePane -Window $window -Context "Focus selection $Path"
+            Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
         }
         catch {
-            Write-LiveLog "Focus file pane before keyboard type-select failed; continuing with foreground Explorer handle: $($_.Exception.Message)"
-        }
+            Write-LiveLog "Explorer UI selection for '$itemName' fell back to keyboard type-select: $($_.Exception.Message)"
+            [void][SafeOpsOwnedInputNative]::ForceForegroundWindow((Get-ExplorerRootWindow -Window $window))
+            Start-Sleep -Milliseconds 250
+            try {
+                Focus-ExplorerFilePane -Window $window -Context "Focus selection $Path"
+            }
+            catch {
+                Write-LiveLog "Focus file pane before keyboard type-select failed; continuing with foreground Explorer handle: $($_.Exception.Message)"
+            }
 
-        [System.Windows.Forms.SendKeys]::SendWait($itemName)
-        Start-Sleep -Milliseconds 500
+            [System.Windows.Forms.SendKeys]::SendWait($itemName)
+            Start-Sleep -Milliseconds 500
+        }
     }
 
     Assert-ForegroundExplorerWindow -Window $window -Context "Focus selection $Path"
     return $window
+}
+
+function Select-ExplorerItemByShellView {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$Path
+    )
+
+    $expectedPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $itemName = Split-Path -Leaf $Path
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        foreach ($window in @($shell.Windows())) {
+            try {
+                if ([int64]$window.HWND -ne $ExplorerWindow.ToInt64()) {
+                    continue
+                }
+
+                $folderItem = $window.Document.Folder.ParseName($itemName)
+                if ($folderItem -eq $null) {
+                    Write-LiveLog "ShellFolderView could not parse item '$itemName' in Explorer window $ExplorerWindow."
+                    return $false
+                }
+
+                $window.Document.SelectItem($folderItem, 1 -bor 4 -bor 8 -bor 16)
+                Start-Sleep -Milliseconds 300
+                foreach ($selected in @($window.Document.SelectedItems())) {
+                    $selectedPath = [System.IO.Path]::GetFullPath([string]$selected.Path).TrimEnd('\')
+                    if ($selectedPath.Equals($expectedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        Write-LiveLog "Selected Explorer item '$itemName' through ShellFolderView.SelectItem."
+                        return $true
+                    }
+                }
+
+                Write-LiveLog "ShellFolderView.SelectItem did not make '$itemName' selected in Explorer window $ExplorerWindow."
+                return $false
+            }
+            catch {
+                Write-LiveLog "ShellFolderView.SelectItem failed for '$itemName': $($_.Exception.Message)"
+                return $false
+            }
+        }
+    }
+    catch {
+        Write-LiveLog "ShellFolderView selection unavailable for '$itemName': $($_.Exception.Message)"
+    }
+
+    return $false
 }
 
 function Wait-ExplorerWindowSelectedPath {
@@ -2441,6 +2512,13 @@ try {
 
     if (-not (Test-Path -LiteralPath $multiCopyDestinationA) -or -not (Test-Path -LiteralPath $multiCopyDestinationB)) {
         throw "Safe File Undo multi-file Ctrl+Z Reject removed one or more copied files."
+    }
+
+    if ($InitialCopyOnly) {
+        Stop-LiveTray -Process $tray
+        $passed = $true
+        Write-LiveLog "Safe File Undo initial live Explorer copy/Ctrl+Z validation passed."
+        return
     }
 
     Write-LiveLog "Proving Explorer multi-file Ctrl+X then Ctrl+V move ownership."

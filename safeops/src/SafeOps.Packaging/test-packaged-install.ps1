@@ -417,6 +417,12 @@ try {
     if (-not (Test-Path $toastShortcut)) {
         throw "Installer did not create Safe File Undo Start Menu shortcut: $toastShortcut"
     }
+    $shortcutShell = New-Object -ComObject WScript.Shell
+    $shortcut = $shortcutShell.CreateShortcut($toastShortcut)
+    if ($shortcut.TargetPath -ine $releaseInstalledDesktopExe -or
+        ($shortcut.Arguments -replace '\s+', ' ').Trim() -ne "--tray-ui") {
+        throw "Safe File Undo Start Menu shortcut must launch the silent tray. Target='$($shortcut.TargetPath)' Arguments='$($shortcut.Arguments)'"
+    }
 
     Remove-Item -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue
     Remove-Item -Path (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo") -Recurse -Force -ErrorAction SilentlyContinue

@@ -12,7 +12,7 @@ namespace SafeOps.Desktop;
 public sealed class SafeOpsWorkspace : IDisposable
 {
     private const string AppDataRootEnvironmentVariable = "SAFEOPS_APPDATA_ROOT";
-    private const int ActiveUndoLookupLimit = 15;
+    private const int ActiveUndoLookupLimit = 25;
 
     private readonly SafeOpsDatabase _database;
     private readonly SqliteTransactionRepository _transactions;
@@ -703,6 +703,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         {
             return null;
         }
+        IReadOnlyList<AffectedItemPreview> affectedItems = BuildAffectedItems(transaction, completedSteps, prompt);
 
         return new OwnedUndoPreview(
             transaction.Id,
@@ -714,7 +715,8 @@ public sealed class SafeOpsWorkspace : IDisposable
             prompt.Item,
             prompt.FromPath,
             prompt.ToPath,
-            details);
+            details,
+            affectedItems);
     }
 
     private OwnedUndoPreview? TryCreateOwnedRedoPreview(TransactionRecord transaction)
@@ -768,6 +770,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         {
             return null;
         }
+        IReadOnlyList<AffectedItemPreview> affectedItems = BuildAffectedItems(transaction, completedSteps, prompt);
 
         return new OwnedUndoPreview(
             transaction.Id,
@@ -779,7 +782,85 @@ public sealed class SafeOpsWorkspace : IDisposable
             prompt.Item,
             prompt.FromPath,
             prompt.ToPath,
-            details);
+            details,
+            affectedItems);
+    }
+
+    private IReadOnlyList<AffectedItemPreview> BuildAffectedItems(
+        TransactionRecord transaction,
+        IReadOnlyList<TransactionStepRecord> completedSteps,
+        UndoPromptText prompt)
+    {
+        IReadOnlyList<AffectedItemPreview> affectedItems = transaction.OperationType == OperationType.FolderMerge
+            ? BuildFolderMergeAffectedItems(completedSteps)
+            : BuildTopLevelAffectedItems(transaction);
+        if (affectedItems.Count > 0)
+        {
+            return affectedItems;
+        }
+
+        string? fallbackPath = prompt.ToPath ?? prompt.FromPath;
+        if (string.IsNullOrWhiteSpace(fallbackPath))
+        {
+            return [];
+        }
+
+        return [CreateAffectedItem(fallbackPath, "Item")];
+    }
+
+    private IReadOnlyList<AffectedItemPreview> BuildTopLevelAffectedItems(TransactionRecord transaction)
+    {
+        return _items
+            .List(transaction.Id)
+            .Where(item => string.Equals(item.Status, "Completed", StringComparison.Ordinal))
+            .Select(item => CreateAffectedItem(ChooseDisplayPath(transaction.OperationType, item), item.ItemKind))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Name))
+            .DistinctBy(item => (item.ParentPath?.ToUpperInvariant(), item.Name.ToUpperInvariant(), item.ItemKind.ToUpperInvariant()))
+            .ToArray();
+    }
+
+    private static IReadOnlyList<AffectedItemPreview> BuildFolderMergeAffectedItems(IReadOnlyList<TransactionStepRecord> completedSteps)
+    {
+        return completedSteps
+            .Where(step => step.StepType.StartsWith("FolderMerge:", StringComparison.Ordinal))
+            .Select(step => CreateAffectedItem(step.ToPath ?? step.FromPath, FolderMergeItemKind(step)))
+            .Where(item => !string.IsNullOrWhiteSpace(item.Name))
+            .DistinctBy(item => (item.ParentPath?.ToUpperInvariant(), item.Name.ToUpperInvariant(), item.ItemKind.ToUpperInvariant()))
+            .ToArray();
+    }
+
+    private static string? ChooseDisplayPath(OperationType operationType, TransactionItemRecord item)
+    {
+        return operationType switch
+        {
+            OperationType.Delete => item.OriginalPath ?? item.SourcePath ?? item.CurrentPath,
+            OperationType.Copy => item.DestinationPath ?? item.CurrentPath ?? item.SourcePath,
+            OperationType.Replace => item.DestinationPath ?? item.CurrentPath ?? item.SourcePath,
+            OperationType.Move => item.CurrentPath ?? item.DestinationPath ?? item.SourcePath,
+            OperationType.Rename => item.CurrentPath ?? item.DestinationPath ?? item.SourcePath,
+            _ => item.CurrentPath ?? item.DestinationPath ?? item.OriginalPath ?? item.SourcePath
+        };
+    }
+
+    private static string FolderMergeItemKind(TransactionStepRecord step)
+    {
+        return step.StepType.EndsWith("CreateDirectory", StringComparison.Ordinal) ? "Directory" : "File";
+    }
+
+    private static AffectedItemPreview CreateAffectedItem(string? path, string itemKind)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return new AffectedItemPreview(string.Empty, null, itemKind);
+        }
+
+        string name = Path.GetFileName(path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            name = path;
+        }
+
+        return new AffectedItemPreview(name, Path.GetDirectoryName(path), itemKind);
     }
 
     private bool RequiredPayloadsAreAvailable(Guid transactionId, IReadOnlyList<TransactionStepRecord> completedSteps)

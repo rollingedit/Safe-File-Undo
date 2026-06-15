@@ -390,23 +390,23 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new System.Drawing.Size(360, 146);
+        ClientSize = new System.Drawing.Size(360, 190);
 
         _title.Text = "Installing Safe File Undo";
         _title.Font = new System.Drawing.Font(Font, System.Drawing.FontStyle.Bold);
         _title.SetBounds(16, 16, 320, 24);
 
         _message.Text = "Starting setup...";
-        _message.SetBounds(16, 50, 320, 20);
+        _message.SetBounds(16, 50, 328, 64);
 
         _progress.Minimum = 0;
         _progress.Maximum = 100;
         _progress.Value = 0;
-        _progress.SetBounds(16, 78, 328, 20);
+        _progress.SetBounds(16, 122, 328, 20);
 
         _close.Text = "Close";
         _close.Enabled = false;
-        _close.SetBounds(258, 110, 86, 26);
+        _close.SetBounds(258, 154, 86, 26);
         _close.Click += (_, _) => Close();
 
         Controls.AddRange([_title, _message, _progress, _close]);
@@ -426,8 +426,9 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
 
     public void MarkComplete(string message, string title = "Safe File Undo installed")
     {
-        Report(100, message);
+        Report(100, BuildCompletionMessage(message, title));
         _title.Text = title;
+        _close.Text = IsInstallCompletion(message, title) ? "Finish" : "Close";
         _close.Enabled = true;
     }
 
@@ -435,7 +436,28 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
     {
         Report(0, message);
         _title.Text = "Install failed";
+        _close.Text = "Close";
         _close.Enabled = true;
+    }
+
+    private static string BuildCompletionMessage(string message, string title)
+    {
+        if (!IsInstallCompletion(message, title))
+        {
+            return message;
+        }
+
+        return "Safe File Undo is running." + Environment.NewLine +
+            "Ctrl+Z: review and approve Explorer file undo." + Environment.NewLine +
+            "Ctrl+Shift+Z: review and approve redo." + Environment.NewLine +
+            "Deleted/replaced items may remain recoverable for up to 10 minutes after they leave active undo.";
+    }
+
+    private static bool IsInstallCompletion(string message, string title)
+    {
+        return string.Equals(title, "Safe File Undo installed", StringComparison.Ordinal) &&
+            (string.Equals(message, "Safe File Undo installed.", StringComparison.Ordinal) ||
+                string.Equals(message, "Safe File Undo reinstalled.", StringComparison.Ordinal));
     }
 
     public static bool SelfTestContract()
@@ -447,7 +469,7 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
             form.MaximizeBox ||
             form.MinimizeBox ||
             form.ClientSize.Width < 320 ||
-            form.ClientSize.Height < 120 ||
+            form.ClientSize.Height < 180 ||
             !string.Equals(form._title.Text, "Installing Safe File Undo", StringComparison.Ordinal) ||
             !string.Equals(form._message.Text, "Starting setup...", StringComparison.Ordinal) ||
             form._progress.Minimum != 0 ||
@@ -468,6 +490,11 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         form.MarkComplete("Safe File Undo installed.");
         if (form._progress.Value != 100 ||
             !string.Equals(form._title.Text, "Safe File Undo installed", StringComparison.Ordinal) ||
+            !string.Equals(form._close.Text, "Finish", StringComparison.Ordinal) ||
+            !form._message.Text.Contains("Ctrl+Z: review and approve Explorer file undo.", StringComparison.Ordinal) ||
+            !form._message.Text.Contains("Ctrl+Shift+Z: review and approve redo.", StringComparison.Ordinal) ||
+            !form._message.Text.Contains("up to 10 minutes after they leave active undo", StringComparison.Ordinal) ||
+            form._message.Text.Contains("storage", StringComparison.OrdinalIgnoreCase) ||
             !form._close.Enabled)
         {
             return false;
@@ -477,6 +504,7 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         failed.MarkFailed("Safe File Undo setup failed: test");
         return failed._progress.Value == 0 &&
             string.Equals(failed._title.Text, "Install failed", StringComparison.Ordinal) &&
+            string.Equals(failed._close.Text, "Close", StringComparison.Ordinal) &&
             failed._close.Enabled;
     }
 }

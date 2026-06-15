@@ -18,7 +18,9 @@ public partial class CtrlZUndoDialog : Window
         ApplyTheme();
         OperationText.Text = preview.Title;
         MessageText.Text = BuildVisibleText(preview);
-        DetailsText.Text = preview.Details;
+        DetailsExpander.Header = BuildDetailsHeader(preview);
+        DetailsExpander.Visibility = preview.AffectedItems.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
+        DetailsText.Text = BuildAffectedItemsText(preview);
     }
 
     public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview)
@@ -45,7 +47,7 @@ public partial class CtrlZUndoDialog : Window
                 string.Equals(dialog.RunUndoButton.Content?.ToString(), "_Approve", StringComparison.Ordinal) &&
                 string.Equals(dialog.OperationText.Text, preview.Title, StringComparison.Ordinal) &&
                 visibleText.Contains($"Action: {preview.Action}", StringComparison.Ordinal) &&
-                visibleText.Contains($"Item: {preview.Item}", StringComparison.Ordinal) &&
+                VisibleItemLineIsValid(visibleText, preview) &&
                 PathLineIsValid(visibleText, "From:", preview.FromPath) &&
                 PathLineIsValid(visibleText, "To:", preview.ToPath) &&
                 (!fromPathShouldBeShortened || !visibleText.Contains(preview.FromPath!, StringComparison.Ordinal)) &&
@@ -53,6 +55,49 @@ public partial class CtrlZUndoDialog : Window
                 !visibleText.Contains(preview.TransactionId.ToString("D"), StringComparison.OrdinalIgnoreCase) &&
                 !visibleText.Contains("Transaction:", StringComparison.OrdinalIgnoreCase) &&
                 !visibleText.Contains("Payload", StringComparison.OrdinalIgnoreCase);
+        }
+        finally
+        {
+            dialog.Close();
+        }
+    }
+
+    internal static bool SelfTestMultiItemContract()
+    {
+        var preview = new OwnedUndoPreview(
+            Guid.NewGuid(),
+            "Move",
+            "Move grouped files",
+            "Move back grouped files.",
+            "Undo move?",
+            "Move back",
+            "first.txt",
+            @"C:\Users\PC\Desktop\Source",
+            @"C:\Users\PC\Desktop\Destination",
+            "internal details must not render",
+            [
+                new AffectedItemPreview("first.txt", @"C:\Users\PC\Desktop\Destination", "File"),
+                new AffectedItemPreview("second.txt", @"C:\Users\PC\Desktop\Destination", "File"),
+                new AffectedItemPreview("third.txt", @"C:\Users\PC\Desktop\Other", "File")
+            ]);
+        var dialog = new CtrlZUndoDialog(preview);
+        try
+        {
+            string visibleText = dialog.MessageText.Text;
+            string groupedText = dialog.DetailsText.Text;
+            return dialog.DetailsExpander.Visibility == Visibility.Visible &&
+                !dialog.DetailsExpander.IsExpanded &&
+                string.Equals(dialog.DetailsExpander.Header?.ToString(), "Show 3 files", StringComparison.Ordinal) &&
+                visibleText.Contains("Items: 3 files", StringComparison.Ordinal) &&
+                !visibleText.Contains("Item: first.txt", StringComparison.Ordinal) &&
+                groupedText.Contains("...\\PC\\Desktop\\Destination", StringComparison.Ordinal) &&
+                groupedText.Contains("- first.txt", StringComparison.Ordinal) &&
+                groupedText.Contains("- second.txt", StringComparison.Ordinal) &&
+                groupedText.Contains("...\\PC\\Desktop\\Other", StringComparison.Ordinal) &&
+                groupedText.Contains("- third.txt", StringComparison.Ordinal) &&
+                !groupedText.Contains("internal details", StringComparison.Ordinal) &&
+                !groupedText.Contains(preview.TransactionId.ToString("D"), StringComparison.OrdinalIgnoreCase) &&
+                !groupedText.Contains("Payload", StringComparison.OrdinalIgnoreCase);
         }
         finally
         {
@@ -74,9 +119,17 @@ public partial class CtrlZUndoDialog : Window
     {
         var lines = new List<string>
         {
-            $"Action: {preview.Action}",
-            $"Item: {preview.Item}"
+            $"Action: {preview.Action}"
         };
+
+        if (preview.AffectedItems.Count > 1)
+        {
+            lines.Add($"Items: {BuildItemCountText(preview.AffectedItems)}");
+        }
+        else
+        {
+            lines.Add($"Item: {preview.Item}");
+        }
 
         if (!string.IsNullOrWhiteSpace(preview.FromPath))
         {
@@ -89,6 +142,66 @@ public partial class CtrlZUndoDialog : Window
         }
 
         return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string BuildDetailsHeader(OwnedUndoPreview preview)
+    {
+        return preview.AffectedItems.Count > 1
+            ? $"Show {BuildItemCountText(preview.AffectedItems)}"
+            : "Affected item";
+    }
+
+    private static string BuildAffectedItemsText(OwnedUndoPreview preview)
+    {
+        if (preview.AffectedItems.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var groups = preview.AffectedItems
+            .GroupBy(item => string.IsNullOrWhiteSpace(item.ParentPath) ? "(unknown folder)" : ShortenPath(item.ParentPath))
+            .OrderBy(group => group.Key, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var lines = new List<string>();
+        foreach (IGrouping<string, AffectedItemPreview> group in groups)
+        {
+            if (lines.Count > 0)
+            {
+                lines.Add(string.Empty);
+            }
+
+            lines.Add(group.Key);
+            foreach (AffectedItemPreview item in group.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                lines.Add($"- {item.Name}");
+            }
+        }
+
+        return string.Join(Environment.NewLine, lines);
+    }
+
+    private static string BuildItemCountText(IReadOnlyCollection<AffectedItemPreview> items)
+    {
+        int fileCount = items.Count(item => string.Equals(item.ItemKind, "File", StringComparison.OrdinalIgnoreCase));
+        int folderCount = items.Count(item => string.Equals(item.ItemKind, "Directory", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(item.ItemKind, "Folder", StringComparison.OrdinalIgnoreCase));
+        int otherCount = items.Count - fileCount - folderCount;
+        if (folderCount == 0 && otherCount == 0)
+        {
+            return $"{fileCount} {(fileCount == 1 ? "file" : "files")}";
+        }
+
+        if (fileCount == 0 && otherCount == 0)
+        {
+            return $"{folderCount} {(folderCount == 1 ? "folder" : "folders")}";
+        }
+
+        if (fileCount == 0 && folderCount == 0)
+        {
+            return $"{otherCount} {(otherCount == 1 ? "item" : "items")}";
+        }
+
+        return $"{items.Count} items";
     }
 
     private void ApplyTheme()
@@ -157,6 +270,17 @@ public partial class CtrlZUndoDialog : Window
         }
 
         return visibleText.Contains($"{label} {ShortenPath(path)}", StringComparison.Ordinal);
+    }
+
+    private static bool VisibleItemLineIsValid(string visibleText, OwnedUndoPreview preview)
+    {
+        if (preview.AffectedItems.Count > 1)
+        {
+            return visibleText.Split(Environment.NewLine, StringSplitOptions.None)
+                .Any(line => line.StartsWith("Items: ", StringComparison.Ordinal));
+        }
+
+        return visibleText.Contains($"Item: {preview.Item}", StringComparison.Ordinal);
     }
 
     private static bool ShouldShortenPath(string? value)

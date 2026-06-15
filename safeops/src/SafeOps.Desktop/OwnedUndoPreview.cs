@@ -1,5 +1,10 @@
 namespace SafeOps.Desktop;
 
+public sealed record AffectedItemPreview(
+    string Name,
+    string? ParentPath,
+    string ItemKind);
+
 public sealed record OwnedUndoPreview(
     Guid TransactionId,
     string Operation,
@@ -10,4 +15,5 @@ public sealed record OwnedUndoPreview(
     string Item,
     string? FromPath,
     string? ToPath,
-    string Details);
+    string Details,
+    IReadOnlyList<AffectedItemPreview> AffectedItems);

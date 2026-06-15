@@ -217,6 +217,12 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            if (!CtrlZUndoDialog.SelfTestMultiItemContract())
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
             setupWorkspace.ResetActiveUndoSession();
             if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
             {
@@ -291,7 +297,7 @@ public partial class App : System.Windows.Application
             string activeLimitRoot = Path.Combine(root, "ActiveLimit");
             Directory.CreateDirectory(activeLimitRoot);
             string oldestDestination = "";
-            for (int index = 0; index < 16; index++)
+            for (int index = 0; index < 26; index++)
             {
                 string activeSource = Path.Combine(activeLimitRoot, $"source-{index:D2}.txt");
                 string activeDestination = Path.Combine(activeLimitRoot, $"destination-{index:D2}.txt");
@@ -310,7 +316,7 @@ public partial class App : System.Windows.Application
                 }
             }
 
-            for (int index = 15; index >= 1; index--)
+            for (int index = 25; index >= 1; index--)
             {
                 OwnedUndoPreview activePreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
                     ?? throw new InvalidOperationException("Safe File Undo active limit smoke lost an expected active undo.");

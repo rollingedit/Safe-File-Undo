@@ -31,15 +31,18 @@
 
         <Expander x:Name="DetailsExpander"
                   Grid.Row="2"
-                  Header="Details"
+                  Header="Affected items"
                   Margin="0,5,0,0"
                   FontSize="11"
                   IsExpanded="False">
-            <TextBlock x:Name="DetailsText"
-                       Margin="0,3,0,0"
-                       FontSize="10"
-                       FontFamily="Consolas"
-                       TextWrapping="Wrap" />
+            <ScrollViewer MaxHeight="170"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <TextBlock x:Name="DetailsText"
+                           Margin="0,3,0,0"
+                           FontSize="10"
+                           TextWrapping="Wrap" />
+            </ScrollViewer>
         </Expander>
 
         <StackPanel Grid.Row="3"

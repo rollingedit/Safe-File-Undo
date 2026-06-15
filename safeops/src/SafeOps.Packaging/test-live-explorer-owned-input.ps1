@@ -345,6 +345,42 @@ function Find-TopLevelWindowByTitle {
     return $script:SafeOpsOwnedInputFoundWindow
 }
 
+function Get-AutomationElementFromHandleWithRetry {
+    param(
+        [IntPtr]$Window,
+        [string]$Context,
+        [int]$TimeoutSeconds = 8
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastError = $null
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $element = [System.Windows.Automation.AutomationElement]::FromHandle($Window)
+            if ($element -ne $null) {
+                return $element
+            }
+        }
+        catch {
+            $lastError = $_.Exception.Message
+        }
+
+        try {
+            [void][SafeOpsOwnedInputNative]::ForceForegroundWindow((Get-ExplorerRootWindow -Window $Window))
+        }
+        catch {
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    if ([string]::IsNullOrWhiteSpace($lastError)) {
+        throw "$Context could not read UI Automation element for window $Window"
+    }
+
+    throw "$Context could not read UI Automation element for window $Window`: $lastError"
+}
+
 function Start-SafeOpsTray {
     param(
         [string]$Exe,
@@ -3838,16 +3874,18 @@ try {
     Start-Sleep -Milliseconds 500
     Set-WindowsByTitleRectangle -Title "DragSource - File Explorer" -X 30 -Y 90 -Width 580 -Height 560
 
-    $dragSourceElement = Find-DescendantByName -Root ([System.Windows.Automation.AutomationElement]::FromHandle($dragSourceWindow)) -Name (Split-Path -Leaf $dragSource)
+    $dragSourceRootElement = Get-AutomationElementFromHandleWithRetry -Window $dragSourceWindow -Context "Explorer drag source"
+    $dragSourceElement = Find-DescendantByName -Root $dragSourceRootElement -Name (Split-Path -Leaf $dragSource)
     if ($dragSourceElement -eq $null) {
-        $dragSourceElement = Find-DescendantByName -Root ([System.Windows.Automation.AutomationElement]::FromHandle($dragSourceWindow)) -Name ([System.IO.Path]::GetFileNameWithoutExtension($dragSource))
+        $dragSourceRootElement = Get-AutomationElementFromHandleWithRetry -Window $dragSourceWindow -Context "Explorer drag source retry"
+        $dragSourceElement = Find-DescendantByName -Root $dragSourceRootElement -Name ([System.IO.Path]::GetFileNameWithoutExtension($dragSource))
     }
 
     if ($dragSourceElement -eq $null) {
         throw "Could not find Explorer drag source element for $dragSource"
     }
 
-    $dragDestinationElement = [System.Windows.Automation.AutomationElement]::FromHandle($dragDestinationWindow)
+    $dragDestinationElement = Get-AutomationElementFromHandleWithRetry -Window $dragDestinationWindow -Context "Explorer drag destination"
     Write-LiveLog "Drag source rectangle: $($dragSourceElement.Current.BoundingRectangle)"
     Write-LiveLog "Drag destination rectangle: $($dragDestinationElement.Current.BoundingRectangle)"
     Drag-ElementCenterToElementCenter -Source $dragSourceElement -Destination $dragDestinationElement

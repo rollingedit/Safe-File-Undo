@@ -51,6 +51,46 @@ public sealed class RetentionManager
         return _payloads.GetUnpinnedActiveBytes() + additionalBytes <= settings.PayloadQuotaBytes;
     }
 
+    public IReadOnlyList<Guid> EnforcePayloadQuota(
+        RetentionSettings settings,
+        IReadOnlySet<Guid> protectedTransactionIds,
+        DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(protectedTransactionIds);
+        if (settings.PayloadQuotaBytes < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(settings), "Payload quota must not be negative.");
+        }
+
+        long activeBytes = _payloads.GetUnpinnedActiveBytes();
+        if (activeBytes <= settings.PayloadQuotaBytes)
+        {
+            return [];
+        }
+
+        var expired = new List<Guid>();
+        foreach (PayloadRecord payload in _payloads.ListUnpinnedActiveByCreated())
+        {
+            if (activeBytes <= settings.PayloadQuotaBytes)
+            {
+                break;
+            }
+
+            if (protectedTransactionIds.Contains(payload.TransactionId))
+            {
+                continue;
+            }
+
+            _payloads.UpdateStatus(payload.Id, "Expired");
+            _transactions.UpdateUndoStatus(payload.TransactionId, TransactionStatus.Expired, UndoStatus.Expired, nowUtc);
+            activeBytes -= payload.Bytes;
+            expired.Add(payload.Id);
+        }
+
+        return expired;
+    }
+
     private static void DeletePayloadPath(string path)
     {
         if (File.Exists(path))

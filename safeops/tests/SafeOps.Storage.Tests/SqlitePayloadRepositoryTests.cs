@@ -54,6 +54,24 @@ public sealed class SqlitePayloadRepositoryTests
         Assert.Contains(matches, payload => payload.Path == @"C:\purging");
     }
 
+    [Fact]
+    public void ListUnpinnedActiveByCreated_ReturnsOldestActivePayloadsOnly()
+    {
+        (SqliteTransactionRepository transactions, SqlitePayloadRepository payloads) = CreateRepositories();
+        Guid transactionId = CreateTransaction(transactions);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\new-active", 1, now.AddMinutes(-1), now.AddDays(30), false, "Active"));
+        payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\old-active", 1, now.AddMinutes(-10), now.AddDays(30), false, "Active"));
+        payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\pinned", 1, now.AddMinutes(-20), now.AddDays(30), true, "Active"));
+        payloads.Upsert(new PayloadRecord(Guid.NewGuid(), transactionId, @"C:\expired", 1, now.AddMinutes(-30), now.AddDays(-1), false, "Expired"));
+
+        IReadOnlyList<PayloadRecord> matches = payloads.ListUnpinnedActiveByCreated();
+
+        Assert.Equal(2, matches.Count);
+        Assert.Equal(@"C:\old-active", matches[0].Path);
+        Assert.Equal(@"C:\new-active", matches[1].Path);
+    }
+
     private static Guid CreateTransaction(SqliteTransactionRepository repository)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;

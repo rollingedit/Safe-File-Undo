@@ -66,7 +66,12 @@ public sealed class SafeOpsWorkspace : IDisposable
     public int RunRetentionSweep()
     {
         var retention = new RetentionManager(_payloads, _transactions);
+        HashSet<Guid> activeTransactions = _transactions
+            .ListRecent(ActiveUndoLookupLimit)
+            .Select(transaction => transaction.Id)
+            .ToHashSet();
         int expired = retention.ExpireDuePayloads(DateTimeOffset.UtcNow).Count;
+        expired += retention.EnforcePayloadQuota(RetentionSettings.Default, activeTransactions, DateTimeOffset.UtcNow).Count;
         retention.PurgeExpiredPayloadFiles();
         return expired;
     }
@@ -516,6 +521,11 @@ public sealed class SafeOpsWorkspace : IDisposable
             return null;
         }
 
+        if (!RequiredPayloadsAreAvailable(transaction.Id, completedSteps))
+        {
+            return null;
+        }
+
         UndoPromptText? prompt = transaction.OperationType switch
         {
             OperationType.Delete => BuildDeleteUndoPrompt(completedSteps),
@@ -561,6 +571,45 @@ public sealed class SafeOpsWorkspace : IDisposable
             prompt.FromPath,
             prompt.ToPath,
             details);
+    }
+
+    private bool RequiredPayloadsAreAvailable(Guid transactionId, IReadOnlyList<TransactionStepRecord> completedSteps)
+    {
+        bool requiresPayload = completedSteps.Any(step => !string.IsNullOrWhiteSpace(step.PayloadPath));
+        if (!requiresPayload)
+        {
+            return true;
+        }
+
+        IReadOnlyList<PayloadRecord> payloads = _payloads.ListByTransaction(transactionId);
+        if (payloads.Count == 0)
+        {
+            return false;
+        }
+
+        foreach (PayloadRecord payload in payloads)
+        {
+            if (!string.Equals(payload.Status, "Active", StringComparison.Ordinal) ||
+                (!File.Exists(payload.Path) && !Directory.Exists(payload.Path)))
+            {
+                return false;
+            }
+        }
+
+        foreach (TransactionStepRecord step in completedSteps)
+        {
+            if (string.IsNullOrWhiteSpace(step.PayloadPath))
+            {
+                continue;
+            }
+
+            if (!payloads.Any(payload => string.Equals(payload.Path, step.PayloadPath, StringComparison.OrdinalIgnoreCase)))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static UndoPromptText? BuildSinglePathUndoPrompt(

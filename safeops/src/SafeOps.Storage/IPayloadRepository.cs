@@ -14,6 +14,8 @@ public interface IPayloadRepository
 
     IReadOnlyList<PayloadRecord> ListByStatuses(IReadOnlySet<string> statuses);
 
+    IReadOnlyList<PayloadRecord> ListUnpinnedActiveByCreated();
+
     long GetUnpinnedActiveBytes();
 
     void UpdateStatus(Guid id, string status);

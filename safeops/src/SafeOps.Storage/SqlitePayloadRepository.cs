@@ -108,6 +108,20 @@ public sealed class SqlitePayloadRepository : IPayloadRepository
         return ReadAll(command);
     }
 
+    public IReadOnlyList<PayloadRecord> ListUnpinnedActiveByCreated()
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, transaction_id, path, bytes, created_at_utc, expires_at_utc, pinned, status
+            FROM payloads
+            WHERE pinned = 0
+              AND status = 'Active'
+            ORDER BY created_at_utc, expires_at_utc;
+            """;
+        return ReadAll(command);
+    }
+
     public long GetUnpinnedActiveBytes()
     {
         using SqliteConnection connection = _database.OpenConnection();

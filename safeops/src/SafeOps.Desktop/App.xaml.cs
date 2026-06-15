@@ -211,6 +211,32 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            string deletedOriginal = Path.Combine(dataRoot, "deleted-original.txt");
+            string observedDeletePayload = Path.Combine(dataRoot, "deleted-payload.txt");
+            File.WriteAllText(observedDeletePayload, "payload backed delete");
+            Guid deleteTransactionId = lookupWorkspace.RecordObservedDeleteFromPayload(deletedOriginal, observedDeletePayload);
+            OwnedUndoPreview deletePreview = lookupWorkspace.FindMostRecentAvailableUndoPreview()
+                ?? throw new InvalidOperationException("Safe File Undo Ctrl+Z smoke did not find the payload backed delete.");
+            if (deletePreview.TransactionId != deleteTransactionId ||
+                deletePreview.Title != "Undo delete?" ||
+                deletePreview.Item != Path.GetFileName(deletedOriginal))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            string observedDeleteStore = Path.Combine(lookupWorkspace.PayloadRoot, "ObservedDeletes");
+            string storedPayload = Directory.EnumerateFiles(observedDeleteStore, "*", SearchOption.AllDirectories).Single();
+            File.Delete(storedPayload);
+
+            OwnedUndoPreview? unavailablePayloadPreview = lookupWorkspace.FindMostRecentAvailableUndoPreview();
+            if (unavailablePayloadPreview is not null &&
+                unavailablePayloadPreview.TransactionId == deleteTransactionId)
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
             string activeLimitRoot = Path.Combine(root, "ActiveLimit");
             Directory.CreateDirectory(activeLimitRoot);
             string oldestDestination = "";

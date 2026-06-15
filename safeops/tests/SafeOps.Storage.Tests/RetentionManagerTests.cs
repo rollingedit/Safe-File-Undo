@@ -114,9 +114,58 @@ public sealed class RetentionManagerTests
         Assert.False(retention.IsWithinQuota(11, new RetentionSettings(TimeSpan.FromDays(30), 100)));
     }
 
+    [Fact]
+    public void EnforcePayloadQuota_ExpiresOldestInactivePayloadsFirst()
+    {
+        Repositories repositories = CreateRepositories();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid oldTransactionId = CreateTransaction(repositories.Transactions, now.AddMinutes(-30));
+        Guid activeTransactionId = CreateTransaction(repositories.Transactions, now);
+        Guid oldPayloadId = Guid.NewGuid();
+        Guid activePayloadId = Guid.NewGuid();
+        repositories.Payloads.Upsert(new PayloadRecord(oldPayloadId, oldTransactionId, @"C:\old", 80, now.AddMinutes(-30), now.AddDays(30), false, "Active"));
+        repositories.Payloads.Upsert(new PayloadRecord(activePayloadId, activeTransactionId, @"C:\active", 80, now, now.AddDays(30), false, "Active"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        IReadOnlyList<Guid> expired = retention.EnforcePayloadQuota(
+            new RetentionSettings(TimeSpan.FromDays(30), 100),
+            new HashSet<Guid> { activeTransactionId },
+            now);
+
+        Assert.Equal(oldPayloadId, Assert.Single(expired));
+        Assert.Equal("Expired", repositories.Payloads.Get(oldPayloadId)?.Status);
+        Assert.Equal("Active", repositories.Payloads.Get(activePayloadId)?.Status);
+        Assert.Equal(UndoStatus.Expired, repositories.Transactions.Get(oldTransactionId)?.UndoStatus);
+        Assert.Equal(UndoStatus.Available, repositories.Transactions.Get(activeTransactionId)?.UndoStatus);
+    }
+
+    [Fact]
+    public void EnforcePayloadQuota_DoesNotPurgeProtectedActiveWindow()
+    {
+        Repositories repositories = CreateRepositories();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid activeTransactionId = CreateTransaction(repositories.Transactions, now);
+        Guid activePayloadId = Guid.NewGuid();
+        repositories.Payloads.Upsert(new PayloadRecord(activePayloadId, activeTransactionId, @"C:\active", 200, now, now.AddDays(30), false, "Active"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        IReadOnlyList<Guid> expired = retention.EnforcePayloadQuota(
+            new RetentionSettings(TimeSpan.FromDays(30), 100),
+            new HashSet<Guid> { activeTransactionId },
+            now);
+
+        Assert.Empty(expired);
+        Assert.Equal("Active", repositories.Payloads.Get(activePayloadId)?.Status);
+        Assert.Equal(UndoStatus.Available, repositories.Transactions.Get(activeTransactionId)?.UndoStatus);
+    }
+
     private static Guid CreateTransaction(SqliteTransactionRepository repository)
     {
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return CreateTransaction(repository, DateTimeOffset.UtcNow);
+    }
+
+    private static Guid CreateTransaction(SqliteTransactionRepository repository, DateTimeOffset now)
+    {
         Guid transactionId = Guid.NewGuid();
         repository.Upsert(new TransactionRecord(
             transactionId,

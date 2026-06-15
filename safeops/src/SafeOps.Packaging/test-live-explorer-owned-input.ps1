@@ -1660,6 +1660,84 @@ function Assert-CtrlZApproveProofMultiMove {
     }
 }
 
+function Assert-CtrlShiftZRedoProofMultiMove {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string[]]$ExpectedDestinationPaths,
+        [string[]]$ExpectedSourcePaths,
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath,
+        [string]$ScreenshotName,
+        [double]$MaxPromptSeconds = 5.0
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Shift+Z Approve after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    foreach ($path in $ExpectedDestinationPaths) {
+        if (Test-Path -LiteralPath $path) {
+            throw "Ctrl+Shift+Z approve precondition failed for ${Context}: expected destination path to be absent before redo: $path"
+        }
+    }
+
+    foreach ($path in $ExpectedSourcePaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Ctrl+Shift+Z approve precondition failed for ${Context}: expected source path to exist before redo: $path"
+        }
+    }
+
+    $promptStart = Get-Date
+    $foregroundBeforeCtrlShiftZ = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+    Write-LiveLog "Sending Ctrl+Shift+Z for $Context with foreground window '$((Get-WindowText -Window $foregroundBeforeCtrlShiftZ))'."
+    [SafeOpsOwnedInputNative]::SendCtrlShiftZ()
+    $redoDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(10, [Math]::Ceiling($MaxPromptSeconds)))
+    $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
+    if ($redoDialog -eq $null) {
+        throw "Explorer Ctrl+Shift+Z did not show the Safe File Undo redo dialog for Approve after $Context."
+    }
+
+    foreach ($path in $ExpectedDestinationPaths) {
+        if (Test-Path -LiteralPath $path) {
+            throw "Explorer native Ctrl+Shift+Z mutated destination before Safe File Undo approval for ${Context}: $path"
+        }
+    }
+
+    foreach ($path in $ExpectedSourcePaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Explorer native Ctrl+Shift+Z removed source before Safe File Undo approval for ${Context}: $path"
+        }
+    }
+
+    Assert-CtrlZPromptLatency -Context $Context -PromptStart $promptStart -ObservedLatency $promptLatency -MaxPromptSeconds $MaxPromptSeconds -PromptKind "redo approve prompt"
+    $redoScreenshotPath = Join-Path $testRoot $ScreenshotName
+    Save-ElementScreenshot -Element $redoDialog -Path $redoScreenshotPath
+    Write-LiveLog "Captured Ctrl+Shift+Z approve prompt screenshot: $redoScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $redoDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZApprove -Dialog $redoDialog
+
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and (@($ExpectedDestinationPaths | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($ExpectedDestinationPaths | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+        @($ExpectedSourcePaths | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        $missingDestinations = @($ExpectedDestinationPaths | Where-Object { -not (Test-Path -LiteralPath $_) })
+        $remainingSources = @($ExpectedSourcePaths | Where-Object { Test-Path -LiteralPath $_ })
+        throw "Approve did not run the exact Safe File Undo multi-move redo for $Context. Missing destinations: $($missingDestinations -join ', ') Remaining sources: $($remainingSources -join ', ')"
+    }
+}
+
 function Assert-CtrlShiftZRedoProof {
     param(
         [string]$Context,
@@ -2839,6 +2917,7 @@ $multiRenameSourceA = Join-Path $multiRenameRoot "multi-rename-a.txt"
 $multiRenameSourceB = Join-Path $multiRenameRoot "multi-rename-b.txt"
 $multiRenameDestinationA = Join-Path $multiRenameRoot "multi-renamed (1).txt"
 $multiRenameDestinationB = Join-Path $multiRenameRoot "multi-renamed (2).txt"
+$stressRenameRoot = Join-Path $testRoot "StressRename"
 $stressMoveSourceRootA = Join-Path $testRoot "StressMoveSourceA"
 $stressMoveDestinationRootA = Join-Path $testRoot "StressMoveDestinationA"
 $stressMoveSourceRootB = Join-Path $testRoot "StressMoveSourceB"
@@ -2922,6 +3001,7 @@ try {
         $multiMoveDestinationRoot,
         $multiDeleteRoot,
         $multiRenameRoot,
+        $stressRenameRoot,
         $stressMoveSourceRootA,
         $stressMoveDestinationRootA,
         $stressMoveSourceRootB,
@@ -2954,6 +3034,14 @@ try {
     Set-Content -LiteralPath $multiDeleteSourceB -Value "Safe File Undo live owned input multi delete validation B"
     Set-Content -LiteralPath $multiRenameSourceA -Value "Safe File Undo live owned input multi rename validation A"
     Set-Content -LiteralPath $multiRenameSourceB -Value "Safe File Undo live owned input multi rename validation B"
+    $stressRenameSources = @()
+    $stressRenameDestinations = @()
+    for ($stressRenameIndex = 1; $stressRenameIndex -le 30; $stressRenameIndex++) {
+        $stressRenameSource = Join-Path $stressRenameRoot ("stress-rename-source-{0:D2}.txt" -f $stressRenameIndex)
+        Set-Content -LiteralPath $stressRenameSource -Value ("Safe File Undo live owned input stress rename validation {0:D2}" -f $stressRenameIndex)
+        $stressRenameSources += $stressRenameSource
+        $stressRenameDestinations += (Join-Path $stressRenameRoot ("stress-renamed ({0}).txt" -f $stressRenameIndex))
+    }
     $stressMoveSourcesA = New-LargeBinaryFiles -Folder $stressMoveSourceRootA -Prefix "stress-move-a" -Count 8 -MegabytesPerFile 4
     $stressMoveDestinationsA = Join-LeafPaths -Folder $stressMoveDestinationRootA -SourcePaths $stressMoveSourcesA
     $stressMoveSourcesB = New-LargeBinaryFiles -Folder $stressMoveSourceRootB -Prefix "stress-move-b" -Count 8 -MegabytesPerFile 4
@@ -2971,11 +3059,11 @@ try {
     New-SparseLargeFile -Path $largeVideoSource -Bytes (4L * 1024 * 1024 * 1024)
     New-SparseLargeFile -Path $largeDeleteSource -Bytes (4L * 1024 * 1024 * 1024)
     $approveStressTransactions = New-Object System.Collections.Generic.List[object]
-    for ($stressIndex = 0; $stressIndex -lt 6; $stressIndex++) {
+    for ($stressIndex = 0; $stressIndex -lt 10; $stressIndex++) {
         $sourceFolder = Join-Path $approveStressRoot ("Source{0:D2}" -f $stressIndex)
         $destinationFolder = Join-Path $approveStressRoot ("Destination{0:D2}" -f $stressIndex)
         New-Item -ItemType Directory -Path @($sourceFolder, $destinationFolder) -Force | Out-Null
-        $sources = New-LargeBinaryFiles -Folder $sourceFolder -Prefix ("approve-move-{0:D2}" -f $stressIndex) -Count 3 -MegabytesPerFile 1
+        $sources = New-MixedBinaryFiles -Folder $sourceFolder -Prefix ("approve-move-{0:D2}" -f $stressIndex) -Count 30 -MegabytesPerFile 1 -Extensions @(".wav", ".txt", ".dll", ".bin", ".mp4", ".dat")
         $destinations = Join-LeafPaths -Folder $destinationFolder -SourcePaths $sources
         $approveStressTransactions.Add([pscustomobject]@{
             SourceFolder = $sourceFolder
@@ -3163,6 +3251,36 @@ try {
         -ForbiddenFullPath $multiRenameRoot `
         -ScreenshotName "ctrl-z-dialog-multi-rename.png"
 
+    Write-LiveLog "Proving Explorer 30-file bulk F2 rename ownership."
+    $stressRenameWindow = Focus-ExplorerFolder -Folder $stressRenameRoot
+    Assert-ForegroundExplorerWindow -Window $stressRenameWindow -Context "Explorer 30-file bulk F2 rename"
+    Select-ExplorerItemsByShellView -ExplorerWindow $stressRenameWindow -Paths $stressRenameSources
+    [SafeOpsOwnedInputNative]::SendF2()
+    Rename-ExplorerInlineSelection -NewName "stress-renamed.txt"
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer 30-file bulk F2 rename commit"
+
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and (@($stressRenameDestinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($stressRenameDestinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+        @($stressRenameSources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer 30-file bulk rename did not rename exactly under $stressRenameRoot"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer 30-file bulk F2 rename" `
+        -FocusFolder $stressRenameRoot `
+        -ExpectedExistingPaths $stressRenameDestinations `
+        -ExpectedAbsentPaths $stressRenameSources `
+        -ExpectedTitle "Undo rename?" `
+        -ExpectedAction "Rename 30 items back" `
+        -ExpectedItem "30 files" `
+        -ForbiddenFullPath $stressRenameRoot `
+        -ScreenshotName "ctrl-z-dialog-stress-rename-30.png" `
+        -MaxPromptSeconds 5.0
+
     Write-LiveLog "Proving repeated Explorer 8-file large Ctrl+X then Ctrl+V move ownership."
     Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $stressMoveSourceRootA -ExpectedClipboardPaths $stressMoveSourcesA
     Start-Sleep -Milliseconds 750
@@ -3277,8 +3395,35 @@ try {
         -ExpectedAction "Move 300 items back" `
         -ExpectedItem "300 files" `
         -ForbiddenFullPath $stressMoveDestinationRootMixedThreeHundred `
-        -ScreenshotName "ctrl-z-dialog-stress-move-300-mixed.png" `
+        -ScreenshotName "ctrl-z-dialog-stress-move-300-mixed-reject.png" `
         -MaxPromptSeconds 5.0
+
+    Write-LiveLog "Proving 300-file mixed-type Ctrl+Z/Ctrl+Shift+Z ping-pong stress without stale/no-op/latency."
+    for ($pingPongIndex = 0; $pingPongIndex -lt 10; $pingPongIndex++) {
+        Assert-CtrlZApproveProofMultiMove `
+            -Context ("300-file mixed ping-pong undo {0:D2}" -f $pingPongIndex) `
+            -FocusFolder $stressMoveDestinationRootMixedThreeHundred `
+            -ExpectedDestinationPaths $stressMoveDestinationsMixedThreeHundred `
+            -ExpectedSourcePaths $stressMoveSourcesMixedThreeHundred `
+            -ExpectedTitle "Undo move?" `
+            -ExpectedAction "Move 300 items back" `
+            -ExpectedItem "300 files" `
+            -ForbiddenFullPath $stressMoveDestinationRootMixedThreeHundred `
+            -ScreenshotName ("ctrl-z-dialog-stress-move-300-mixed-undo-{0:D2}.png" -f $pingPongIndex) `
+            -MaxPromptSeconds 5.0
+
+        Assert-CtrlShiftZRedoProofMultiMove `
+            -Context ("300-file mixed ping-pong redo {0:D2}" -f $pingPongIndex) `
+            -FocusFolder $stressMoveSourceRootMixedThreeHundred `
+            -ExpectedDestinationPaths $stressMoveDestinationsMixedThreeHundred `
+            -ExpectedSourcePaths $stressMoveSourcesMixedThreeHundred `
+            -ExpectedTitle "Redo move?" `
+            -ExpectedAction "Move again 300 items" `
+            -ExpectedItem "300 files" `
+            -ForbiddenFullPath $stressMoveDestinationRootMixedThreeHundred `
+            -ScreenshotName ("ctrl-shift-z-dialog-stress-move-300-mixed-redo-{0:D2}.png" -f $pingPongIndex) `
+            -MaxPromptSeconds 5.0
+    }
 
     Close-TestExplorerWindows -Root $testRoot
     Start-Sleep -Milliseconds 1000
@@ -3312,8 +3457,8 @@ try {
                 -ExpectedDestinationPaths $transaction.Destinations `
                 -ExpectedSourcePaths $transaction.Sources `
                 -ExpectedTitle "Undo move?" `
-                -ExpectedAction "Move 3 items back" `
-                -ExpectedItem "3 files" `
+                -ExpectedAction "Move 30 items back" `
+                -ExpectedItem "30 files" `
                 -ForbiddenFullPath $transaction.DestinationFolder `
                 -ScreenshotName ("ctrl-z-dialog-approve-stress-{0:D2}.png" -f $approveStressIndex)
             $approveStressIndex++

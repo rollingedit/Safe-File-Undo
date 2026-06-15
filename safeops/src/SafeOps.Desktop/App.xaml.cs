@@ -158,13 +158,26 @@ public partial class App : System.Windows.Application
         string source = Path.Combine(dataRoot, "source.txt");
         string destination = Path.Combine(dataRoot, "destination.txt");
         string? previousRoot = Environment.GetEnvironmentVariable(AppDataRootEnvironmentVariable);
+        string selfTestTrace = Path.Combine(Path.GetTempPath(), "SafeFileUndo.ExplorerCtrlZSelfTest.trace.log");
+        void TraceSelfTest(string message)
+        {
+            try
+            {
+                File.AppendAllText(selfTestTrace, $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+            }
+            catch
+            {
+            }
+        }
 
         try
         {
+            File.Delete(selfTestTrace);
+            TraceSelfTest("start");
             if (ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: true, hasOwnedUndo: true, explorerUndoActive: true) != ExplorerCtrlZAction.ShowSafeOpsUndo ||
                 ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: true, hasOwnedUndo: true, explorerUndoActive: false) != ExplorerCtrlZAction.ShowSafeOpsUndo ||
                 ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: true, hasOwnedUndo: false, explorerUndoActive: false) != ExplorerCtrlZAction.ForwardNativeCtrlZ ||
-                ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: true, hasOwnedUndo: false, explorerUndoActive: true) != ExplorerCtrlZAction.ForwardNativeCtrlZ ||
+                ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: true, hasOwnedUndo: false, explorerUndoActive: true) != ExplorerCtrlZAction.BlockTrackingMiss ||
                 ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused: false, hasOwnedUndo: true, explorerUndoActive: true) != ExplorerCtrlZAction.ForwardNativeCtrlZ)
             {
                 Shutdown(1);
@@ -174,6 +187,7 @@ public partial class App : System.Windows.Application
             Directory.CreateDirectory(dataRoot);
             Environment.SetEnvironmentVariable(AppDataRootEnvironmentVariable, root, EnvironmentVariableTarget.Process);
             File.WriteAllText(source, "explorer ctrl z owned stack bytes");
+            TraceSelfTest("record single copy");
 
             using SafeOpsWorkspace setupWorkspace = SafeOpsWorkspace.Open(root);
             if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
@@ -191,7 +205,9 @@ public partial class App : System.Windows.Application
             }
 
             using SafeOpsWorkspace staleLookupWorkspace = SafeOpsWorkspace.Open(root);
-            if (staleLookupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
+            OwnedUndoPreview? restartedWorkspacePreview = staleLookupWorkspace.FindMostRecentAvailableUndoPreview();
+            if (restartedWorkspacePreview is null ||
+                restartedWorkspacePreview.TransactionId != transactionId)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
@@ -222,6 +238,7 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            TraceSelfTest("single and dialog contracts passed");
 
             string batchRoot = Path.Combine(root, "Batch");
             Directory.CreateDirectory(batchRoot);
@@ -261,6 +278,7 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            TraceSelfTest("batch copy passed");
 
             string renameBatchRoot = Path.Combine(root, "RenameBatch");
             Directory.CreateDirectory(renameBatchRoot);
@@ -306,6 +324,7 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            TraceSelfTest("batch rename undo redo passed");
 
             string deleteBatchRoot = Path.Combine(root, "DeleteBatch");
             Directory.CreateDirectory(deleteBatchRoot);
@@ -352,9 +371,10 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            TraceSelfTest("batch delete undo redo passed");
 
             setupWorkspace.ResetActiveUndoSession();
-            if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
+            if (setupWorkspace.FindMostRecentAvailableUndoPreview() is null)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
@@ -398,6 +418,7 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            TraceSelfTest("single redo passed");
 
             string deletedOriginal = Path.Combine(dataRoot, "deleted-original.txt");
             string observedDeletePayload = Path.Combine(dataRoot, "deleted-payload.txt");
@@ -423,15 +444,16 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            TraceSelfTest("missing payload hidden passed");
 
-            string activeLimitRoot = Path.Combine(root, "ActiveLimit");
-            Directory.CreateDirectory(activeLimitRoot);
+            string activeRetentionRoot = Path.Combine(root, "ActiveRetention");
+            Directory.CreateDirectory(activeRetentionRoot);
             string oldestDestination = "";
-            for (int index = 0; index < 26; index++)
+            for (int index = 0; index < 30; index++)
             {
-                string activeSource = Path.Combine(activeLimitRoot, $"source-{index:D2}.txt");
-                string activeDestination = Path.Combine(activeLimitRoot, $"destination-{index:D2}.txt");
-                File.WriteAllText(activeSource, $"active limit source {index}");
+                string activeSource = Path.Combine(activeRetentionRoot, $"source-{index:D2}.txt");
+                string activeDestination = Path.Combine(activeRetentionRoot, $"destination-{index:D2}.txt");
+                File.WriteAllText(activeSource, $"active retention source {index}");
                 File.Copy(activeSource, activeDestination);
                 setupWorkspace.RecordObservedCopy(activeSource, activeDestination);
                 if (!File.Exists(activeDestination))
@@ -446,10 +468,10 @@ public partial class App : System.Windows.Application
                 }
             }
 
-            for (int index = 25; index >= 1; index--)
+            for (int index = 29; index >= 1; index--)
             {
                 OwnedUndoPreview activePreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
-                    ?? throw new InvalidOperationException("Safe File Undo active limit smoke lost an expected active undo.");
+                    ?? throw new InvalidOperationException("Safe File Undo active retention smoke lost an expected active undo.");
                 BrokerResult activeUndoResult = setupWorkspace.RunBroker(["--undo", activePreview.TransactionId.ToString("D")]);
                 if (activeUndoResult.ExitCode != 0)
                 {
@@ -458,22 +480,35 @@ public partial class App : System.Windows.Application
                 }
             }
 
-            if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null ||
-                !File.Exists(oldestDestination))
+            OwnedUndoPreview oldestPreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
+                ?? throw new InvalidOperationException("Safe File Undo active retention smoke pruned the oldest still-reachable undo.");
+            if (oldestPreview.ToPath != oldestDestination)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
+            BrokerResult oldestUndoResult = setupWorkspace.RunBroker(["--undo", oldestPreview.TransactionId.ToString("D")]);
+            if (oldestUndoResult.ExitCode != 0 ||
+                File.Exists(oldestDestination) ||
+                setupWorkspace.FindMostRecentAvailableUndoPreview() is null)
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+            TraceSelfTest("active retention passed");
+
             BrokerResult undoResult = setupWorkspace.RunBroker(["--undo", transactionId.ToString("D")]);
             using SafeOpsWorkspace verifyWorkspace = SafeOpsWorkspace.Open(root);
             bool passed = undoResult.ExitCode == 0 &&
                 !File.Exists(destination) &&
-                verifyWorkspace.FindMostRecentAvailableUndoPreview() is null;
+                verifyWorkspace.FindMostRecentAvailableRedoPreview() is not null;
+            TraceSelfTest($"final passed={passed} undoExit={undoResult.ExitCode}");
             Shutdown(passed ? 0 : 1);
         }
-        catch
+        catch (Exception ex)
         {
+            TraceSelfTest($"exception {ex.GetType().Name}: {ex.Message}");
             Shutdown(1);
         }
         finally

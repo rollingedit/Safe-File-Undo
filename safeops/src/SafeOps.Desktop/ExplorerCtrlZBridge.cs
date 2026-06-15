@@ -12,6 +12,7 @@ internal enum ExplorerCtrlZAction
 {
     ForwardNativeCtrlZ,
     ForwardNativeCtrlShiftZ,
+    BlockTrackingMiss,
     ShowSafeOpsUndo
 }
 
@@ -27,6 +28,11 @@ internal static class ExplorerCtrlZDecision
         if (hasOwnedUndo)
         {
             return ExplorerCtrlZAction.ShowSafeOpsUndo;
+        }
+
+        if (explorerUndoActive)
+        {
+            return ExplorerCtrlZAction.BlockTrackingMiss;
         }
 
         return ExplorerCtrlZAction.ForwardNativeCtrlZ;
@@ -142,6 +148,12 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return;
         }
 
+        if (action == ExplorerCtrlZAction.BlockTrackingMiss)
+        {
+            Trace("tracking-miss-blocked-native-undo");
+            return;
+        }
+
         if (forwardNativeCtrlZ)
         {
             ForwardCtrlZ();
@@ -171,6 +183,12 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return;
         }
 
+        if (action == ExplorerCtrlZAction.BlockTrackingMiss)
+        {
+            Trace("redo-tracking-miss-blocked-native-redo");
+            return;
+        }
+
         if (forwardNativeCtrlShiftZ)
         {
             ForwardCtrlShiftZ();
@@ -187,6 +205,11 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         if (hasOwnedRedo)
         {
             return ExplorerCtrlZAction.ShowSafeOpsUndo;
+        }
+
+        if (explorerRedoActive)
+        {
+            return ExplorerCtrlZAction.BlockTrackingMiss;
         }
 
         return ExplorerCtrlZAction.ForwardNativeCtrlShiftZ;

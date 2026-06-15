@@ -375,7 +375,7 @@ internal sealed class NullProgressReporter : ISetupProgress
 internal sealed class SetupProgressForm : Form, ISetupProgress
 {
     private readonly Label _title = new();
-    private readonly Label _message = new();
+    private readonly RichTextBox _message = new();
     private readonly ProgressBar _progress = new();
     private readonly Button _close = new();
 
@@ -397,6 +397,11 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         _title.SetBounds(16, 16, 350, 24);
 
         _message.Text = "Starting setup...";
+        _message.BorderStyle = BorderStyle.None;
+        _message.BackColor = BackColor;
+        _message.ReadOnly = true;
+        _message.TabStop = false;
+        _message.ScrollBars = RichTextBoxScrollBars.None;
         _message.SetBounds(16, 50, 358, 108);
 
         _progress.Minimum = 0;
@@ -429,6 +434,11 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         Report(100, BuildCompletionMessage(message, title));
         _title.Text = title;
         _close.Text = IsInstallCompletion(message, title) ? "Finish" : "Close";
+        if (IsInstallCompletion(message, title))
+        {
+            EmphasizeCompletionCommands();
+        }
+
         _close.Enabled = true;
     }
 
@@ -449,9 +459,29 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
 
         return "Safe File Undo is running." + Environment.NewLine +
             Environment.NewLine +
-            "Ctrl+Z: review and approve Explorer file undo." + Environment.NewLine +
-            "Ctrl+Shift+Z: review and approve redo." + Environment.NewLine +
-            "Deleted/replaced items may remain recoverable for up to 10 minutes after they leave active undo.";
+            "Ctrl+Z: approve or reject an undo." + Environment.NewLine +
+            "Ctrl+Shift+Z: approve or reject a redo." + Environment.NewLine +
+            Environment.NewLine +
+            "Deleted items remain recoverable up to 10 minutes after undo.";
+    }
+
+    private void EmphasizeCompletionCommands()
+    {
+        Font regular = _message.Font;
+        Font bold = new(regular, FontStyle.Bold);
+        foreach (string command in new[] { "Ctrl+Z", "Ctrl+Shift+Z" })
+        {
+            int index = _message.Text.IndexOf(command, StringComparison.Ordinal);
+            if (index < 0)
+            {
+                continue;
+            }
+
+            _message.Select(index, command.Length);
+            _message.SelectionFont = bold;
+        }
+
+        _message.Select(0, 0);
     }
 
     private static bool IsInstallCompletion(string message, string title)
@@ -493,10 +523,12 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
             !string.Equals(form._title.Text, "Safe File Undo installed", StringComparison.Ordinal) ||
             !string.Equals(form._close.Text, "Finish", StringComparison.Ordinal) ||
             !form._message.Text.Contains("running." + Environment.NewLine + Environment.NewLine + "Ctrl+Z", StringComparison.Ordinal) ||
-            !form._message.Text.Contains("Ctrl+Z: review and approve Explorer file undo.", StringComparison.Ordinal) ||
-            !form._message.Text.Contains("Ctrl+Shift+Z: review and approve redo.", StringComparison.Ordinal) ||
-            !form._message.Text.Contains("up to 10 minutes after they leave active undo", StringComparison.Ordinal) ||
+            !form._message.Text.Contains("Ctrl+Z: approve or reject an undo.", StringComparison.Ordinal) ||
+            !form._message.Text.Contains("Ctrl+Shift+Z: approve or reject a redo.", StringComparison.Ordinal) ||
+            !form._message.Text.Contains(Environment.NewLine + Environment.NewLine + "Deleted items remain recoverable up to 10 minutes after undo.", StringComparison.Ordinal) ||
             form._message.Text.Contains("storage", StringComparison.OrdinalIgnoreCase) ||
+            form._message.Rtf?.Contains(@"\b Ctrl+Z", StringComparison.Ordinal) != true ||
+            form._message.Rtf?.Contains(@"\b Ctrl+Shift+Z", StringComparison.Ordinal) != true ||
             !form._close.Enabled)
         {
             return false;

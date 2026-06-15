@@ -262,6 +262,97 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            string renameBatchRoot = Path.Combine(root, "RenameBatch");
+            Directory.CreateDirectory(renameBatchRoot);
+            string renameOriginalA = Path.Combine(renameBatchRoot, "rename-a.txt");
+            string renameOriginalB = Path.Combine(renameBatchRoot, "rename-b.txt");
+            string renameDestinationA = Path.Combine(renameBatchRoot, "renamed-a.txt");
+            string renameDestinationB = Path.Combine(renameBatchRoot, "renamed-b.txt");
+            File.WriteAllText(renameDestinationA, "rename a");
+            File.WriteAllText(renameDestinationB, "rename b");
+            Guid renameBatchTransactionId = setupWorkspace.RecordObservedRenameBatch([
+                new ObservedPathPair(renameOriginalA, renameDestinationA),
+                new ObservedPathPair(renameOriginalB, renameDestinationB)
+            ]);
+            OwnedUndoPreview renameBatchPreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
+                ?? throw new InvalidOperationException("Safe File Undo rename batch smoke did not find an owned batch undo transaction.");
+            if (renameBatchPreview.TransactionId != renameBatchTransactionId ||
+                renameBatchPreview.Title != "Undo rename?" ||
+                renameBatchPreview.AffectedItems.Count != 2 ||
+                !CtrlZUndoDialog.SelfTestCompactContract(renameBatchPreview))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            BrokerResult renameBatchUndoResult = setupWorkspace.RunBroker(["--undo", renameBatchTransactionId.ToString("D")]);
+            if (renameBatchUndoResult.ExitCode != 0 ||
+                !File.Exists(renameOriginalA) ||
+                !File.Exists(renameOriginalB) ||
+                File.Exists(renameDestinationA) ||
+                File.Exists(renameDestinationB))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            BrokerResult renameBatchRedoResult = setupWorkspace.RunRedo(renameBatchTransactionId);
+            if (renameBatchRedoResult.ExitCode != 0 ||
+                File.Exists(renameOriginalA) ||
+                File.Exists(renameOriginalB) ||
+                !File.Exists(renameDestinationA) ||
+                !File.Exists(renameDestinationB))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            string deleteBatchRoot = Path.Combine(root, "DeleteBatch");
+            Directory.CreateDirectory(deleteBatchRoot);
+            string deleteOriginalA = Path.Combine(deleteBatchRoot, "deleted-a.txt");
+            string deleteOriginalB = Path.Combine(deleteBatchRoot, "deleted-b.txt");
+            string deletePayloadA = Path.Combine(deleteBatchRoot, "payload-a.txt");
+            string deletePayloadB = Path.Combine(deleteBatchRoot, "payload-b.txt");
+            File.WriteAllText(deletePayloadA, "delete a");
+            File.WriteAllText(deletePayloadB, "delete b");
+            Guid deleteBatchTransactionId = setupWorkspace.RecordObservedDeleteBatchFromPayloads([
+                new ObservedDeletePayload(deleteOriginalA, deletePayloadA),
+                new ObservedDeletePayload(deleteOriginalB, deletePayloadB)
+            ]);
+            OwnedUndoPreview deleteBatchPreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
+                ?? throw new InvalidOperationException("Safe File Undo delete batch smoke did not find an owned batch undo transaction.");
+            if (deleteBatchPreview.TransactionId != deleteBatchTransactionId ||
+                deleteBatchPreview.Title != "Undo delete?" ||
+                deleteBatchPreview.Action != "Restore deleted items" ||
+                deleteBatchPreview.AffectedItems.Count != 2 ||
+                !CtrlZUndoDialog.SelfTestCompactContract(deleteBatchPreview))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            BrokerResult deleteBatchUndoResult = setupWorkspace.RunBroker(["--undo", deleteBatchTransactionId.ToString("D")]);
+            if (deleteBatchUndoResult.ExitCode != 0 ||
+                !File.Exists(deleteOriginalA) ||
+                !File.Exists(deleteOriginalB))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            BrokerResult deleteBatchRedoResult = setupWorkspace.RunRedo(deleteBatchTransactionId);
+            OwnedUndoPreview? redoneDeleteBatchPreview = setupWorkspace.FindMostRecentAvailableUndoPreview();
+            if (deleteBatchRedoResult.ExitCode != 0 ||
+                File.Exists(deleteOriginalA) ||
+                File.Exists(deleteOriginalB) ||
+                redoneDeleteBatchPreview is null ||
+                redoneDeleteBatchPreview.Title != "Undo delete?" ||
+                redoneDeleteBatchPreview.AffectedItems.Count != 2)
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
             setupWorkspace.ResetActiveUndoSession();
             if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
             {

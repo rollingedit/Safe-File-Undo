@@ -100,7 +100,7 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     public Guid RecordObservedRename(string sourcePath, string destinationPath)
     {
-        return RecordObservedMoveLike(OperationType.Rename, "Rename", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+        return RecordObservedRenameBatch([new ObservedPathPair(sourcePath, destinationPath)]);
     }
 
     public Guid RecordObservedCopyBatch(IReadOnlyList<ObservedPathPair> pairs)
@@ -113,38 +113,37 @@ public sealed class SafeOpsWorkspace : IDisposable
         return RecordObservedBatch(OperationType.Move, "Move", pairs);
     }
 
+    public Guid RecordObservedRenameBatch(IReadOnlyList<ObservedPathPair> pairs)
+    {
+        return RecordObservedBatch(OperationType.Rename, "Rename", pairs);
+    }
+
     public Guid RecordObservedDeleteFromPayload(string originalPath, string observedPayloadPath)
     {
-        string original = Path.GetFullPath(originalPath);
-        string observedPayload = Path.GetFullPath(observedPayloadPath);
-        if (!File.Exists(observedPayload) && !Directory.Exists(observedPayload))
+        return RecordObservedDeleteBatchFromPayloads([new ObservedDeletePayload(originalPath, observedPayloadPath)]);
+    }
+
+    public Guid RecordObservedDeleteBatchFromPayloads(IReadOnlyList<ObservedDeletePayload> deletes)
+    {
+        ObservedDeletePayload[] normalizedDeletes = deletes
+            .Select(delete => new ObservedDeletePayload(Path.GetFullPath(delete.OriginalPath), Path.GetFullPath(delete.PayloadPath)))
+            .DistinctBy(delete => delete.OriginalPath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (normalizedDeletes.Length == 0)
         {
-            throw new InvalidOperationException("Observed delete requires an existing payload file or folder.");
+            throw new InvalidOperationException("Observed delete requires at least one payload.");
+        }
+
+        foreach (ObservedDeletePayload delete in normalizedDeletes)
+        {
+            if (!File.Exists(delete.PayloadPath) && !Directory.Exists(delete.PayloadPath))
+            {
+                throw new InvalidOperationException("Observed delete requires an existing payload file or folder.");
+            }
         }
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
         Guid transactionId = Guid.NewGuid();
-        string payloadPath = new PayloadStoreManager(PayloadRoot)
-            .SelectStore(observedPayload)
-            .CreatePayloadPath(transactionId, original);
-        Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
-        if (File.Exists(payloadPath) || Directory.Exists(payloadPath))
-        {
-            throw new IOException($"Payload path already exists: {payloadPath}");
-        }
-
-        if (Directory.Exists(observedPayload))
-        {
-            Directory.Move(observedPayload, payloadPath);
-        }
-        else
-        {
-            File.Move(observedPayload, payloadPath);
-        }
-
-        bool isDirectory = Directory.Exists(payloadPath);
-        FileInfo? payloadInfo = isDirectory ? null : new FileInfo(payloadPath);
-        long bytes = GetPathBytes(payloadPath);
         var transaction = new TransactionRecord(
             transactionId,
             now,
@@ -152,49 +151,78 @@ public sealed class SafeOpsWorkspace : IDisposable
             OperationType.Delete,
             SafeOps.Core.TransactionStatus.Completed,
             SafeOps.Core.UndoStatus.Available,
-            $$"""{"text":"Delete {{EscapeJson(original)}}"}""");
+            normalizedDeletes.Length == 1
+                ? $$"""{"text":"Delete {{EscapeJson(normalizedDeletes[0].OriginalPath)}}"}"""
+                : $$"""{"text":"Delete {{normalizedDeletes.Length}} items"}""");
         _transactions.Upsert(transaction);
-        _steps.Add(new TransactionStepRecord(
-            Guid.NewGuid(),
-            transactionId,
-            1,
-            "MoveToPayload",
-            "Completed",
-            original,
-            null,
-            payloadPath));
-        _payloads.Upsert(new PayloadRecord(
-            Guid.NewGuid(),
-            transactionId,
-            payloadPath,
-            bytes,
-            now,
-            now.Add(RetentionSettings.Default.PayloadRetention),
-            false,
-            "Active"));
-        _items.Add(new TransactionItemRecord(
-            Guid.NewGuid(),
-            transactionId,
-            isDirectory ? "Directory" : "File",
-            original,
-            null,
-            original,
-            payloadPath,
-            payloadPath,
-            true,
-            false,
-            bytes,
-            null,
-            null,
-            payloadInfo is null ? null : new DateTimeOffset(payloadInfo.LastWriteTimeUtc, TimeSpan.Zero),
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-            "Completed",
-            null));
+
+        int order = 1;
+        foreach (ObservedDeletePayload delete in normalizedDeletes)
+        {
+            string payloadPath = new PayloadStoreManager(PayloadRoot)
+                .SelectStore(delete.PayloadPath)
+                .CreatePayloadPath(transactionId, delete.OriginalPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
+            if (File.Exists(payloadPath) || Directory.Exists(payloadPath))
+            {
+                throw new IOException($"Payload path already exists: {payloadPath}");
+            }
+
+            if (Directory.Exists(delete.PayloadPath))
+            {
+                Directory.Move(delete.PayloadPath, payloadPath);
+            }
+            else
+            {
+                File.Move(delete.PayloadPath, payloadPath);
+            }
+
+            bool isDirectory = Directory.Exists(payloadPath);
+            FileInfo? payloadInfo = isDirectory ? null : new FileInfo(payloadPath);
+            long bytes = GetPathBytes(payloadPath);
+            _steps.Add(new TransactionStepRecord(
+                Guid.NewGuid(),
+                transactionId,
+                order++,
+                "MoveToPayload",
+                "Completed",
+                delete.OriginalPath,
+                null,
+                payloadPath));
+            _payloads.Upsert(new PayloadRecord(
+                Guid.NewGuid(),
+                transactionId,
+                payloadPath,
+                bytes,
+                now,
+                now.Add(RetentionSettings.Default.PayloadRetention),
+                false,
+                "Active"));
+            _items.Add(new TransactionItemRecord(
+                Guid.NewGuid(),
+                transactionId,
+                isDirectory ? "Directory" : "File",
+                delete.OriginalPath,
+                null,
+                delete.OriginalPath,
+                payloadPath,
+                payloadPath,
+                true,
+                false,
+                bytes,
+                null,
+                null,
+                payloadInfo is null ? null : new DateTimeOffset(payloadInfo.LastWriteTimeUtc, TimeSpan.Zero),
+                null,
+                null,
+                null,
+                null,
+                null,
+                null,
+                "Completed",
+                null));
+        }
+
         RegisterActiveUndo(transactionId, now);
         return transactionId;
     }
@@ -540,6 +568,76 @@ public sealed class SafeOpsWorkspace : IDisposable
             .Sum(file => new FileInfo(file).Length);
     }
 
+    private static void CopyPathForRedo(string source, string destination)
+    {
+        if (File.Exists(destination) || Directory.Exists(destination))
+        {
+            throw new IOException($"Redo destination already exists: {destination}");
+        }
+
+        string? parent = Path.GetDirectoryName(destination);
+        if (!string.IsNullOrWhiteSpace(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        if (Directory.Exists(source))
+        {
+            CopyDirectoryForRedo(source, destination);
+            return;
+        }
+
+        if (!File.Exists(source))
+        {
+            throw new FileNotFoundException("Redo source is missing.", source);
+        }
+
+        File.Copy(source, destination);
+    }
+
+    private static void CopyDirectoryForRedo(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (string directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        {
+            Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, directory)));
+        }
+
+        foreach (string file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            string target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target);
+        }
+    }
+
+    private static void MovePathForRedo(string source, string destination)
+    {
+        if (File.Exists(destination) || Directory.Exists(destination))
+        {
+            throw new IOException($"Redo destination already exists: {destination}");
+        }
+
+        string? parent = Path.GetDirectoryName(destination);
+        if (!string.IsNullOrWhiteSpace(parent))
+        {
+            Directory.CreateDirectory(parent);
+        }
+
+        if (Directory.Exists(source))
+        {
+            Directory.Move(source, destination);
+            return;
+        }
+
+        if (!File.Exists(source))
+        {
+            throw new FileNotFoundException("Redo source is missing.", source);
+        }
+
+        File.Move(source, destination);
+    }
+
     public OwnedUndoPreview? FindMostRecentAvailableUndoPreview()
     {
         foreach (Guid transactionId in ListActiveUndoTransactionIds(ActiveUndoLookupLimit))
@@ -584,6 +682,12 @@ public sealed class SafeOpsWorkspace : IDisposable
     {
         TransactionRecord transaction = _transactions.Get(transactionId)
             ?? throw new InvalidOperationException($"Transaction was not found: {transactionId:D}");
+        if (TryRunBatchRedo(transaction, out Guid batchRedoTransactionId))
+        {
+            RegisterExistingActiveUndo(batchRedoTransactionId);
+            return new BrokerResult(0, $"Transaction: {batchRedoTransactionId:D}{Environment.NewLine}", "");
+        }
+
         BrokerResult result = RunBroker(BuildRedoBrokerArguments(transaction));
         if (result.ExitCode != 0)
         {
@@ -597,6 +701,113 @@ public sealed class SafeOpsWorkspace : IDisposable
 
         RegisterExistingActiveUndo(redoTransactionId);
         return result;
+    }
+
+    private bool TryRunBatchRedo(TransactionRecord transaction, out Guid redoTransactionId)
+    {
+        redoTransactionId = Guid.Empty;
+        if (transaction.Status != TransactionStatus.Undone ||
+            transaction.UndoStatus != UndoStatus.Undone)
+        {
+            return false;
+        }
+
+        IReadOnlyList<TransactionStepRecord> steps = _steps
+            .List(transaction.Id)
+            .Where(step => string.Equals(step.Status, "Completed", StringComparison.Ordinal))
+            .OrderBy(step => step.StepOrder)
+            .ToArray();
+        if (steps.Count <= 1)
+        {
+            return false;
+        }
+
+        switch (transaction.OperationType)
+        {
+            case OperationType.Copy:
+                redoTransactionId = RedoCopyBatch(steps);
+                return true;
+            case OperationType.Move:
+                redoTransactionId = RedoMoveLikeBatch(OperationType.Move, steps);
+                return true;
+            case OperationType.Rename:
+                redoTransactionId = RedoMoveLikeBatch(OperationType.Rename, steps);
+                return true;
+            case OperationType.Delete:
+                redoTransactionId = RedoDeleteBatch(steps);
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    private Guid RedoCopyBatch(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        ObservedPathPair[] pairs = steps
+            .Where(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal))
+            .Select(step => new ObservedPathPair(
+                step.FromPath ?? throw new InvalidOperationException("Redo copy batch is missing a source path."),
+                step.ToPath ?? throw new InvalidOperationException("Redo copy batch is missing a destination path.")))
+            .ToArray();
+        if (pairs.Length == 0)
+        {
+            throw new InvalidOperationException("Redo copy batch is missing copy steps.");
+        }
+
+        foreach (ObservedPathPair pair in pairs)
+        {
+            CopyPathForRedo(pair.SourcePath, pair.DestinationPath);
+        }
+
+        return RecordObservedCopyBatch(pairs);
+    }
+
+    private Guid RedoMoveLikeBatch(OperationType operationType, IReadOnlyList<TransactionStepRecord> steps)
+    {
+        string stepType = operationType == OperationType.Rename ? "Rename" : "Move";
+        ObservedPathPair[] pairs = steps
+            .Where(step => string.Equals(step.StepType, stepType, StringComparison.Ordinal))
+            .Select(step => new ObservedPathPair(
+                step.FromPath ?? throw new InvalidOperationException($"Redo {stepType} batch is missing a source path."),
+                step.ToPath ?? throw new InvalidOperationException($"Redo {stepType} batch is missing a destination path.")))
+            .ToArray();
+        if (pairs.Length == 0)
+        {
+            throw new InvalidOperationException($"Redo {stepType} batch is missing steps.");
+        }
+
+        foreach (ObservedPathPair pair in pairs)
+        {
+            MovePathForRedo(pair.SourcePath, pair.DestinationPath);
+        }
+
+        return operationType == OperationType.Rename
+            ? RecordObservedRenameBatch(pairs)
+            : RecordObservedMoveBatch(pairs);
+    }
+
+    private Guid RedoDeleteBatch(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord[] deleteSteps = steps
+            .Where(step => string.Equals(step.StepType, "MoveToPayload", StringComparison.Ordinal))
+            .ToArray();
+        if (deleteSteps.Length == 0)
+        {
+            throw new InvalidOperationException("Redo delete batch is missing delete steps.");
+        }
+
+        string tempRoot = Path.Combine(Root, "RedoDeletePayloads", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempRoot);
+        var deletes = new List<ObservedDeletePayload>();
+        foreach (TransactionStepRecord step in deleteSteps)
+        {
+            string original = step.FromPath ?? throw new InvalidOperationException("Redo delete batch is missing an original path.");
+            string payload = Path.Combine(tempRoot, Path.GetFileName(original.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)));
+            MovePathForRedo(original, payload);
+            deletes.Add(new ObservedDeletePayload(original, payload));
+        }
+
+        return RecordObservedDeleteBatchFromPayloads(deletes);
     }
 
     public void ResetActiveUndoSession()
@@ -1054,36 +1265,67 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     private static UndoPromptText? BuildDeleteUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
-        TransactionStepRecord? step = steps.FirstOrDefault(candidate => string.Equals(candidate.StepType, "MoveToPayload", StringComparison.Ordinal));
-        if (step is null || string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.PayloadPath))
+        TransactionStepRecord[] deleteSteps = steps
+            .Where(candidate => string.Equals(candidate.StepType, "MoveToPayload", StringComparison.Ordinal))
+            .ToArray();
+        if (deleteSteps.Length == 0 ||
+            deleteSteps.Any(step => string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.PayloadPath)))
         {
             return null;
         }
 
+        if (deleteSteps.Length > 1)
+        {
+            return new UndoPromptText(
+                "Undo delete?",
+                "Restore deleted items",
+                $"{deleteSteps.Length} items",
+                null,
+                CommonParent(deleteSteps.Select(step => step.FromPath!).ToArray()),
+                $"Restore {deleteSteps.Length} deleted items.");
+        }
+
+        TransactionStepRecord step = deleteSteps[0];
+        string fromPath = step.FromPath!;
         return new UndoPromptText(
             "Undo delete?",
             "Restore deleted item",
-            Path.GetFileName(step.FromPath),
+            Path.GetFileName(fromPath) ?? fromPath,
             null,
-            step.FromPath,
-            $"Restore \"{Path.GetFileName(step.FromPath)}\" to \"{step.FromPath}\".");
+            fromPath,
+            $"Restore \"{Path.GetFileName(fromPath)}\" to \"{fromPath}\".");
     }
 
     private static UndoPromptText? BuildRedoDeletePrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
-        TransactionStepRecord? step = steps.FirstOrDefault(candidate => string.Equals(candidate.StepType, "MoveToPayload", StringComparison.Ordinal));
-        if (step is null || string.IsNullOrWhiteSpace(step.FromPath))
+        TransactionStepRecord[] deleteSteps = steps
+            .Where(candidate => string.Equals(candidate.StepType, "MoveToPayload", StringComparison.Ordinal))
+            .ToArray();
+        if (deleteSteps.Length == 0 || deleteSteps.Any(step => string.IsNullOrWhiteSpace(step.FromPath)))
         {
             return null;
         }
 
+        if (deleteSteps.Length > 1)
+        {
+            return new UndoPromptText(
+                "Redo delete?",
+                "Delete items again",
+                $"{deleteSteps.Length} items",
+                CommonParent(deleteSteps.Select(step => step.FromPath!).ToArray()),
+                null,
+                $"Delete {deleteSteps.Length} items again.");
+        }
+
+        TransactionStepRecord step = deleteSteps[0];
+        string fromPath = step.FromPath!;
         return new UndoPromptText(
             "Redo delete?",
             "Delete again",
-            Path.GetFileName(step.FromPath),
-            step.FromPath,
+            Path.GetFileName(fromPath) ?? fromPath,
+            fromPath,
             null,
-            $"Delete \"{Path.GetFileName(step.FromPath)}\" again.");
+            $"Delete \"{Path.GetFileName(fromPath)}\" again.");
     }
 
     private static UndoPromptText? BuildCopyUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)

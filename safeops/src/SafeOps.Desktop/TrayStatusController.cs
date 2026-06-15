@@ -82,14 +82,14 @@ public sealed class TrayStatusController : IDisposable
 
         if (enabled)
         {
-            if (_allowCtrlZBridge && _ctrlZBridge is null)
-            {
-                _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo, ShowOwnedRedo);
-            }
-
             if (_allowNativeOperationWatcher && _nativeOperationWatcher is null)
             {
                 _nativeOperationWatcher = new ExplorerNativeOperationWatcher(_workspace, System.Windows.Application.Current.Dispatcher);
+            }
+
+            if (_allowCtrlZBridge && _ctrlZBridge is null)
+            {
+                _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo, ShowOwnedRedo, () => _nativeOperationWatcher?.FlushPendingOperations());
             }
         }
         else

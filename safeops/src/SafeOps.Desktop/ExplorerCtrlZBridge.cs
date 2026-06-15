@@ -62,16 +62,22 @@ public sealed class ExplorerCtrlZBridge : IDisposable
     private readonly SafeOpsWorkspace _workspace;
     private readonly Action<OwnedUndoPreview> _showOwnedUndo;
     private readonly Action<OwnedUndoPreview> _showOwnedRedo;
+    private readonly Action? _prepareOwnedState;
     private readonly HotKeyWindow _window;
     private bool _undoRegistered;
     private bool _redoRegistered;
     private bool _disposed;
 
-    public ExplorerCtrlZBridge(SafeOpsWorkspace workspace, Action<OwnedUndoPreview> showOwnedUndo, Action<OwnedUndoPreview> showOwnedRedo)
+    public ExplorerCtrlZBridge(
+        SafeOpsWorkspace workspace,
+        Action<OwnedUndoPreview> showOwnedUndo,
+        Action<OwnedUndoPreview> showOwnedRedo,
+        Action? prepareOwnedState = null)
     {
         _workspace = workspace;
         _showOwnedUndo = showOwnedUndo;
         _showOwnedRedo = showOwnedRedo;
+        _prepareOwnedState = prepareOwnedState;
         _window = new HotKeyWindow(this);
         _undoRegistered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
         if (!_undoRegistered)
@@ -121,6 +127,11 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     private void HandleUndoHotKey(bool isFileExplorerWindowFocused, bool forwardNativeCtrlZ)
     {
+        if (isFileExplorerWindowFocused)
+        {
+            PrepareOwnedState();
+        }
+
         OwnedUndoPreview? ownedUndo = _workspace.FindMostRecentAvailableUndoPreview();
         bool explorerUndoActive = isFileExplorerWindowFocused && IsExplorerUndoSignalActive();
         ExplorerCtrlZAction action = ExplorerCtrlZDecision.Decide(isFileExplorerWindowFocused, ownedUndo is not null, explorerUndoActive);
@@ -145,6 +156,11 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     private void HandleRedoHotKey(bool isFileExplorerWindowFocused, bool forwardNativeCtrlShiftZ)
     {
+        if (isFileExplorerWindowFocused)
+        {
+            PrepareOwnedState();
+        }
+
         OwnedUndoPreview? ownedRedo = _workspace.FindMostRecentAvailableRedoPreview();
         bool explorerRedoActive = isFileExplorerWindowFocused && IsExplorerRedoSignalActive();
         ExplorerCtrlZAction action = DecideRedo(isFileExplorerWindowFocused, ownedRedo is not null, explorerRedoActive);
@@ -174,6 +190,26 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         }
 
         return ExplorerCtrlZAction.ForwardNativeCtrlShiftZ;
+    }
+
+    private void PrepareOwnedState()
+    {
+        try
+        {
+            DateTime deadline = DateTime.UtcNow.AddMilliseconds(225);
+            do
+            {
+                Forms.Application.DoEvents();
+                Thread.Sleep(15);
+            }
+            while (DateTime.UtcNow < deadline);
+
+            _prepareOwnedState?.Invoke();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        {
+            Trace($"prepare-owned-state-failed {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     internal static bool IsExplorerUndoSignalActive()

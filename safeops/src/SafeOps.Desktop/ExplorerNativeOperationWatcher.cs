@@ -13,11 +13,15 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private static readonly TimeSpan ClipboardSnapshotTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecordedPathTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan PendingClipboardBatchDelay = TimeSpan.FromMilliseconds(650);
+    private static readonly TimeSpan PendingRenameBatchDelay = TimeSpan.FromMilliseconds(450);
+    private static readonly TimeSpan PendingDeleteBatchDelay = TimeSpan.FromMilliseconds(650);
     private readonly SafeOpsWorkspace _workspace;
     private readonly Dispatcher _dispatcher;
     private readonly List<FileSystemWatcher> _watchers = [];
     private readonly Dictionary<string, DateTimeOffset> _recordedDestinations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingClipboardBatch> _pendingClipboardBatches = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PendingPathPairBatch> _pendingRenameBatches = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PendingDeleteBatch> _pendingDeleteBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PreOverwriteSnapshot> _preOverwriteSnapshots = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _clipboardTimer;
     private ClipboardSnapshot _clipboardSnapshot = ClipboardSnapshot.Empty;
@@ -83,6 +87,18 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         _disposed = true;
     }
 
+    public void FlushPendingOperations()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RefreshClipboardSnapshot();
+        FlushPendingRenameBatches(force: true);
+        FlushPendingDeleteBatches(force: true);
+    }
+
     private void OnCreated(object sender, FileSystemEventArgs args)
     {
         if (_disposed || IsWorkspacePath(args.FullPath))
@@ -92,7 +108,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         _dispatcher.BeginInvoke(async () =>
         {
-            await Task.Delay(250).ConfigureAwait(true);
+            await Task.Delay(100).ConfigureAwait(true);
             TryRecordObservedClipboardOperation(args.FullPath);
         });
     }
@@ -106,7 +122,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         _dispatcher.BeginInvoke(async () =>
         {
-            await Task.Delay(350).ConfigureAwait(true);
+            await Task.Delay(175).ConfigureAwait(true);
             TryRecordObservedReplace(args.FullPath);
         });
     }
@@ -120,7 +136,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         _dispatcher.BeginInvoke(async () =>
         {
-            await Task.Delay(200).ConfigureAwait(true);
+            await Task.Delay(100).ConfigureAwait(true);
             TryRecordObservedRenameOrMove(args.OldFullPath, args.FullPath);
         });
     }
@@ -134,7 +150,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         _dispatcher.BeginInvoke(async () =>
         {
-            await Task.Delay(750).ConfigureAwait(true);
+            await Task.Delay(300).ConfigureAwait(true);
             TryRecordObservedDelete(args.FullPath);
         });
     }
@@ -216,12 +232,15 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 Path.GetDirectoryName(oldPath),
                 Path.GetDirectoryName(newPath),
                 StringComparison.OrdinalIgnoreCase);
-            Guid transactionId = sameParent
-                ? _workspace.RecordObservedRename(oldPath, newPath)
-                : _workspace.RecordObservedMove(oldPath, newPath);
-            Trace(sameParent
-                ? $"native observed rename transaction={transactionId:D} old={oldPath} new={newPath}"
-                : $"native observed move transaction={transactionId:D} old={oldPath} new={newPath}");
+            if (sameParent)
+            {
+                QueueRenameBatch(oldPath, newPath);
+            }
+            else
+            {
+                Guid transactionId = _workspace.RecordObservedMove(oldPath, newPath);
+                Trace($"native observed move transaction={transactionId:D} old={oldPath} new={newPath}");
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
         {
@@ -247,9 +266,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 return;
             }
 
-            Guid transactionId = _workspace.RecordObservedDeleteFromPayload(deletedPath, payload.ResourcePath);
-            TryDeleteFile(payload.InfoPath);
-            Trace($"native observed delete transaction={transactionId:D} source={deletedPath} payload={payload.ResourcePath}");
+            QueueDeleteBatch(deletedPath, payload);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
         {
@@ -270,6 +287,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             }
 
             FlushPendingClipboardBatches();
+            FlushPendingRenameBatches(force: false);
+            FlushPendingDeleteBatches(force: false);
             PruneRecordedDestinations();
         }
         catch (Exception ex) when (ex is ExternalException or ThreadStateException or InvalidOperationException)
@@ -476,6 +495,124 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
         {
             Trace($"native observed clipboard batch unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void QueueRenameBatch(string oldPath, string newPath)
+    {
+        string source = Path.GetFullPath(oldPath);
+        string destination = Path.GetFullPath(newPath);
+        string parent = Path.GetDirectoryName(destination) ?? destination;
+        string batchKey = parent;
+        if (!_pendingRenameBatches.TryGetValue(batchKey, out PendingPathPairBatch? batch))
+        {
+            batch = new PendingPathPairBatch(parent, DateTimeOffset.UtcNow);
+            _pendingRenameBatches[batchKey] = batch;
+        }
+
+        batch.Pairs[destination] = source;
+        batch.LastUpdatedUtc = DateTimeOffset.UtcNow;
+        Trace($"native rename batch queued key={batchKey} old={source} new={destination} count={batch.Pairs.Count}");
+    }
+
+    private void FlushPendingRenameBatches(bool force)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach ((string key, PendingPathPairBatch batch) in _pendingRenameBatches.ToArray())
+        {
+            if (force || now - batch.LastUpdatedUtc >= PendingRenameBatchDelay)
+            {
+                FlushPendingRenameBatch(key, batch);
+            }
+        }
+    }
+
+    private void FlushPendingRenameBatch(string key, PendingPathPairBatch batch)
+    {
+        _pendingRenameBatches.Remove(key);
+        if (batch.Pairs.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<ObservedPathPair> pairs = batch.Pairs
+                .Select(pair => new ObservedPathPair(pair.Value, pair.Key))
+                .Where(pair => File.Exists(pair.DestinationPath) || Directory.Exists(pair.DestinationPath))
+                .ToArray();
+            if (pairs.Count == 0)
+            {
+                return;
+            }
+
+            Guid transactionId = _workspace.RecordObservedRenameBatch(pairs);
+            Trace($"native observed rename batch transaction={transactionId:D} count={pairs.Count}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        {
+            Trace($"native observed rename batch unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void QueueDeleteBatch(string deletedPath, RecycleBinPayload payload)
+    {
+        string source = Path.GetFullPath(deletedPath);
+        string parent = Path.GetDirectoryName(source) ?? source;
+        string batchKey = parent;
+        if (!_pendingDeleteBatches.TryGetValue(batchKey, out PendingDeleteBatch? batch))
+        {
+            batch = new PendingDeleteBatch(parent, DateTimeOffset.UtcNow);
+            _pendingDeleteBatches[batchKey] = batch;
+        }
+
+        batch.Deletes[source] = payload;
+        batch.LastUpdatedUtc = DateTimeOffset.UtcNow;
+        Trace($"native delete batch queued key={batchKey} source={source} payload={payload.ResourcePath} count={batch.Deletes.Count}");
+    }
+
+    private void FlushPendingDeleteBatches(bool force)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach ((string key, PendingDeleteBatch batch) in _pendingDeleteBatches.ToArray())
+        {
+            if (force || now - batch.LastUpdatedUtc >= PendingDeleteBatchDelay)
+            {
+                FlushPendingDeleteBatch(key, batch);
+            }
+        }
+    }
+
+    private void FlushPendingDeleteBatch(string key, PendingDeleteBatch batch)
+    {
+        _pendingDeleteBatches.Remove(key);
+        if (batch.Deletes.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<ObservedDeletePayload> deletes = batch.Deletes
+                .Select(delete => new ObservedDeletePayload(delete.Key, delete.Value.ResourcePath))
+                .Where(delete => File.Exists(delete.PayloadPath) || Directory.Exists(delete.PayloadPath))
+                .ToArray();
+            if (deletes.Count == 0)
+            {
+                return;
+            }
+
+            Guid transactionId = _workspace.RecordObservedDeleteBatchFromPayloads(deletes);
+            foreach (RecycleBinPayload payload in batch.Deletes.Values)
+            {
+                TryDeleteFile(payload.InfoPath);
+            }
+
+            Trace($"native observed delete batch transaction={transactionId:D} count={deletes.Count}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        {
+            Trace($"native observed delete batch unavailable {ex.GetType().Name}: {ex.Message}");
         }
     }
 
@@ -789,5 +926,27 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         public DateTimeOffset LastUpdatedUtc { get; set; } = createdAtUtc;
 
         public Dictionary<string, string> Pairs { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class PendingPathPairBatch(string parent, DateTimeOffset createdAtUtc)
+    {
+        public string Parent { get; } = parent;
+
+        public DateTimeOffset CreatedAtUtc { get; } = createdAtUtc;
+
+        public DateTimeOffset LastUpdatedUtc { get; set; } = createdAtUtc;
+
+        public Dictionary<string, string> Pairs { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class PendingDeleteBatch(string parent, DateTimeOffset createdAtUtc)
+    {
+        public string Parent { get; } = parent;
+
+        public DateTimeOffset CreatedAtUtc { get; } = createdAtUtc;
+
+        public DateTimeOffset LastUpdatedUtc { get; set; } = createdAtUtc;
+
+        public Dictionary<string, RecycleBinPayload> Deletes { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 }

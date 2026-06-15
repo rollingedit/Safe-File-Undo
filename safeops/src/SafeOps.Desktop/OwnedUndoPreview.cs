@@ -9,6 +9,10 @@ public sealed record ObservedPathPair(
     string SourcePath,
     string DestinationPath);
 
+public sealed record ObservedDeletePayload(
+    string OriginalPath,
+    string PayloadPath);
+
 public sealed record OwnedUndoPreview(
     Guid TransactionId,
     string Operation,

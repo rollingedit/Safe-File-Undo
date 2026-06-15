@@ -544,8 +544,17 @@ function Invoke-ExplorerKeyboardClipboardCommandAndVerify {
     )
 
     $lastError = $null
-    for ($attempt = 1; $attempt -le 2; $attempt++) {
-        Focus-ExplorerSelection -Path $Path | Out-Null
+    $itemName = Split-Path -Leaf $Path
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $window = Focus-ExplorerSelection -Path $Path
+        Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
+        try {
+            [System.Windows.Forms.Clipboard]::Clear()
+        }
+        catch {
+        }
+
+        Start-Sleep -Milliseconds 150
         if ($CommandName -eq "Copy") {
             [SafeOpsOwnedInputNative]::SendCtrlC()
         }

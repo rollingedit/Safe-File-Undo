@@ -3,7 +3,7 @@ namespace SafeOps.FileSystem;
 public sealed class PayloadStoreManager
 {
     private readonly string _localAppDataRoot;
-    private const string SidecarDirectoryName = ".safeops";
+    private const string SidecarDirectoryName = ".safe-file-undo";
 
     public PayloadStoreManager(string localAppDataRoot)
     {
@@ -30,7 +30,7 @@ public sealed class PayloadStoreManager
             }
         }
 
-        string fallbackRoot = Path.Combine(_localAppDataRoot, "SafeOps", "Payloads", GetVolumeKey(fullPath));
+        string fallbackRoot = Path.Combine(_localAppDataRoot, "Safe File Undo", "Payloads", GetVolumeKey(fullPath));
         Directory.CreateDirectory(fallbackRoot);
         EnsureWritable(fallbackRoot);
         return new PayloadStore(fallbackRoot);

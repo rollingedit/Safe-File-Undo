@@ -114,7 +114,8 @@ public sealed class SafeOpsWorkspace : IDisposable
 
         DateTimeOffset now = DateTimeOffset.UtcNow;
         Guid transactionId = Guid.NewGuid();
-        string payloadPath = new PayloadStore(Path.Combine(PayloadRoot, "ObservedDeletes"))
+        string payloadPath = new PayloadStoreManager(PayloadRoot)
+            .SelectStore(observedPayload)
             .CreatePayloadPath(transactionId, original);
         Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
         if (File.Exists(payloadPath) || Directory.Exists(payloadPath))

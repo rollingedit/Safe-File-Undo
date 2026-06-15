@@ -225,8 +225,7 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
-            string observedDeleteStore = Path.Combine(lookupWorkspace.PayloadRoot, "ObservedDeletes");
-            string storedPayload = Directory.EnumerateFiles(observedDeleteStore, "*", SearchOption.AllDirectories).Single();
+            string storedPayload = Directory.EnumerateFiles(dataRoot, Path.GetFileName(deletedOriginal), SearchOption.AllDirectories).Single();
             File.Delete(storedPayload);
 
             OwnedUndoPreview? unavailablePayloadPreview = lookupWorkspace.FindMostRecentAvailableUndoPreview();

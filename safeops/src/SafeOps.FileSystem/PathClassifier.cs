@@ -20,7 +20,7 @@ public static class PathClassifier
             return new PathSupportResult(
                 PathSupportStatus.UnsupportedNetworkShare,
                 path,
-                "Network shares do not provide a local payload store SafeOps can control.");
+                "Network shares do not provide a local payload store Safe File Undo can control.");
         }
 
         if (path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase) ||
@@ -29,7 +29,7 @@ public static class PathClassifier
             return new PathSupportResult(
                 PathSupportStatus.UnsupportedVirtualOrRelativePath,
                 path,
-                "Shell virtual folders are not local filesystem paths SafeOps can own.");
+                "Shell virtual folders are not local filesystem paths Safe File Undo can own.");
         }
 
         if (LooksLikeZipVirtualPath(path))
@@ -54,7 +54,7 @@ public static class PathClassifier
             return new PathSupportResult(
                 PathSupportStatus.UnsupportedCloudPlaceholder,
                 path,
-                "Offline cloud placeholders must be available locally before SafeOps can create exact undo data.");
+                "Offline cloud placeholders must be available locally before Safe File Undo can create exact undo data.");
         }
 
         if ((attributes & FileAttributes.ReparsePoint) != 0)
@@ -62,7 +62,7 @@ public static class PathClassifier
             return new PathSupportResult(
                 PathSupportStatus.UnsupportedReparsePoint,
                 path,
-                "Reparse points, symbolic links, and junctions require explicit link handling before SafeOps can guarantee exact undo.");
+                "Reparse points, symbolic links, and junctions require explicit link handling before Safe File Undo can guarantee exact undo.");
         }
 
         string? root = Path.GetPathRoot(Path.GetFullPath(path));

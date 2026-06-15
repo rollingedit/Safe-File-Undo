@@ -47,7 +47,7 @@ public sealed class FolderMergePlanner
                         FolderMergeAction.Unsupported,
                         directory,
                         destination,
-                        "Reparse points, symbolic links, and junctions require explicit link handling before SafeOps can guarantee exact undo."));
+                        "Reparse points, symbolic links, and junctions require explicit link handling before Safe File Undo can guarantee exact undo."));
                     continue;
                 }
 
@@ -68,7 +68,7 @@ public sealed class FolderMergePlanner
                         FolderMergeAction.Unsupported,
                         file,
                         destination,
-                        "Reparse points, symbolic links, and junctions require explicit link handling before SafeOps can guarantee exact undo."));
+                        "Reparse points, symbolic links, and junctions require explicit link handling before Safe File Undo can guarantee exact undo."));
                 }
                 else if (Directory.Exists(destination))
                 {

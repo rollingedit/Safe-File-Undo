@@ -15,7 +15,7 @@ public sealed class PayloadStoreManagerTests
 
         PayloadStore store = manager.SelectStore(source);
 
-        string sidecarRoot = Path.Combine(root, ".safeops");
+        string sidecarRoot = Path.Combine(root, ".safe-file-undo");
         Assert.StartsWith(Path.Combine(sidecarRoot, "Payloads"), store.RootPath, StringComparison.OrdinalIgnoreCase);
         Assert.True(Directory.Exists(store.RootPath));
         Assert.True((File.GetAttributes(sidecarRoot) & FileAttributes.Hidden) != 0);
@@ -33,7 +33,7 @@ public sealed class PayloadStoreManagerTests
 
         PayloadStore store = manager.SelectStore(sourceDirectory);
 
-        Assert.StartsWith(Path.Combine(root, ".safeops", "Payloads"), store.RootPath, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(Path.Combine(root, ".safe-file-undo", "Payloads"), store.RootPath, StringComparison.OrdinalIgnoreCase);
         Assert.True(Directory.Exists(store.RootPath));
         Assert.False(store.RootPath.StartsWith(sourceDirectory, StringComparison.OrdinalIgnoreCase));
     }
@@ -47,7 +47,7 @@ public sealed class PayloadStoreManagerTests
 
         PayloadStore store = manager.SelectStore(Path.GetPathRoot(root)!);
 
-        Assert.StartsWith(Path.Combine(fallbackRoot, "SafeOps", "Payloads"), store.RootPath, StringComparison.OrdinalIgnoreCase);
+        Assert.StartsWith(Path.Combine(fallbackRoot, "Safe File Undo", "Payloads"), store.RootPath, StringComparison.OrdinalIgnoreCase);
         Assert.True(Directory.Exists(store.RootPath));
     }
 

@@ -52,6 +52,11 @@ if (options.SelfTestProgressUi)
     return SetupProgressForm.SelfTestContract() && SetupMaintenanceForm.SelfTestContract() ? 0 : 1;
 }
 
+if (options.SelfTestMaintenanceActions)
+{
+    return SetupOptions.SelfTestMaintenanceRoutingContract() && SetupMaintenanceForm.SelfTestContract() ? 0 : 1;
+}
+
 if (options.Quiet)
 {
     try
@@ -539,6 +544,7 @@ internal sealed record SetupOptions(
     bool Quiet,
     bool ShowHelp,
     bool SelfTestProgressUi,
+    bool SelfTestMaintenanceActions,
     string? InstallRoot,
     string? RegistryRoot,
     string? StartupRegistryRoot,
@@ -568,6 +574,7 @@ internal sealed record SetupOptions(
         bool quiet = false;
         bool help = false;
         bool selfTestProgressUi = false;
+        bool selfTestMaintenanceActions = false;
         bool noStartup = false;
         bool noLaunch = false;
         bool registerSparsePackage = false;
@@ -591,6 +598,9 @@ internal sealed record SetupOptions(
                     break;
                 case "--self-test-progress-ui":
                     selfTestProgressUi = true;
+                    break;
+                case "--self-test-maintenance-actions":
+                    selfTestMaintenanceActions = true;
                     break;
                 case "--no-startup":
                     noStartup = true;
@@ -622,6 +632,7 @@ internal sealed record SetupOptions(
             quiet,
             help,
             selfTestProgressUi,
+            selfTestMaintenanceActions,
             installRoot,
             registryRoot,
             startupRegistryRoot,
@@ -670,6 +681,40 @@ internal sealed record SetupOptions(
         !NoStartup &&
         !NoLaunch &&
         !RegisterSparsePackage;
+
+    public static bool SelfTestMaintenanceRoutingContract()
+    {
+        static SetupOptions Options(
+            bool quiet = false,
+            string? installRoot = null,
+            string? registryRoot = null,
+            string? startupRegistryRoot = null,
+            string? startMenuProgramsRoot = null,
+            bool noStartup = false,
+            bool noLaunch = false,
+            bool registerSparsePackage = false) => new(
+                quiet,
+                ShowHelp: false,
+                SelfTestProgressUi: false,
+                SelfTestMaintenanceActions: false,
+                installRoot,
+                registryRoot,
+                startupRegistryRoot,
+                startMenuProgramsRoot,
+                noStartup,
+                noLaunch,
+                registerSparsePackage);
+
+        return Options().ShouldShowMaintenanceChoice &&
+            !Options(quiet: true).ShouldShowMaintenanceChoice &&
+            !Options(installRoot: @"C:\Temp\Safe File Undo").ShouldShowMaintenanceChoice &&
+            !Options(registryRoot: @"HKCU:\Software\Classes\Test").ShouldShowMaintenanceChoice &&
+            !Options(startupRegistryRoot: @"HKCU:\Software\Test\Run").ShouldShowMaintenanceChoice &&
+            !Options(startMenuProgramsRoot: @"C:\Temp\StartMenu").ShouldShowMaintenanceChoice &&
+            !Options(noStartup: true).ShouldShowMaintenanceChoice &&
+            !Options(noLaunch: true).ShouldShowMaintenanceChoice &&
+            !Options(registerSparsePackage: true).ShouldShowMaintenanceChoice;
+    }
 
     private static void AppendPair(List<string> arguments, string name, string? value)
     {

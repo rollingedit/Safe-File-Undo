@@ -114,6 +114,15 @@ if ($setupUiSelfTest.ExitCode -ne 0) {
     throw "Safe File Undo Setup.exe progress UI self-test failed with exit code $($setupUiSelfTest.ExitCode)."
 }
 
+$setupMaintenanceSelfTest = Start-Process `
+    -FilePath $setupPath `
+    -ArgumentList @("--self-test-maintenance-actions") `
+    -Wait `
+    -PassThru
+if ($setupMaintenanceSelfTest.ExitCode -ne 0) {
+    throw "Safe File Undo Setup.exe maintenance action self-test failed with exit code $($setupMaintenanceSelfTest.ExitCode)."
+}
+
 $archive = [System.IO.Compression.ZipFile]::OpenRead($bundleFullPath)
 try {
     $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('/', '\') })

@@ -101,7 +101,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnCreated(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || IsWorkspacePath(args.FullPath))
+        if (_disposed || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -115,7 +115,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnChanged(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || IsWorkspacePath(args.FullPath))
+        if (_disposed || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -129,7 +129,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnRenamed(object sender, RenamedEventArgs args)
     {
-        if (_disposed || IsWorkspacePath(args.OldFullPath) || IsWorkspacePath(args.FullPath))
+        if (_disposed ||
+            IsWorkspacePath(args.OldFullPath) ||
+            IsWorkspacePath(args.FullPath) ||
+            IsIgnoredNoisePath(args.OldFullPath) ||
+            IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -143,7 +147,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnDeleted(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || IsWorkspacePath(args.FullPath))
+        if (_disposed || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -337,6 +341,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             string destination = Path.GetFullPath(destinationPath);
             if (string.Equals(source, destination, StringComparison.OrdinalIgnoreCase) ||
                 IsWorkspacePath(destination) ||
+                IsIgnoredNoisePath(destination) ||
                 _preOverwriteSnapshots.ContainsKey(destination))
             {
                 return;
@@ -822,6 +827,73 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         string root = Path.GetFullPath(_workspace.Root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         return fullPath.Equals(root, StringComparison.OrdinalIgnoreCase) ||
             fullPath.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool IsIgnoredNoisePath(string path)
+    {
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return true;
+        }
+
+        string? root = Path.GetPathRoot(fullPath);
+        if (!string.IsNullOrWhiteSpace(root))
+        {
+            string recycleRoot = Path.Combine(root, "$Recycle.Bin").TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (fullPath.Equals(recycleRoot, StringComparison.OrdinalIgnoreCase) ||
+                fullPath.StartsWith(recycleRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+        string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+        string commonAppData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+        foreach (string noiseRoot in new[] { windows, programFiles, programFilesX86, commonAppData })
+        {
+            if (IsUnder(fullPath, noiseRoot))
+            {
+                return true;
+            }
+        }
+
+        string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string roamingAppData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        string localLow = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile),
+            "AppData",
+            "LocalLow");
+        return IsUnder(fullPath, localAppData) ||
+            IsUnder(fullPath, roamingAppData) ||
+            IsUnder(fullPath, localLow);
+    }
+
+    private static bool IsUnder(string fullPath, string root)
+    {
+        if (string.IsNullOrWhiteSpace(root))
+        {
+            return false;
+        }
+
+        string normalizedRoot;
+        try
+        {
+            normalizedRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+
+        return fullPath.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
+            fullPath.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     private static IEnumerable<string> GetWatchRoots()

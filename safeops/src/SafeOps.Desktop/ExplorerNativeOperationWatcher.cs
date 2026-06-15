@@ -13,6 +13,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private const string TracePathEnvironmentVariable = "SAFEOPS_OWNED_INPUT_TRACE";
     private static readonly TimeSpan ClipboardSnapshotTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecordedPathTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan ConsumedClipboardBatchTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan PreOverwriteSnapshotTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan OverwriteSnapshotScanBudget = TimeSpan.FromMilliseconds(75);
     private const int MaxOverwriteSnapshotPaths = 1;
@@ -26,6 +27,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private readonly HashSet<string> _watcherRoots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _recordedDestinations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingClipboardBatch> _pendingClipboardBatches = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset> _consumedClipboardBatchKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingPathPairBatch> _pendingMoveBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingPathPairBatch> _pendingRenameBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingDeleteBatch> _pendingDeleteBatches = new(StringComparer.OrdinalIgnoreCase);
@@ -415,6 +417,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             FlushPendingRenameBatches(force: false);
             FlushPendingDeleteBatches(force: false);
             PruneRecordedDestinations();
+            PruneConsumedClipboardBatches();
             PrunePreOverwriteSnapshots();
         }
         catch (Exception ex) when (IsRecoverableWatcherException(ex) || ex is ThreadStateException)
@@ -450,6 +453,12 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             if ((File.Exists(destination) || Directory.Exists(destination)) &&
                 !string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
             {
+                if (IsClipboardBatchConsumed(_clipboardSnapshot, destinationParent))
+                {
+                    Trace($"native clipboard reconcile skipped reason=consumed destinationParent={destinationParent}");
+                    return;
+                }
+
                 QueueClipboardBatch(source, destination, _clipboardSnapshot);
                 Trace($"native clipboard reconciled source={source} destination={destination}");
             }
@@ -684,14 +693,19 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     {
         string source = Path.GetFullPath(sourcePath);
         string destination = Path.GetFullPath(destinationPath);
+        string destinationParent = Path.GetDirectoryName(destination) ?? destination;
+        if (IsClipboardBatchConsumed(snapshot, destinationParent))
+        {
+            Trace($"native clipboard batch ignored reason=consumed source={source} destination={destination}");
+            return;
+        }
+
         if (!TryMarkRecorded(destination))
         {
             return;
         }
 
-        string destinationParent = Path.GetDirectoryName(destination) ?? destination;
-        string batchKey = string.Join("|", snapshot.Paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)) +
-            $"|{snapshot.Move}|{destinationParent}";
+        string batchKey = BuildClipboardBatchKey(snapshot, destinationParent);
         if (!_pendingClipboardBatches.TryGetValue(batchKey, out PendingClipboardBatch? batch))
         {
             batch = new PendingClipboardBatch(snapshot, destinationParent, DateTimeOffset.UtcNow);
@@ -750,6 +764,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             Guid transactionId = isMove
                 ? _workspace.RecordObservedMoveBatch(pairs)
                 : _workspace.RecordObservedCopyBatch(pairs);
+            MarkClipboardBatchConsumed(batch.Snapshot, batch.DestinationParent);
             Trace(isMove
                 ? $"native observed move batch transaction={transactionId:D} count={pairs.Count}"
                 : $"native observed copy batch transaction={transactionId:D} count={pairs.Count}");
@@ -833,6 +848,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             }
 
             Guid transactionId = _workspace.RecordObservedMoveBatch(pairs);
+            MarkMatchingMoveClipboardBatchConsumed(key, batch);
             Trace($"native observed move batch transaction={transactionId:D} count={pairs.Count}");
         }
         catch (Exception ex) when (IsRecoverableWatcherException(ex))
@@ -881,6 +897,12 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         string sourceParent = keyParts[0];
         string destinationParent = keyParts[1];
+        if (IsClipboardBatchConsumed(_clipboardSnapshot, destinationParent))
+        {
+            Trace($"native move batch supplement skipped reason=consumed destinationParent={destinationParent}");
+            return;
+        }
+
         foreach (string source in _clipboardSnapshot.Paths)
         {
             if (!string.Equals(Path.GetDirectoryName(source), sourceParent, StringComparison.OrdinalIgnoreCase))
@@ -901,6 +923,63 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 batch.Pairs[destination] = source;
                 Trace($"native move batch supplemented source={source} destination={destination} count={batch.Pairs.Count}");
             }
+        }
+    }
+
+    private static string BuildClipboardBatchKey(ClipboardSnapshot snapshot, string destinationParent)
+    {
+        string normalizedDestinationParent = Path.GetFullPath(destinationParent);
+        return string.Join("|", snapshot.Paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)) +
+            $"|{snapshot.Move}|{normalizedDestinationParent}";
+    }
+
+    private bool IsClipboardBatchConsumed(ClipboardSnapshot snapshot, string destinationParent)
+    {
+        if (snapshot.Paths.Length == 0)
+        {
+            return false;
+        }
+
+        PruneConsumedClipboardBatches();
+        return _consumedClipboardBatchKeys.ContainsKey(BuildClipboardBatchKey(snapshot, destinationParent));
+    }
+
+    private void MarkClipboardBatchConsumed(ClipboardSnapshot snapshot, string destinationParent)
+    {
+        if (snapshot.Paths.Length == 0)
+        {
+            return;
+        }
+
+        string key = BuildClipboardBatchKey(snapshot, destinationParent);
+        _consumedClipboardBatchKeys[key] = DateTimeOffset.UtcNow;
+        _pendingClipboardBatches.Remove(key);
+        Trace($"native clipboard batch consumed key={key}");
+    }
+
+    private void MarkMatchingMoveClipboardBatchConsumed(string moveBatchKey, PendingPathPairBatch batch)
+    {
+        if (!_clipboardSnapshot.Move ||
+            DateTimeOffset.UtcNow - _clipboardSnapshot.CapturedAtUtc > ClipboardSnapshotTtl)
+        {
+            return;
+        }
+
+        string[] keyParts = moveBatchKey.Split('|', 2);
+        if (keyParts.Length != 2)
+        {
+            return;
+        }
+
+        string sourceParent = keyParts[0];
+        string destinationParent = keyParts[1];
+        bool matchesClipboard = _clipboardSnapshot.Paths.Length > 0 &&
+            _clipboardSnapshot.Paths.All(source =>
+                string.Equals(Path.GetDirectoryName(source), sourceParent, StringComparison.OrdinalIgnoreCase) &&
+                batch.Pairs.ContainsKey(Path.Combine(destinationParent, Path.GetFileName(source))));
+        if (matchesClipboard)
+        {
+            MarkClipboardBatchConsumed(_clipboardSnapshot, destinationParent);
         }
     }
 
@@ -1037,6 +1116,18 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             if (recordedAt < cutoff)
             {
                 _recordedDestinations.Remove(path);
+            }
+        }
+    }
+
+    private void PruneConsumedClipboardBatches()
+    {
+        DateTimeOffset cutoff = DateTimeOffset.UtcNow - ConsumedClipboardBatchTtl;
+        foreach ((string key, DateTimeOffset consumedAt) in _consumedClipboardBatchKeys.ToArray())
+        {
+            if (consumedAt < cutoff)
+            {
+                _consumedClipboardBatchKeys.Remove(key);
             }
         }
     }

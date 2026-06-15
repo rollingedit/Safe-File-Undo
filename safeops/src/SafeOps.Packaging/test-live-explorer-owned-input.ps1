@@ -3861,6 +3861,9 @@ try {
         throw "Safe File Undo-owned Explorer command-bar Rename did not rename exactly from $commandRenameSource to $commandRenameDestination"
     }
 
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 1000
+
     Write-LiveLog "Proving Explorer drag/drop ownership."
     $dragSourceWindow = Focus-ExplorerSelection -Path $dragSource
     Set-WindowRectangle -Window $dragSourceWindow -X 30 -Y 90 -Width 580 -Height 560

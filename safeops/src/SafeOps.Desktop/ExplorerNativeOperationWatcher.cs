@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Threading;
+using Microsoft.CSharp.RuntimeBinder;
 using WpfClipboard = System.Windows.Clipboard;
 
 namespace SafeOps.Desktop;
@@ -22,6 +23,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private readonly SafeOpsWorkspace _workspace;
     private readonly Dispatcher _dispatcher;
     private readonly List<FileSystemWatcher> _watchers = [];
+    private readonly HashSet<string> _watcherRoots = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, DateTimeOffset> _recordedDestinations = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingClipboardBatch> _pendingClipboardBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingPathPairBatch> _pendingMoveBatches = new(StringComparer.OrdinalIgnoreCase);
@@ -38,29 +40,9 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         _workspace = workspace;
         _dispatcher = dispatcher;
         PrunePreOverwriteSnapshotDirectory();
-        foreach (string root in GetWatchRoots())
+        foreach (string root in GetInitialWatchRoots())
         {
-            try
-            {
-                var watcher = new FileSystemWatcher(root)
-                {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite,
-                    InternalBufferSize = 64 * 1024,
-                    EnableRaisingEvents = true
-                };
-                watcher.Created += OnCreated;
-                watcher.Changed += OnChanged;
-                watcher.Renamed += OnRenamed;
-                watcher.Deleted += OnDeleted;
-                watcher.Error += OnWatcherError;
-                _watchers.Add(watcher);
-                Trace($"native watcher root={root}");
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
-            {
-                Trace($"native watcher root unavailable {root}: {ex.GetType().Name} {ex.Message}");
-            }
+            AddWatcherRoot(root);
         }
 
         _clipboardTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
@@ -102,11 +84,73 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
+        RefreshExplorerWindowWatchRoots();
         RefreshClipboardSnapshot();
+        ReconcileClipboardSnapshotInFocusedExplorerFolder();
         FlushPendingClipboardBatches(force: true);
         FlushPendingMoveBatches(force: true);
         FlushPendingRenameBatches(force: true);
         FlushPendingDeleteBatches(force: true);
+    }
+
+    private void AddWatcherRoot(string root)
+    {
+        try
+        {
+            string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!Directory.Exists(fullRoot) ||
+                IsIgnoredNoisePath(fullRoot) ||
+                _watcherRoots.Any(existing => IsSameOrParent(existing, fullRoot)))
+            {
+                return;
+            }
+
+            foreach (string child in _watcherRoots.Where(existing => IsSameOrParent(fullRoot, existing)).ToArray())
+            {
+                RemoveWatcherRoot(child);
+            }
+
+            var watcher = new FileSystemWatcher(fullRoot)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite,
+                InternalBufferSize = 64 * 1024,
+                EnableRaisingEvents = true
+            };
+            watcher.Created += OnCreated;
+            watcher.Changed += OnChanged;
+            watcher.Renamed += OnRenamed;
+            watcher.Deleted += OnDeleted;
+            watcher.Error += OnWatcherError;
+            _watchers.Add(watcher);
+            _watcherRoots.Add(fullRoot);
+            Trace($"native watcher root={fullRoot}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            Trace($"native watcher root unavailable {root}: {ex.GetType().Name} {ex.Message}");
+        }
+    }
+
+    private void RemoveWatcherRoot(string root)
+    {
+        FileSystemWatcher? watcher = _watchers.FirstOrDefault(candidate =>
+            string.Equals(candidate.Path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar), root, StringComparison.OrdinalIgnoreCase));
+        if (watcher is null)
+        {
+            _watcherRoots.Remove(root);
+            return;
+        }
+
+        watcher.EnableRaisingEvents = false;
+        watcher.Created -= OnCreated;
+        watcher.Changed -= OnChanged;
+        watcher.Renamed -= OnRenamed;
+        watcher.Deleted -= OnDeleted;
+        watcher.Error -= OnWatcherError;
+        watcher.Dispose();
+        _watchers.Remove(watcher);
+        _watcherRoots.Remove(root);
     }
 
     private void OnCreated(object sender, FileSystemEventArgs args)
@@ -164,6 +208,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     {
         Exception exception = args.GetException();
         Trace($"native watcher error {exception.GetType().Name}: {exception.Message}");
+        RefreshExplorerWindowWatchRoots();
     }
 
     private void BeginDelayedRecord(Action record, int delayMilliseconds, string context)
@@ -311,6 +356,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     {
         try
         {
+            RefreshExplorerWindowWatchRoots();
             ClipboardSnapshot snapshot = ReadClipboardSnapshot();
             if (snapshot.Paths.Length > 0 ||
                 DateTimeOffset.UtcNow - _clipboardSnapshot.CapturedAtUtc > ClipboardSnapshotTtl)
@@ -329,6 +375,39 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (IsRecoverableWatcherException(ex) || ex is ThreadStateException)
         {
             Trace($"native clipboard snapshot unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void ReconcileClipboardSnapshotInFocusedExplorerFolder()
+    {
+        if (_clipboardSnapshot.Paths.Length == 0 ||
+            DateTimeOffset.UtcNow - _clipboardSnapshot.CapturedAtUtc > ClipboardSnapshotTtl)
+        {
+            return;
+        }
+
+        string? destinationParent = TryGetFocusedExplorerFolderPath();
+        if (string.IsNullOrWhiteSpace(destinationParent) || IsWorkspacePath(destinationParent))
+        {
+            return;
+        }
+
+        AddWatcherRoot(destinationParent);
+        foreach (string source in _clipboardSnapshot.Paths)
+        {
+            string itemName = Path.GetFileName(source);
+            if (string.IsNullOrWhiteSpace(itemName))
+            {
+                continue;
+            }
+
+            string destination = Path.Combine(destinationParent, itemName);
+            if ((File.Exists(destination) || Directory.Exists(destination)) &&
+                !string.Equals(source, destination, StringComparison.OrdinalIgnoreCase))
+            {
+                QueueClipboardBatch(source, destination, _clipboardSnapshot);
+                Trace($"native clipboard reconciled source={source} destination={destination}");
+            }
         }
     }
 
@@ -377,13 +456,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 continue;
             }
 
-            foreach (string root in GetWatchRoots())
+            foreach (string root in _watcherRoots.ToArray())
             {
-                if (IsDriveRoot(root))
-                {
-                    continue;
-                }
-
                 foreach (string candidate in EnumerateCandidateDestinations(root, itemName))
                 {
                     if (DateTimeOffset.UtcNow >= deadline ||
@@ -940,16 +1014,6 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
     }
 
-    private static bool IsDriveRoot(string path)
-    {
-        string? root = Path.GetPathRoot(path);
-        return !string.IsNullOrWhiteSpace(root) &&
-            string.Equals(
-                Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
-                StringComparison.OrdinalIgnoreCase);
-    }
-
     private static void CopyPath(string source, string destination)
     {
         if (Directory.Exists(source))
@@ -1198,69 +1262,128 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             fullPath.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static IEnumerable<string> GetWatchRoots()
+    private static bool IsSameOrParent(string parent, string child)
     {
-        var roots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (Environment.SpecialFolder folder in new[]
-        {
-            Environment.SpecialFolder.DesktopDirectory,
-            Environment.SpecialFolder.MyDocuments,
-            Environment.SpecialFolder.MyPictures,
-            Environment.SpecialFolder.MyMusic,
-            Environment.SpecialFolder.MyVideos,
-            Environment.SpecialFolder.CommonDesktopDirectory,
-            Environment.SpecialFolder.CommonDocuments,
-            Environment.SpecialFolder.CommonPictures,
-            Environment.SpecialFolder.CommonMusic,
-            Environment.SpecialFolder.CommonVideos
-        })
-        {
-            AddRoot(roots, Environment.GetFolderPath(folder));
-        }
+        string normalizedParent = Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string normalizedChild = Path.GetFullPath(child).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return normalizedChild.Equals(normalizedParent, StringComparison.OrdinalIgnoreCase) ||
+            normalizedChild.StartsWith(normalizedParent + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
 
-        string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        AddRoot(roots, Path.Combine(userProfile, "Downloads"));
-
-        foreach (DriveInfo drive in DriveInfo.GetDrives())
+    private void RefreshExplorerWindowWatchRoots()
+    {
+        foreach (string folder in EnumerateOpenExplorerFolderPaths())
         {
-            try
-            {
-                if (drive.IsReady &&
-                    (drive.DriveType == DriveType.Fixed || drive.DriveType == DriveType.Removable))
-                {
-                    AddRoot(roots, drive.RootDirectory.FullName);
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Trace($"native watcher drive unavailable {drive.Name}: {ex.GetType().Name} {ex.Message}");
-            }
-        }
-
-        foreach (string root in roots.OrderBy(root => root, StringComparer.OrdinalIgnoreCase))
-        {
-            yield return root;
+            AddWatcherRoot(folder);
         }
     }
 
-    private static void AddRoot(HashSet<string> roots, string path)
+    private static IEnumerable<string> EnumerateOpenExplorerFolderPaths()
     {
-        if (string.IsNullOrWhiteSpace(path))
+        Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+        if (shellType is null)
         {
-            return;
+            yield break;
+        }
+
+        dynamic? shell = null;
+        try
+        {
+            shell = Activator.CreateInstance(shellType);
+        }
+        catch (Exception ex) when (ex is COMException or InvalidOperationException)
+        {
+            Trace($"native shell folders unavailable {ex.GetType().Name}: {ex.Message}");
+            yield break;
+        }
+
+        if (shell is null)
+        {
+            yield break;
+        }
+
+        foreach (dynamic window in shell.Windows())
+        {
+            string? path = null;
+            try
+            {
+                path = Convert.ToString(window.Document.Folder.Self.Path);
+            }
+            catch (Exception ex) when (ex is COMException or RuntimeBinderException or InvalidCastException or InvalidOperationException)
+            {
+            }
+
+            if (string.IsNullOrWhiteSpace(path))
+            {
+                continue;
+            }
+
+            string fullPath;
+            try
+            {
+                fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                continue;
+            }
+
+            if (Directory.Exists(fullPath))
+            {
+                yield return fullPath;
+            }
+        }
+    }
+
+    private static string? TryGetFocusedExplorerFolderPath()
+    {
+        IntPtr focusedExplorer = ExplorerCtrlZBridge.GetFocusedExplorerRootWindow();
+        if (focusedExplorer == IntPtr.Zero)
+        {
+            return null;
+        }
+
+        Type? shellType = Type.GetTypeFromProgID("Shell.Application");
+        if (shellType is null)
+        {
+            return null;
         }
 
         try
         {
-            string fullPath = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-            if (Directory.Exists(fullPath))
+            dynamic shell = Activator.CreateInstance(shellType)!;
+            foreach (dynamic window in shell.Windows())
             {
-                roots.Add(fullPath);
+                try
+                {
+                    IntPtr shellWindow = new(Convert.ToInt64(window.HWND));
+                    if (shellWindow != focusedExplorer)
+                    {
+                        continue;
+                    }
+
+                    string? path = Convert.ToString(window.Document.Folder.Self.Path);
+                    if (!string.IsNullOrWhiteSpace(path))
+                    {
+                        return Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    }
+                }
+                catch (Exception ex) when (ex is COMException or RuntimeBinderException or InvalidCastException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                }
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        catch (Exception ex) when (ex is COMException or RuntimeBinderException or InvalidCastException or InvalidOperationException)
         {
+            Trace($"native focused shell folder unavailable {ex.GetType().Name}: {ex.Message}");
         }
+
+        return null;
+    }
+
+    private static IEnumerable<string> GetInitialWatchRoots()
+    {
+        yield break;
     }
 
     private static void Trace(string message)

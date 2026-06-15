@@ -219,14 +219,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
     {
         try
         {
-            DateTime deadline = DateTime.UtcNow.AddMilliseconds(750);
-            do
-            {
-                Forms.Application.DoEvents();
-                Thread.Sleep(15);
-            }
-            while (DateTime.UtcNow < deadline);
-
+            Forms.Application.DoEvents();
             _prepareOwnedState?.Invoke();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)

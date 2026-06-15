@@ -904,7 +904,8 @@ function Assert-CtrlZDialogContract {
         throw "Safe File Undo Ctrl+Z dialog did not show exact action '$ExpectedAction'. Dialog text: $dialogText"
     }
 
-    if ($dialogText -notmatch [regex]::Escape("Item: $ExpectedItem")) {
+    if ($dialogText -notmatch [regex]::Escape("Item: $ExpectedItem") -and
+        $dialogText -notmatch [regex]::Escape("Items: $ExpectedItem")) {
         throw "Safe File Undo Ctrl+Z dialog did not show exact item '$ExpectedItem'. Dialog text: $dialogText"
     }
 
@@ -2111,7 +2112,7 @@ try {
         -ExpectedExistingPath $multiCopyDestinationA `
         -ExpectedTitle "Undo copy?" `
         -ExpectedAction "Remove copied items" `
-        -ExpectedItem "2 items" `
+        -ExpectedItem "2 files" `
         -ForbiddenFullPath $multiCopyDestinationA `
         -ScreenshotName "ctrl-z-dialog-multi-copy.png"
 

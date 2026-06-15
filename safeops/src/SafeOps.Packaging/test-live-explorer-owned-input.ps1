@@ -975,6 +975,51 @@ function Invoke-NativeExplorerReplaceIfPrompted {
     return $false
 }
 
+function Invoke-NativeExplorerTooBigDeleteIfPrompted {
+    param(
+        [string]$Context,
+        [ValidateSet("Yes", "No")]
+        [string]$Choice,
+        [int]$TimeoutSeconds = 8
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        foreach ($title in @("Delete File", "Delete Multiple Items", "3 Interrupted Actions")) {
+            $dialog = Wait-ForNamedWindow -Name $title -TimeoutSeconds 1
+            if ($dialog -eq $null) {
+                continue
+            }
+
+            $dialogText = Get-DialogText -Dialog $dialog
+            if ($dialogText -notmatch "too big to recycle|permanently delete") {
+                continue
+            }
+
+            $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
+                [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+                [System.Windows.Automation.ControlType]::Button)
+            $buttons = $dialog.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
+            foreach ($button in $buttons) {
+                $name = ($button.Current.Name -replace '&', '').Trim()
+                if ($name -eq $Choice) {
+                    Write-LiveLog "$Context answered native permanent-delete prompt with $Choice."
+                    $pattern = $button.GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern)
+                    $pattern.Invoke()
+                    Start-Sleep -Milliseconds 500
+                    return $true
+                }
+            }
+
+            throw "$Context opened native permanent-delete prompt but the $Choice button was not found. Buttons: $((Get-DialogButtonNames -Dialog $dialog) -join ', ')"
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    return $false
+}
+
 function Assert-CtrlZDialogContract {
     param(
         [System.Windows.Automation.AutomationElement]$Dialog,
@@ -2324,11 +2369,14 @@ $stressMoveDestinationRootB = Join-Path $testRoot "StressMoveDestinationB"
 $stressCopySourceRoot = Join-Path $testRoot "StressCopySource"
 $stressCopyDestinationRoot = Join-Path $testRoot "StressCopyDestination"
 $stressDeleteRoot = Join-Path $testRoot "StressDelete"
+$smallDeleteTenRoot = Join-Path $testRoot "SmallDeleteTen"
+$largeRecycleDeleteRoot = Join-Path $testRoot "LargeRecycleDelete"
 $largeVideoSourceRoot = Join-Path $testRoot "LargeVideoSource"
 $largeVideoDestinationRoot = Join-Path $testRoot "LargeVideoDestination"
 $largeDeleteRoot = Join-Path $testRoot "LargeDelete"
 $largeVideoSource = Join-Path $largeVideoSourceRoot "four-gib-video.mp4"
 $largeVideoDestination = Join-Path $largeVideoDestinationRoot "four-gib-video.mp4"
+$largeRecycleDeleteSource = Join-Path $largeRecycleDeleteRoot "large-recycle-delete.flac"
 $largeDeleteSource = Join-Path $largeDeleteRoot "four-gib-delete.mp4"
 $approveCopySource = Join-Path $sourceRoot "approve-copy-source.txt"
 $approveCopyDestination = Join-Path $destinationRoot "approve-copy-source.txt"
@@ -2399,6 +2447,8 @@ try {
         $stressCopySourceRoot,
         $stressCopyDestinationRoot,
         $stressDeleteRoot,
+        $smallDeleteTenRoot,
+        $largeRecycleDeleteRoot,
         $largeVideoSourceRoot,
         $largeVideoDestinationRoot,
         $largeDeleteRoot)
@@ -2424,6 +2474,9 @@ try {
     $stressCopySources = New-LargeBinaryFiles -Folder $stressCopySourceRoot -Prefix "stress-copy" -Count 29 -MegabytesPerFile 1
     $stressCopyDestinations = Join-LeafPaths -Folder $stressCopyDestinationRoot -SourcePaths $stressCopySources
     $stressDeleteSources = New-LargeBinaryFiles -Folder $stressDeleteRoot -Prefix "stress-delete" -Count 8 -MegabytesPerFile 4
+    $smallDeleteTenSources = New-LargeBinaryFiles -Folder $smallDeleteTenRoot -Prefix "small-delete" -Count 10 -MegabytesPerFile 1
+    $largeRecycleDeleteSources = New-LargeBinaryFiles -Folder $largeRecycleDeleteRoot -Prefix "large-recycle-delete" -Count 1 -MegabytesPerFile 64
+    $largeRecycleDeleteSource = $largeRecycleDeleteSources[0]
     New-SparseLargeFile -Path $largeVideoSource -Bytes (4L * 1024 * 1024 * 1024)
     New-SparseLargeFile -Path $largeDeleteSource -Bytes (4L * 1024 * 1024 * 1024)
     Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
@@ -2717,6 +2770,46 @@ try {
         -ForbiddenFullPath $stressDeleteRoot `
         -ScreenshotName "ctrl-z-dialog-stress-delete-8.png"
 
+    Write-LiveLog "Proving Explorer 10-file small Delete ownership."
+    $smallDeleteTenWindow = Focus-ExplorerFolder -Folder $smallDeleteTenRoot
+    Assert-ForegroundExplorerWindow -Window $smallDeleteTenWindow -Context "Explorer 10-file small Delete"
+    [System.Windows.Forms.SendKeys]::SendWait("^a")
+    Start-Sleep -Milliseconds 500
+    [SafeOpsOwnedInputNative]::SendDelete()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer 10-file small Delete"
+
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and (@($smallDeleteTenSources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($smallDeleteTenSources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer 10-file small Delete did not remove all files."
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer 10-file small Delete" `
+        -FocusFolder $smallDeleteTenRoot `
+        -ExpectedAbsentPaths $smallDeleteTenSources `
+        -ExpectedTitle "Undo delete?" `
+        -ExpectedAction "Restore deleted items" `
+        -ExpectedItem "10 files" `
+        -ForbiddenFullPath $smallDeleteTenRoot `
+        -ScreenshotName "ctrl-z-dialog-delete-10-small.png"
+
+    Write-LiveLog "Proving Explorer large recycle-eligible Delete ownership."
+    Invoke-ExplorerKeyboardDeleteAndVerify -Path $largeRecycleDeleteSource -Context "Explorer large recycle-eligible Delete"
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer large recycle-eligible Delete" `
+        -FocusFolder $largeRecycleDeleteRoot `
+        -ExpectedAbsentPaths @($largeRecycleDeleteSource) `
+        -ExpectedTitle "Undo delete?" `
+        -ExpectedAction "Restore deleted item" `
+        -ExpectedItem (Split-Path -Leaf $largeRecycleDeleteSource) `
+        -ForbiddenFullPath $largeRecycleDeleteSource `
+        -ScreenshotName "ctrl-z-dialog-large-recycle-delete.png"
+
     Write-LiveLog "Proving Explorer sparse 4 GiB video Ctrl+X then Ctrl+V move ownership."
     Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $largeVideoSource -CommandName "Cut"
     Start-Sleep -Milliseconds 750
@@ -2749,18 +2842,22 @@ try {
         -ForbiddenFullPath $largeVideoDestination `
         -ScreenshotName "ctrl-z-dialog-large-video-move.png"
 
-    Write-LiveLog "Proving Explorer sparse 4 GiB video Delete ownership."
-    Invoke-ExplorerKeyboardDeleteAndVerify -Path $largeDeleteSource -Context "Explorer sparse 4 GiB video Delete"
+    Write-LiveLog "Proving Explorer sparse 4 GiB video permanent-delete prompt is handled without hanging."
+    $largeDeleteWindow = Focus-ExplorerSelection -Path $largeDeleteSource
+    Assert-ForegroundExplorerWindow -Window $largeDeleteWindow -Context "Explorer sparse 4 GiB video permanent-delete prompt"
+    [SafeOpsOwnedInputNative]::SendDelete()
+    if (-not (Invoke-NativeExplorerTooBigDeleteIfPrompted -Context "Explorer sparse 4 GiB video Delete" -Choice "Yes")) {
+        throw "Explorer sparse 4 GiB video Delete did not show the expected native too-big-to-recycle prompt."
+    }
 
-    Assert-CtrlZRejectProofMulti `
-        -Context "real Explorer sparse 4 GiB video Delete" `
-        -FocusFolder $largeDeleteRoot `
-        -ExpectedAbsentPaths @($largeDeleteSource) `
-        -ExpectedTitle "Undo delete?" `
-        -ExpectedAction "Restore deleted item" `
-        -ExpectedItem (Split-Path -Leaf $largeDeleteSource) `
-        -ForbiddenFullPath $largeDeleteSource `
-        -ScreenshotName "ctrl-z-dialog-large-video-delete.png"
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $largeDeleteSource)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (Test-Path -LiteralPath $largeDeleteSource) {
+        throw "Approving native permanent-delete prompt did not remove the sparse 4 GiB video: $largeDeleteSource"
+    }
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership for Approve."
     Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $approveCopySource -CommandName "Copy"

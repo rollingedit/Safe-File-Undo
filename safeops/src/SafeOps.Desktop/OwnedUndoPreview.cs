@@ -5,6 +5,10 @@ public sealed record AffectedItemPreview(
     string? ParentPath,
     string ItemKind);
 
+public sealed record ObservedPathPair(
+    string SourcePath,
+    string DestinationPath);
+
 public sealed record OwnedUndoPreview(
     Guid TransactionId,
     string Operation,

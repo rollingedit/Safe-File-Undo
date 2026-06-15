@@ -223,6 +223,45 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            string batchRoot = Path.Combine(root, "Batch");
+            Directory.CreateDirectory(batchRoot);
+            string batchSourceRoot = Path.Combine(batchRoot, "Source");
+            string batchDestinationRoot = Path.Combine(batchRoot, "Destination");
+            Directory.CreateDirectory(batchSourceRoot);
+            Directory.CreateDirectory(batchDestinationRoot);
+            string batchSourceA = Path.Combine(batchSourceRoot, "batch-a.txt");
+            string batchSourceB = Path.Combine(batchSourceRoot, "batch-b.txt");
+            string batchDestinationA = Path.Combine(batchDestinationRoot, "batch-a.txt");
+            string batchDestinationB = Path.Combine(batchDestinationRoot, "batch-b.txt");
+            File.WriteAllText(batchSourceA, "batch a");
+            File.WriteAllText(batchSourceB, "batch b");
+            File.Copy(batchSourceA, batchDestinationA);
+            File.Copy(batchSourceB, batchDestinationB);
+            Guid batchTransactionId = setupWorkspace.RecordObservedCopyBatch([
+                new ObservedPathPair(batchSourceA, batchDestinationA),
+                new ObservedPathPair(batchSourceB, batchDestinationB)
+            ]);
+            OwnedUndoPreview batchPreview = setupWorkspace.FindMostRecentAvailableUndoPreview()
+                ?? throw new InvalidOperationException("Safe File Undo batch Ctrl+Z smoke did not find an owned batch undo transaction.");
+            if (batchPreview.TransactionId != batchTransactionId ||
+                batchPreview.Title != "Undo copy?" ||
+                batchPreview.Action != "Remove copied items" ||
+                batchPreview.AffectedItems.Count != 2 ||
+                !CtrlZUndoDialog.SelfTestCompactContract(batchPreview))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
+            BrokerResult batchUndoResult = setupWorkspace.RunBroker(["--undo", batchTransactionId.ToString("D")]);
+            if (batchUndoResult.ExitCode != 0 ||
+                File.Exists(batchDestinationA) ||
+                File.Exists(batchDestinationB))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
             setupWorkspace.ResetActiveUndoSession();
             if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
             {

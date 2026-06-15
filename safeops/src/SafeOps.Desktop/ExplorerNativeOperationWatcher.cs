@@ -11,10 +11,13 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 {
     private const string TracePathEnvironmentVariable = "SAFEOPS_OWNED_INPUT_TRACE";
     private static readonly TimeSpan ClipboardSnapshotTtl = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan RecordedPathTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan PendingClipboardBatchDelay = TimeSpan.FromMilliseconds(650);
     private readonly SafeOpsWorkspace _workspace;
     private readonly Dispatcher _dispatcher;
     private readonly List<FileSystemWatcher> _watchers = [];
-    private readonly HashSet<string> _recordedDestinations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, DateTimeOffset> _recordedDestinations = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PendingClipboardBatch> _pendingClipboardBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PreOverwriteSnapshot> _preOverwriteSnapshots = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _clipboardTimer;
     private ClipboardSnapshot _clipboardSnapshot = ClipboardSnapshot.Empty;
@@ -142,8 +145,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         {
             if (_disposed ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
-                IsWorkspacePath(destinationPath) ||
-                !_recordedDestinations.Add(Path.GetFullPath(destinationPath)))
+                IsWorkspacePath(destinationPath))
             {
                 return;
             }
@@ -155,18 +157,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 return;
             }
 
-            bool sourceStillExists = File.Exists(source) || Directory.Exists(source);
-            Guid transactionId;
-            if (!sourceStillExists || _clipboardSnapshot.Move)
-            {
-                transactionId = _workspace.RecordObservedMove(source, destinationPath);
-                Trace($"native observed move transaction={transactionId:D} source={source} destination={destinationPath}");
-            }
-            else
-            {
-                transactionId = _workspace.RecordObservedCopy(source, destinationPath);
-                Trace($"native observed copy transaction={transactionId:D} source={source} destination={destinationPath}");
-            }
+            QueueClipboardBatch(source, destinationPath, _clipboardSnapshot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
         {
@@ -193,7 +184,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 return;
             }
 
-            if (!_recordedDestinations.Add(Path.GetFullPath(destinationPath)))
+            if (!TryMarkRecorded(Path.GetFullPath(destinationPath)))
             {
                 TryDeletePath(snapshot.PayloadPath);
                 return;
@@ -216,7 +207,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 (!File.Exists(newPath) && !Directory.Exists(newPath)) ||
                 IsWorkspacePath(oldPath) ||
                 IsWorkspacePath(newPath) ||
-                !_recordedDestinations.Add(Path.GetFullPath(newPath)))
+                !TryMarkRecorded(Path.GetFullPath(newPath)))
             {
                 return;
             }
@@ -244,7 +235,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         {
             if (_disposed ||
                 IsWorkspacePath(deletedPath) ||
-                !_recordedDestinations.Add(Path.GetFullPath(deletedPath)))
+                !TryMarkRecorded(Path.GetFullPath(deletedPath)))
             {
                 return;
             }
@@ -277,6 +268,9 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 _clipboardSnapshot = snapshot;
                 SnapshotOverwriteCandidates(snapshot);
             }
+
+            FlushPendingClipboardBatches();
+            PruneRecordedDestinations();
         }
         catch (Exception ex) when (ex is ExternalException or ThreadStateException or InvalidOperationException)
         {
@@ -410,6 +404,105 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         return null;
+    }
+
+    private void QueueClipboardBatch(string sourcePath, string destinationPath, ClipboardSnapshot snapshot)
+    {
+        string source = Path.GetFullPath(sourcePath);
+        string destination = Path.GetFullPath(destinationPath);
+        if (!TryMarkRecorded(destination))
+        {
+            return;
+        }
+
+        string destinationParent = Path.GetDirectoryName(destination) ?? destination;
+        string batchKey = string.Join("|", snapshot.Paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)) +
+            $"|{snapshot.Move}|{destinationParent}";
+        if (!_pendingClipboardBatches.TryGetValue(batchKey, out PendingClipboardBatch? batch))
+        {
+            batch = new PendingClipboardBatch(snapshot, destinationParent, DateTimeOffset.UtcNow);
+            _pendingClipboardBatches[batchKey] = batch;
+        }
+
+        batch.Pairs[destination] = source;
+        batch.LastUpdatedUtc = DateTimeOffset.UtcNow;
+        Trace($"native clipboard batch queued key={batchKey} source={source} destination={destination} count={batch.Pairs.Count}/{snapshot.Paths.Length}");
+        if (batch.Pairs.Count >= Math.Max(1, snapshot.Paths.Length))
+        {
+            FlushPendingClipboardBatch(batchKey, batch);
+        }
+    }
+
+    private void FlushPendingClipboardBatches()
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        foreach ((string key, PendingClipboardBatch batch) in _pendingClipboardBatches.ToArray())
+        {
+            if (now - batch.LastUpdatedUtc >= PendingClipboardBatchDelay ||
+                batch.Pairs.Count >= Math.Max(1, batch.Snapshot.Paths.Length))
+            {
+                FlushPendingClipboardBatch(key, batch);
+            }
+        }
+    }
+
+    private void FlushPendingClipboardBatch(string key, PendingClipboardBatch batch)
+    {
+        _pendingClipboardBatches.Remove(key);
+        if (batch.Pairs.Count == 0)
+        {
+            return;
+        }
+
+        try
+        {
+            IReadOnlyList<ObservedPathPair> pairs = batch.Pairs
+                .Select(pair => new ObservedPathPair(pair.Value, pair.Key))
+                .Where(pair => File.Exists(pair.DestinationPath) || Directory.Exists(pair.DestinationPath))
+                .ToArray();
+            if (pairs.Count == 0)
+            {
+                return;
+            }
+
+            bool isMove = batch.Snapshot.Move || pairs.Any(pair => !File.Exists(pair.SourcePath) && !Directory.Exists(pair.SourcePath));
+            Guid transactionId = isMove
+                ? _workspace.RecordObservedMoveBatch(pairs)
+                : _workspace.RecordObservedCopyBatch(pairs);
+            Trace(isMove
+                ? $"native observed move batch transaction={transactionId:D} count={pairs.Count}"
+                : $"native observed copy batch transaction={transactionId:D} count={pairs.Count}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        {
+            Trace($"native observed clipboard batch unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private bool TryMarkRecorded(string path)
+    {
+        PruneRecordedDestinations();
+        string fullPath = Path.GetFullPath(path);
+        if (_recordedDestinations.TryGetValue(fullPath, out DateTimeOffset recordedAt) &&
+            DateTimeOffset.UtcNow - recordedAt < RecordedPathTtl)
+        {
+            return false;
+        }
+
+        _recordedDestinations[fullPath] = DateTimeOffset.UtcNow;
+        return true;
+    }
+
+    private void PruneRecordedDestinations()
+    {
+        DateTimeOffset cutoff = DateTimeOffset.UtcNow - RecordedPathTtl;
+        foreach ((string path, DateTimeOffset recordedAt) in _recordedDestinations.ToArray())
+        {
+            if (recordedAt < cutoff)
+            {
+                _recordedDestinations.Remove(path);
+            }
+        }
     }
 
     private static IEnumerable<string> EnumerateCandidateDestinations(string root, string itemName)
@@ -617,6 +710,22 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         string userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         AddRoot(roots, Path.Combine(userProfile, "Downloads"));
 
+        foreach (DriveInfo drive in DriveInfo.GetDrives())
+        {
+            try
+            {
+                if (drive.IsReady &&
+                    (drive.DriveType == DriveType.Fixed || drive.DriveType == DriveType.Removable))
+                {
+                    AddRoot(roots, drive.RootDirectory.FullName);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Trace($"native watcher drive unavailable {drive.Name}: {ex.GetType().Name} {ex.Message}");
+            }
+        }
+
         foreach (string root in roots.OrderBy(root => root, StringComparer.OrdinalIgnoreCase))
         {
             yield return root;
@@ -668,4 +777,17 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private sealed record RecycleBinPayload(string InfoPath, string ResourcePath);
 
     private sealed record PreOverwriteSnapshot(string SourcePath, string PayloadPath, DateTimeOffset CapturedAtUtc);
+
+    private sealed class PendingClipboardBatch(ClipboardSnapshot snapshot, string destinationParent, DateTimeOffset createdAtUtc)
+    {
+        public ClipboardSnapshot Snapshot { get; } = snapshot;
+
+        public string DestinationParent { get; } = destinationParent;
+
+        public DateTimeOffset CreatedAtUtc { get; } = createdAtUtc;
+
+        public DateTimeOffset LastUpdatedUtc { get; set; } = createdAtUtc;
+
+        public Dictionary<string, string> Pairs { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
 }

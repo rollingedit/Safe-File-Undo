@@ -2101,6 +2101,12 @@ static TransactionRecord RunMoveUndo(
     SqliteTransactionStepRepository steps,
     SqliteTransactionItemRepository items)
 {
+    IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
+    if (storedItems.Count > 1)
+    {
+        return RunMoveBatchUndo(transaction, transactions, steps, storedItems);
+    }
+
     SafeMovePlan plan = ReconstructMovePlan(transaction, items);
     var runner = new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps, items);
     return runner.Undo(plan);
@@ -2125,6 +2131,12 @@ static TransactionRecord RunCopyUndo(
     SqlitePayloadRepository payloads,
     SqliteTransactionItemRepository items)
 {
+    IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
+    if (storedItems.Count > 1)
+    {
+        return RunCopyBatchUndo(transaction, transactions, steps, payloads, storedItems);
+    }
+
     SafeCopyPlan plan = ReconstructCopyPlan(transaction, items);
     var runner = new SafeCopyOperationRunner(
         new SafeCopyService(new PayloadStoreManager(GetPayloadRoot(root))),
@@ -2133,6 +2145,107 @@ static TransactionRecord RunCopyUndo(
         payloads,
         items);
     return runner.Undo(plan);
+}
+
+static TransactionRecord RunMoveBatchUndo(
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    IReadOnlyList<TransactionItemRecord> items)
+{
+    EnsureUndoAvailableForBatch(transaction);
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+
+    int order = steps.List(transaction.Id).Count + 1;
+    var undoSteps = new List<(TransactionItemRecord Item, Guid StepId)>();
+    foreach (TransactionItemRecord item in items.Reverse())
+    {
+        if (string.IsNullOrWhiteSpace(item.OriginalPath) || string.IsNullOrWhiteSpace(item.CurrentPath))
+        {
+            throw new InvalidOperationException($"Move batch transaction is missing exact undo paths: {transaction.Id:D}");
+        }
+
+        Guid stepId = Guid.NewGuid();
+        steps.Add(new TransactionStepRecord(stepId, transaction.Id, order++, "UndoMove", "Pending", item.CurrentPath, item.OriginalPath, null));
+        undoSteps.Add((item, stepId));
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+
+    foreach ((TransactionItemRecord item, Guid stepId) in undoSteps)
+    {
+        steps.UpdateStatus(stepId, "Started");
+        try
+        {
+            MovePathForBatchUndo(item.CurrentPath!, item.OriginalPath!);
+            steps.UpdateStatus(stepId, "Completed");
+        }
+        catch
+        {
+            MarkBatchUndoFailed(transactions, steps, transaction, stepId);
+            throw;
+        }
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+    return transaction;
+}
+
+static TransactionRecord RunCopyBatchUndo(
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqlitePayloadRepository payloads,
+    IReadOnlyList<TransactionItemRecord> items)
+{
+    IReadOnlyList<PayloadRecord> transactionPayloads = payloads.ListByTransaction(transaction.Id);
+    EnsureUndoAvailableForBatch(transaction, transactionPayloads);
+    if (items.Any(item => item.DestinationExistedBefore || !string.IsNullOrWhiteSpace(item.PayloadPath)))
+    {
+        throw new NotSupportedException("Batch overwrite copy undo is not available without exact preserved payload metadata for each item.");
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+
+    int order = steps.List(transaction.Id).Count + 1;
+    var undoSteps = new List<(TransactionItemRecord Item, Guid StepId)>();
+    foreach (TransactionItemRecord item in items.Reverse())
+    {
+        if (string.IsNullOrWhiteSpace(item.CurrentPath))
+        {
+            throw new InvalidOperationException($"Copy batch transaction is missing exact undo paths: {transaction.Id:D}");
+        }
+
+        Guid stepId = Guid.NewGuid();
+        steps.Add(new TransactionStepRecord(stepId, transaction.Id, order++, "UndoCopy", "Pending", item.CurrentPath, null, null));
+        undoSteps.Add((item, stepId));
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+
+    foreach ((TransactionItemRecord item, Guid stepId) in undoSteps)
+    {
+        steps.UpdateStatus(stepId, "Started");
+        try
+        {
+            DeletePathForBatchUndo(item.CurrentPath!);
+            steps.UpdateStatus(stepId, "Completed");
+        }
+        catch
+        {
+            MarkBatchUndoFailed(transactions, steps, transaction, stepId);
+            throw;
+        }
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+    return transaction;
 }
 
 static TransactionRecord RunReplaceUndo(
@@ -2232,6 +2345,85 @@ static SafeCopyPlan ReconstructCopyPlan(TransactionRecord transaction, SqliteTra
         item.DestinationExistedBefore,
         item.PayloadPath,
         snapshot);
+}
+
+static void MovePathForBatchUndo(string source, string destination)
+{
+    if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(destination))
+    {
+        throw new InvalidOperationException("Batch move undo requires source and destination paths.");
+    }
+
+    if (File.Exists(destination) || Directory.Exists(destination))
+    {
+        throw new IOException($"Cannot undo batch move because the restore path already exists: {destination}");
+    }
+
+    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+    if (Directory.Exists(source))
+    {
+        Directory.Move(source, destination);
+        return;
+    }
+
+    if (!File.Exists(source))
+    {
+        throw new FileNotFoundException("Batch move undo source is missing.", source);
+    }
+
+    File.Move(source, destination);
+}
+
+static void DeletePathForBatchUndo(string path)
+{
+    if (string.IsNullOrWhiteSpace(path))
+    {
+        throw new InvalidOperationException("Batch copy undo requires a path.");
+    }
+
+    if (Directory.Exists(path))
+    {
+        Directory.Delete(path, recursive: true);
+        return;
+    }
+
+    if (!File.Exists(path))
+    {
+        throw new FileNotFoundException("Batch copy undo path is missing.", path);
+    }
+
+    File.Delete(path);
+}
+
+static void EnsureUndoAvailableForBatch(TransactionRecord transaction, IReadOnlyList<PayloadRecord>? payloads = null)
+{
+    if (transaction.Status != TransactionStatus.Completed || transaction.UndoStatus != UndoStatus.Available)
+    {
+        throw new InvalidOperationException($"Undo is not available for transaction {transaction.Id:D}: {transaction.Status}/{transaction.UndoStatus}.");
+    }
+
+    if (payloads is null)
+    {
+        return;
+    }
+
+    foreach (PayloadRecord payload in payloads)
+    {
+        if (!string.Equals(payload.Status, "Active", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"Undo payload is not active for transaction {transaction.Id:D}: {payload.Status}.");
+        }
+    }
+}
+
+static void MarkBatchUndoFailed(
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    TransactionRecord transaction,
+    Guid stepId)
+{
+    steps.UpdateStatus(stepId, "Failed");
+    transactions.Upsert(TransactionStateMachine.Transition(transaction, TransactionStatus.Failed, DateTimeOffset.UtcNow));
 }
 
 static FolderMergeOperationPlan ReconstructFolderMergePlan(TransactionRecord transaction, SqliteTransactionItemRepository items)

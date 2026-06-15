@@ -390,23 +390,23 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
-        ClientSize = new System.Drawing.Size(360, 190);
+        ClientSize = new System.Drawing.Size(390, 235);
 
         _title.Text = "Installing Safe File Undo";
         _title.Font = new System.Drawing.Font(Font, System.Drawing.FontStyle.Bold);
-        _title.SetBounds(16, 16, 320, 24);
+        _title.SetBounds(16, 16, 350, 24);
 
         _message.Text = "Starting setup...";
-        _message.SetBounds(16, 50, 328, 64);
+        _message.SetBounds(16, 50, 358, 108);
 
         _progress.Minimum = 0;
         _progress.Maximum = 100;
         _progress.Value = 0;
-        _progress.SetBounds(16, 122, 328, 20);
+        _progress.SetBounds(16, 168, 358, 20);
 
         _close.Text = "Close";
         _close.Enabled = false;
-        _close.SetBounds(258, 154, 86, 26);
+        _close.SetBounds(288, 198, 86, 26);
         _close.Click += (_, _) => Close();
 
         Controls.AddRange([_title, _message, _progress, _close]);
@@ -448,6 +448,7 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         }
 
         return "Safe File Undo is running." + Environment.NewLine +
+            Environment.NewLine +
             "Ctrl+Z: review and approve Explorer file undo." + Environment.NewLine +
             "Ctrl+Shift+Z: review and approve redo." + Environment.NewLine +
             "Deleted/replaced items may remain recoverable for up to 10 minutes after they leave active undo.";
@@ -469,7 +470,7 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
             form.MaximizeBox ||
             form.MinimizeBox ||
             form.ClientSize.Width < 320 ||
-            form.ClientSize.Height < 180 ||
+            form.ClientSize.Height < 220 ||
             !string.Equals(form._title.Text, "Installing Safe File Undo", StringComparison.Ordinal) ||
             !string.Equals(form._message.Text, "Starting setup...", StringComparison.Ordinal) ||
             form._progress.Minimum != 0 ||
@@ -491,6 +492,7 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         if (form._progress.Value != 100 ||
             !string.Equals(form._title.Text, "Safe File Undo installed", StringComparison.Ordinal) ||
             !string.Equals(form._close.Text, "Finish", StringComparison.Ordinal) ||
+            !form._message.Text.Contains("running." + Environment.NewLine + Environment.NewLine + "Ctrl+Z", StringComparison.Ordinal) ||
             !form._message.Text.Contains("Ctrl+Z: review and approve Explorer file undo.", StringComparison.Ordinal) ||
             !form._message.Text.Contains("Ctrl+Shift+Z: review and approve redo.", StringComparison.Ordinal) ||
             !form._message.Text.Contains("up to 10 minutes after they leave active undo", StringComparison.Ordinal) ||

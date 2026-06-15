@@ -90,17 +90,27 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     public Guid RecordObservedCopy(string sourcePath, string destinationPath)
     {
-        return RecordObservedCopyLike(OperationType.Copy, "Copy", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+        return RecordObservedCopyBatch([new ObservedPathPair(sourcePath, destinationPath)]);
     }
 
     public Guid RecordObservedMove(string sourcePath, string destinationPath)
     {
-        return RecordObservedMoveLike(OperationType.Move, "Move", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+        return RecordObservedMoveBatch([new ObservedPathPair(sourcePath, destinationPath)]);
     }
 
     public Guid RecordObservedRename(string sourcePath, string destinationPath)
     {
         return RecordObservedMoveLike(OperationType.Rename, "Rename", sourcePath, destinationPath, destinationExistedBefore: false, payloadPath: null);
+    }
+
+    public Guid RecordObservedCopyBatch(IReadOnlyList<ObservedPathPair> pairs)
+    {
+        return RecordObservedBatch(OperationType.Copy, "Copy", pairs);
+    }
+
+    public Guid RecordObservedMoveBatch(IReadOnlyList<ObservedPathPair> pairs)
+    {
+        return RecordObservedBatch(OperationType.Move, "Move", pairs);
     }
 
     public Guid RecordObservedDeleteFromPayload(string originalPath, string observedPayloadPath)
@@ -352,6 +362,95 @@ public sealed class SafeOpsWorkspace : IDisposable
             null,
             "Completed",
             null));
+        RegisterActiveUndo(transactionId, now);
+        return transactionId;
+    }
+
+    private Guid RecordObservedBatch(OperationType operationType, string stepType, IReadOnlyList<ObservedPathPair> pairs)
+    {
+        ObservedPathPair[] normalizedPairs = pairs
+            .Select(pair => new ObservedPathPair(Path.GetFullPath(pair.SourcePath), Path.GetFullPath(pair.DestinationPath)))
+            .DistinctBy(pair => pair.DestinationPath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (normalizedPairs.Length == 0)
+        {
+            throw new InvalidOperationException("Observed batch requires at least one path pair.");
+        }
+
+        foreach (ObservedPathPair pair in normalizedPairs)
+        {
+            if (!File.Exists(pair.DestinationPath) && !Directory.Exists(pair.DestinationPath))
+            {
+                throw new InvalidOperationException("Observed batch requires existing destination paths.");
+            }
+
+            if (operationType == OperationType.Copy &&
+                !File.Exists(pair.SourcePath) &&
+                !Directory.Exists(pair.SourcePath))
+            {
+                throw new InvalidOperationException("Observed copy batch requires existing source paths.");
+            }
+
+            if (string.Equals(pair.SourcePath, pair.DestinationPath, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("Observed batch source and destination must be different.");
+            }
+        }
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid transactionId = Guid.NewGuid();
+        string summary = normalizedPairs.Length == 1
+            ? $$"""{"text":"{{stepType}} {{EscapeJson(normalizedPairs[0].SourcePath)}} to {{EscapeJson(normalizedPairs[0].DestinationPath)}}"}"""
+            : $$"""{"text":"{{stepType}} {{normalizedPairs.Length}} items"}""";
+        var transaction = new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            operationType,
+            SafeOps.Core.TransactionStatus.Completed,
+            SafeOps.Core.UndoStatus.Available,
+            summary);
+        _transactions.Upsert(transaction);
+
+        int order = 1;
+        foreach (ObservedPathPair pair in normalizedPairs)
+        {
+            bool isDirectory = Directory.Exists(pair.DestinationPath);
+            FileInfo? destinationInfo = isDirectory ? null : new FileInfo(pair.DestinationPath);
+            _steps.Add(new TransactionStepRecord(
+                Guid.NewGuid(),
+                transactionId,
+                order++,
+                stepType,
+                "Completed",
+                pair.SourcePath,
+                pair.DestinationPath,
+                null));
+            _items.Add(new TransactionItemRecord(
+                Guid.NewGuid(),
+                transactionId,
+                isDirectory ? "Directory" : "File",
+                pair.SourcePath,
+                pair.DestinationPath,
+                pair.SourcePath,
+                pair.DestinationPath,
+                null,
+                true,
+                false,
+                null,
+                destinationInfo?.Length,
+                null,
+                null,
+                destinationInfo is null ? null : new DateTimeOffset(destinationInfo.LastWriteTimeUtc, TimeSpan.Zero),
+                null,
+                null,
+                null,
+                null,
+                null,
+                "Completed",
+                null));
+        }
+
         RegisterActiveUndo(transactionId, now);
         return transactionId;
     }
@@ -910,12 +1009,33 @@ public sealed class SafeOpsWorkspace : IDisposable
         Func<TransactionStepRecord, string?> sourcePath,
         Func<TransactionStepRecord, string?> targetPath)
     {
-        TransactionStepRecord? step = steps.FirstOrDefault(candidate => string.Equals(candidate.StepType, stepType, StringComparison.Ordinal));
-        if (step is null)
+        TransactionStepRecord[] matchingSteps = steps
+            .Where(candidate => string.Equals(candidate.StepType, stepType, StringComparison.Ordinal))
+            .ToArray();
+        if (matchingSteps.Length == 0)
         {
             return null;
         }
 
+        if (matchingSteps.Length > 1)
+        {
+            string[] sourcePaths = matchingSteps.Select(sourcePath).Where(path => !string.IsNullOrWhiteSpace(path)).Cast<string>().ToArray();
+            string[] targetPaths = matchingSteps.Select(targetPath).Where(path => !string.IsNullOrWhiteSpace(path)).Cast<string>().ToArray();
+            if (sourcePaths.Length != matchingSteps.Length || targetPaths.Length != matchingSteps.Length)
+            {
+                return null;
+            }
+
+            return new UndoPromptText(
+                title,
+                action.EndsWith("back", StringComparison.OrdinalIgnoreCase) ? action.Replace("back", $"{matchingSteps.Length} items back", StringComparison.OrdinalIgnoreCase) : $"{action} {matchingSteps.Length} items",
+                $"{matchingSteps.Length} items",
+                CommonParent(sourcePaths),
+                CommonParent(targetPaths),
+                $"{action} {matchingSteps.Length} items.");
+        }
+
+        TransactionStepRecord step = matchingSteps[0];
         string? source = sourcePath(step);
         string? target = targetPath(step);
         if (string.IsNullOrWhiteSpace(source) || string.IsNullOrWhiteSpace(target))
@@ -968,42 +1088,73 @@ public sealed class SafeOpsWorkspace : IDisposable
 
     private static UndoPromptText? BuildCopyUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
-        TransactionStepRecord? copyStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal));
-        if (copyStep is null || string.IsNullOrWhiteSpace(copyStep.ToPath))
+        TransactionStepRecord[] copySteps = steps
+            .Where(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal))
+            .ToArray();
+        if (copySteps.Length == 0 || copySteps.Any(step => string.IsNullOrWhiteSpace(step.ToPath)))
         {
             return null;
         }
 
         TransactionStepRecord? preserveStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "PreserveDestination", StringComparison.Ordinal));
+        if (copySteps.Length > 1)
+        {
+            return new UndoPromptText(
+                "Undo copy?",
+                "Remove copied items",
+                $"{copySteps.Length} items",
+                CommonParent(copySteps.Select(step => step.FromPath).Where(path => !string.IsNullOrWhiteSpace(path)).Cast<string>()),
+                CommonParent(copySteps.Select(step => step.ToPath!).ToArray()),
+                $"Remove {copySteps.Length} copied items.");
+        }
+
+        TransactionStepRecord copyStep = copySteps[0];
+        string copyToPath = copyStep.ToPath!;
         string action = preserveStep is not null && !string.IsNullOrWhiteSpace(preserveStep.FromPath)
             ? "Remove copied file and restore previous item"
             : "Remove copied file";
         return new UndoPromptText(
             "Undo copy?",
             action,
-            Path.GetFileName(copyStep.ToPath),
+            Path.GetFileName(copyToPath) ?? copyToPath,
             null,
-            copyStep.ToPath,
+            copyToPath,
             preserveStep is not null && !string.IsNullOrWhiteSpace(preserveStep.FromPath)
-                ? $"{action} \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\"."
-                : $"{action} \"{Path.GetFileName(copyStep.ToPath)}\" at \"{copyStep.ToPath}\".");
+                ? $"{action} \"{Path.GetFileName(copyToPath)}\" at \"{copyToPath}\"."
+                : $"{action} \"{Path.GetFileName(copyToPath)}\" at \"{copyToPath}\".");
     }
 
     private static UndoPromptText? BuildRedoCopyPrompt(IReadOnlyList<TransactionStepRecord> steps)
     {
-        TransactionStepRecord? copyStep = steps.FirstOrDefault(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal));
-        if (copyStep is null || string.IsNullOrWhiteSpace(copyStep.FromPath) || string.IsNullOrWhiteSpace(copyStep.ToPath))
+        TransactionStepRecord[] copySteps = steps
+            .Where(step => string.Equals(step.StepType, "Copy", StringComparison.Ordinal))
+            .ToArray();
+        if (copySteps.Length == 0 || copySteps.Any(step => string.IsNullOrWhiteSpace(step.FromPath) || string.IsNullOrWhiteSpace(step.ToPath)))
         {
             return null;
         }
 
+        if (copySteps.Length > 1)
+        {
+            return new UndoPromptText(
+                "Redo copy?",
+                "Copy items again",
+                $"{copySteps.Length} items",
+                CommonParent(copySteps.Select(step => step.FromPath!).ToArray()),
+                CommonParent(copySteps.Select(step => step.ToPath!).ToArray()),
+                $"Copy {copySteps.Length} items again.");
+        }
+
+        TransactionStepRecord copyStep = copySteps[0];
+        string redoFromPath = copyStep.FromPath!;
+        string redoToPath = copyStep.ToPath!;
         return new UndoPromptText(
             "Redo copy?",
             "Copy again",
-            Path.GetFileName(copyStep.ToPath),
-            copyStep.FromPath,
-            copyStep.ToPath,
-            $"Copy \"{Path.GetFileName(copyStep.FromPath)}\" to \"{copyStep.ToPath}\" again.");
+            Path.GetFileName(redoToPath) ?? redoToPath,
+            redoFromPath,
+            redoToPath,
+            $"Copy \"{Path.GetFileName(redoFromPath)}\" to \"{redoToPath}\" again.");
     }
 
     private static UndoPromptText? BuildReplaceUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
@@ -1090,6 +1241,17 @@ public sealed class SafeOpsWorkspace : IDisposable
         string? FromPath,
         string? ToPath,
         string Message);
+
+    private static string? CommonParent(IEnumerable<string> paths)
+    {
+        string[] parents = paths
+            .Select(path => Path.GetDirectoryName(path))
+            .Where(path => !string.IsNullOrWhiteSpace(path))
+            .Cast<string>()
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return parents.Length == 1 ? parents[0] : null;
+    }
 
     private static string FormatStep(TransactionStepRecord step)
     {

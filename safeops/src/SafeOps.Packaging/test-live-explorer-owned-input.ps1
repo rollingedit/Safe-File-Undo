@@ -10,6 +10,18 @@ param(
 
 $ErrorActionPreference = "Stop"
 
+if ($env:SAFEOPS_ALLOW_FOREGROUND_AUTOMATION -eq "1") {
+    $AllowForegroundAutomation = $true
+}
+
+if ($env:SAFEOPS_USE_DEFAULT_APPDATA -eq "1") {
+    $UseDefaultAppData = $true
+}
+
+if ($env:SAFEOPS_MANUAL_FAILURE_STRESS_ONLY -eq "1") {
+    $ManualFailureStressOnly = $true
+}
+
 if (-not $AllowForegroundAutomation) {
     throw "This test opens and controls File Explorer. Re-run with -AllowForegroundAutomation only in an isolated desktop, VM, or Sandbox."
 }

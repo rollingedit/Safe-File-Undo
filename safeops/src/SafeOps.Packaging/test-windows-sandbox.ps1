@@ -137,7 +137,10 @@ try {
 `$ErrorActionPreference = "Stop"
 "wrapper-start: `$([DateTimeOffset]::Now.ToString('O'))" | Add-Content -Path (Join-Path `$env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
 "script: $liveScript" | Add-Content -Path (Join-Path `$env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
-& "$liveScript" -PackageRoot "$installRoot" -AllowForegroundAutomation -UseDefaultAppData __MANUAL_FAILURE_STRESS_ARGUMENT__
+`$env:SAFEOPS_ALLOW_FOREGROUND_AUTOMATION = "1"
+`$env:SAFEOPS_USE_DEFAULT_APPDATA = "1"
+__MANUAL_FAILURE_STRESS_ENV__
+& "$liveScript" -PackageRoot "$installRoot"
 "wrapper-end: `$([DateTimeOffset]::Now.ToString('O')) exit=`$LASTEXITCODE" | Add-Content -Path (Join-Path `$env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
 if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
 "@ | Set-Content -Path $liveWrapper
@@ -202,7 +205,7 @@ $falseLiteral = '$' + 'false'
 $runner = $runner.Replace("__ALLOW_UNSIGNED__", $(if ($AllowUnsigned.IsPresent) { $trueLiteral } else { $falseLiteral }))
 $runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $(if ($RegisterSparsePackage.IsPresent) { $trueLiteral } else { $falseLiteral }))
 $runner = $runner.Replace("__RUN_OWNED_INPUT_LIVE__", $(if ($RunOwnedInputLive.IsPresent) { $trueLiteral } else { $falseLiteral }))
-$runner = $runner.Replace("__MANUAL_FAILURE_STRESS_ARGUMENT__", $(if ($ManualFailureStressOnly.IsPresent) { "-ManualFailureStressOnly" } else { "" }))
+$runner = $runner.Replace("__MANUAL_FAILURE_STRESS_ENV__", $(if ($ManualFailureStressOnly.IsPresent) { '$env:SAFEOPS_MANUAL_FAILURE_STRESS_ONLY = "1"' } else { "" }))
 Set-Content -Path $runnerPath -Value $runner
 
 $escapedArtifacts = [System.Security.SecurityElement]::Escape($artifactsRoot.Path)

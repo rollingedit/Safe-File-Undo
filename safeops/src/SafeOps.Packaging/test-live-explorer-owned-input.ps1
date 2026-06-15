@@ -471,6 +471,41 @@ function Assert-ClipboardContainsPath {
     throw "$Context did not place expected file on clipboard. Expected: $expectedFullPath Last clipboard paths: $($lastPaths -join ', ')"
 }
 
+function Assert-ClipboardContainsPaths {
+    param(
+        [string[]]$ExpectedPaths,
+        [string]$Context,
+        [int]$TimeoutSeconds = 8
+    )
+
+    $expectedFullPaths = @($ExpectedPaths | ForEach-Object { [System.IO.Path]::GetFullPath($_) })
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $lastPaths = @()
+    while ((Get-Date) -lt $deadline) {
+        try {
+            if ([System.Windows.Forms.Clipboard]::ContainsFileDropList()) {
+                $dropList = [System.Windows.Forms.Clipboard]::GetFileDropList()
+                $lastPaths = @($dropList | ForEach-Object { [System.IO.Path]::GetFullPath([string]$_) })
+                $missing = @($expectedFullPaths | Where-Object {
+                    $expected = $_
+                    -not ($lastPaths | Where-Object { $_.Equals($expected, [System.StringComparison]::OrdinalIgnoreCase) })
+                })
+                if ($missing.Count -eq 0) {
+                    Write-LiveLog "$Context placed expected files on clipboard: $($expectedFullPaths -join ', ')"
+                    return
+                }
+            }
+        }
+        catch {
+            Write-LiveLog "$Context clipboard check skipped transient failure: $($_.Exception.Message)"
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    throw "$Context did not place expected files on clipboard. Expected: $($expectedFullPaths -join ', ') Last clipboard paths: $($lastPaths -join ', ')"
+}
+
 function Invoke-ExplorerContextMenuCommandAndVerifyClipboard {
     param(
         [IntPtr]$ExplorerWindow,
@@ -528,6 +563,34 @@ function Invoke-ExplorerKeyboardClipboardCommandAndVerify {
         catch {
             $lastError = $_
             Write-LiveLog "Explorer Ctrl+$($CommandName[0]) attempt $attempt did not update clipboard: $($_.Exception.Message)"
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    throw $lastError
+}
+
+function Invoke-ExplorerKeyboardCopyAllInFolderAndVerify {
+    param(
+        [string]$Folder,
+        [string[]]$ExpectedClipboardPaths
+    )
+
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $window = Focus-ExplorerFolder -Folder $Folder
+        Assert-ForegroundExplorerWindow -Window $window -Context "Explorer multi-file Ctrl+C attempt $attempt"
+        [System.Windows.Forms.SendKeys]::SendWait("^a")
+        Start-Sleep -Milliseconds 500
+        [SafeOpsOwnedInputNative]::SendCtrlC()
+
+        try {
+            Assert-ClipboardContainsPaths -ExpectedPaths $ExpectedClipboardPaths -Context "Explorer multi-file Ctrl+C"
+            return
+        }
+        catch {
+            $lastError = $_
+            Write-LiveLog "Explorer multi-file Ctrl+C attempt $attempt did not update clipboard: $($_.Exception.Message)"
             Start-Sleep -Milliseconds 500
         }
     }
@@ -1902,6 +1965,12 @@ $dragSourceRoot = Join-Path $testRoot "DragSource"
 $dragDestinationRoot = Join-Path $testRoot "DragDestination"
 $copySource = Join-Path $sourceRoot "copy-source.txt"
 $copyDestination = Join-Path $destinationRoot "copy-source.txt"
+$multiCopySourceRoot = Join-Path $testRoot "MultiCopySource"
+$multiCopyDestinationRoot = Join-Path $testRoot "MultiCopyDestination"
+$multiCopySourceA = Join-Path $multiCopySourceRoot "multi-copy-a.txt"
+$multiCopySourceB = Join-Path $multiCopySourceRoot "multi-copy-b.txt"
+$multiCopyDestinationA = Join-Path $multiCopyDestinationRoot "multi-copy-a.txt"
+$multiCopyDestinationB = Join-Path $multiCopyDestinationRoot "multi-copy-b.txt"
 $approveCopySource = Join-Path $sourceRoot "approve-copy-source.txt"
 $approveCopyDestination = Join-Path $destinationRoot "approve-copy-source.txt"
 $overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
@@ -1952,7 +2021,7 @@ function Write-LiveLog {
 }
 
 try {
-    $directories = @($sourceRoot, $destinationRoot, $contextDestinationRoot, $dragSourceRoot, $dragDestinationRoot)
+    $directories = @($sourceRoot, $destinationRoot, $contextDestinationRoot, $dragSourceRoot, $dragDestinationRoot, $multiCopySourceRoot, $multiCopyDestinationRoot)
     if (-not [string]::IsNullOrWhiteSpace($appDataRoot)) {
         $directories += $appDataRoot
     }
@@ -1960,6 +2029,8 @@ try {
     New-Item -ItemType Directory -Path $directories | Out-Null
     Write-LiveLog "Preparing live owned-input test under $testRoot"
     Set-Content -LiteralPath $copySource -Value "Safe File Undo live owned input copy validation"
+    Set-Content -LiteralPath $multiCopySourceA -Value "Safe File Undo live owned input multi copy validation A"
+    Set-Content -LiteralPath $multiCopySourceB -Value "Safe File Undo live owned input multi copy validation B"
     Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "Safe File Undo live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
@@ -2016,6 +2087,37 @@ try {
         -ExpectedItem (Split-Path -Leaf $copyDestination) `
         -ForbiddenFullPath $copyDestination `
         -ScreenshotName "ctrl-z-dialog-copy.png"
+
+    Write-LiveLog "Proving Explorer multi-file Ctrl+C then Ctrl+V copy ownership."
+    Invoke-ExplorerKeyboardCopyAllInFolderAndVerify -Folder $multiCopySourceRoot -ExpectedClipboardPaths @($multiCopySourceA, $multiCopySourceB)
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $multiCopyDestinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer multi-file Ctrl+V copy"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (-not (Test-Path -LiteralPath $multiCopyDestinationA) -or -not (Test-Path -LiteralPath $multiCopyDestinationB))) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $multiCopyDestinationA) -or -not (Test-Path -LiteralPath $multiCopyDestinationB)) {
+        throw "Safe File Undo-owned Explorer multi-file Ctrl+V did not create copied files: $multiCopyDestinationA, $multiCopyDestinationB"
+    }
+
+    Assert-CtrlZRejectProof `
+        -Context "real Explorer multi-file Ctrl+C/Ctrl+V copy" `
+        -FocusFolder $multiCopyDestinationRoot `
+        -ExpectedExistingPath $multiCopyDestinationA `
+        -ExpectedTitle "Undo copy?" `
+        -ExpectedAction "Remove copied items" `
+        -ExpectedItem "2 items" `
+        -ForbiddenFullPath $multiCopyDestinationA `
+        -ScreenshotName "ctrl-z-dialog-multi-copy.png"
+
+    if (-not (Test-Path -LiteralPath $multiCopyDestinationA) -or -not (Test-Path -LiteralPath $multiCopyDestinationB)) {
+        throw "Safe File Undo multi-file Ctrl+Z Reject removed one or more copied files."
+    }
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership for Approve."
     Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $approveCopySource -CommandName "Copy"
@@ -2412,7 +2514,7 @@ finally {
             if (Test-Path -LiteralPath $ctrlZTracePath) {
                 Copy-Item -LiteralPath $ctrlZTracePath -Destination (Join-Path $externalLogRoot "ctrlz-trace.log") -Force -ErrorAction SilentlyContinue
             }
-            foreach ($ctrlZScreenshot in Get-ChildItem -LiteralPath $testRoot -Filter "ctrl-z-dialog*.png" -File -ErrorAction SilentlyContinue) {
+            foreach ($ctrlZScreenshot in Get-ChildItem -LiteralPath $testRoot -Filter "*ctrl*z-dialog*.png" -File -ErrorAction SilentlyContinue) {
                 Copy-Item -LiteralPath $ctrlZScreenshot.FullName -Destination (Join-Path $externalLogRoot $ctrlZScreenshot.Name) -Force -ErrorAction SilentlyContinue
             }
             if ($passed) {

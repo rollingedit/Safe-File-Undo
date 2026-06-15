@@ -106,11 +106,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
-        _dispatcher.BeginInvoke(async () =>
-        {
-            await Task.Delay(100).ConfigureAwait(true);
-            TryRecordObservedClipboardOperation(args.FullPath);
-        });
+        BeginDelayedRecord(() => TryRecordObservedClipboardOperation(args.FullPath), 100, "created");
     }
 
     private void OnChanged(object sender, FileSystemEventArgs args)
@@ -120,11 +116,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
-        _dispatcher.BeginInvoke(async () =>
-        {
-            await Task.Delay(175).ConfigureAwait(true);
-            TryRecordObservedReplace(args.FullPath);
-        });
+        BeginDelayedRecord(() => TryRecordObservedReplace(args.FullPath), 175, "changed");
     }
 
     private void OnRenamed(object sender, RenamedEventArgs args)
@@ -138,11 +130,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
-        _dispatcher.BeginInvoke(async () =>
-        {
-            await Task.Delay(100).ConfigureAwait(true);
-            TryRecordObservedRenameOrMove(args.OldFullPath, args.FullPath);
-        });
+        BeginDelayedRecord(() => TryRecordObservedRenameOrMove(args.OldFullPath, args.FullPath), 100, "renamed");
     }
 
     private void OnDeleted(object sender, FileSystemEventArgs args)
@@ -152,11 +140,26 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
-        _dispatcher.BeginInvoke(async () =>
+        BeginDelayedRecord(() => TryRecordObservedDelete(args.FullPath), 300, "deleted");
+    }
+
+    private void BeginDelayedRecord(Action record, int delayMilliseconds, string context)
+    {
+        _dispatcher.BeginInvoke(new Action(async () =>
         {
-            await Task.Delay(300).ConfigureAwait(true);
-            TryRecordObservedDelete(args.FullPath);
-        });
+            try
+            {
+                await Task.Delay(delayMilliseconds).ConfigureAwait(true);
+                if (!_disposed)
+                {
+                    record();
+                }
+            }
+            catch (Exception ex) when (IsRecoverableWatcherException(ex))
+            {
+                Trace($"native {context} delayed record skipped {ex.GetType().Name}: {ex.Message}");
+            }
+        }));
     }
 
     private void TryRecordObservedClipboardOperation(string destinationPath)
@@ -179,7 +182,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
             QueueClipboardBatch(source, destinationPath, _clipboardSnapshot);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed clipboard operation unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -213,7 +216,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             Guid transactionId = _workspace.RecordObservedReplaceFromPayload(snapshot.SourcePath, destinationPath, snapshot.PayloadPath);
             Trace($"native observed replace transaction={transactionId:D} source={snapshot.SourcePath} destination={destinationPath} payload={snapshot.PayloadPath}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed replace unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -246,7 +249,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 Trace($"native observed move transaction={transactionId:D} old={oldPath} new={newPath}");
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed rename/move unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -272,7 +275,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
             QueueDeleteBatch(deletedPath, payload);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed delete unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -295,7 +298,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             FlushPendingDeleteBatches(force: false);
             PruneRecordedDestinations();
         }
-        catch (Exception ex) when (ex is ExternalException or ThreadStateException or InvalidOperationException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex) || ex is ThreadStateException)
         {
             Trace($"native clipboard snapshot unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -354,7 +357,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             _preOverwriteSnapshots[destination] = new PreOverwriteSnapshot(source, payloadPath, DateTimeOffset.UtcNow);
             Trace($"native pre-overwrite snapshot source={source} destination={destination} payload={payloadPath}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native pre-overwrite snapshot unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -497,7 +500,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 ? $"native observed move batch transaction={transactionId:D} count={pairs.Count}"
                 : $"native observed copy batch transaction={transactionId:D} count={pairs.Count}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed clipboard batch unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -554,7 +557,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             Guid transactionId = _workspace.RecordObservedRenameBatch(pairs);
             Trace($"native observed rename batch transaction={transactionId:D} count={pairs.Count}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed rename batch unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -615,7 +618,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
             Trace($"native observed delete batch transaction={transactionId:D} count={deletes.Count}");
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException)
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed delete batch unavailable {ex.GetType().Name}: {ex.Message}");
         }
@@ -976,6 +979,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
         }
+    }
+
+    private static bool IsRecoverableWatcherException(Exception ex)
+    {
+        return ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException or ArgumentException or NotSupportedException;
     }
 
     private sealed record ClipboardSnapshot(string[] Paths, bool Move, DateTimeOffset CapturedAtUtc)

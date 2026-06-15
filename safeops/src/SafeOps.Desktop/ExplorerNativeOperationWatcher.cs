@@ -324,12 +324,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     {
         if (snapshot.Paths.Length == 0)
         {
-            return;
-        }
-
-        if (snapshot.Paths.Length > MaxOverwriteSnapshotPaths)
-        {
-            Trace($"native pre-overwrite snapshot skipped reason=multi-source count={snapshot.Paths.Length}");
+            _lastSnapshotKey = string.Empty;
             return;
         }
 
@@ -340,6 +335,12 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         _lastSnapshotKey = snapshotKey;
+        if (snapshot.Paths.Length > MaxOverwriteSnapshotPaths)
+        {
+            Trace($"native pre-overwrite snapshot skipped reason=multi-source count={snapshot.Paths.Length}");
+            return;
+        }
+
         DateTimeOffset deadline = DateTimeOffset.UtcNow + OverwriteSnapshotScanBudget;
         int candidatesSeen = 0;
         foreach (string source in snapshot.Paths)

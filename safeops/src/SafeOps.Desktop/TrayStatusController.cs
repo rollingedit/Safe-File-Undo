@@ -122,14 +122,15 @@ public sealed class TrayStatusController : IDisposable
 
     private void ShowOwnedUndo(OwnedUndoPreview preview)
     {
-        TraceCtrlZ("tray-show-owned-undo");
+        TraceCtrlZ($"tray-show-owned-undo transaction={preview.TransactionId:D} operation={preview.Operation} affected={preview.AffectedItems.Count} title={preview.Title}");
         System.Windows.Application.Current.Dispatcher.Invoke(() =>
         {
             TraceCtrlZ("tray-dispatch-start");
-            bool confirmed = CtrlZUndoDialog.Confirm(ExplorerCtrlZBridge.GetFocusedExplorerRootWindow(), preview);
+            bool confirmed = CtrlZUndoDialog.Confirm(ExplorerCtrlZBridge.GetFocusedExplorerRootWindow(), preview, TraceCtrlZ);
             TraceCtrlZ($"ctrl-z-dialog-result={confirmed}");
             if (confirmed)
             {
+                TraceCtrlZ($"ctrl-z-undo-start transaction={preview.TransactionId:D} operation={preview.Operation}");
                 BrokerResult result = _workspace.RunBroker(["--undo", preview.TransactionId.ToString("D")]);
                 if (result.ExitCode != 0)
                 {
@@ -137,6 +138,10 @@ public sealed class TrayStatusController : IDisposable
                     _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Z";
                     _notifyIcon.BalloonTipText = "Undo failed. No file changes were confirmed.";
                     _notifyIcon.ShowBalloonTip(4000);
+                }
+                else
+                {
+                    TraceCtrlZ($"ctrl-z-undo-completed transaction={preview.TransactionId:D}");
                 }
             }
 
@@ -149,22 +154,34 @@ public sealed class TrayStatusController : IDisposable
         TraceCtrlZ("tray-show-owned-redo");
         System.Windows.Application.Current.Dispatcher.Invoke(() =>
         {
-            TraceCtrlZ("tray-redo-dispatch-start");
-            bool confirmed = CtrlZUndoDialog.Confirm(ExplorerCtrlZBridge.GetFocusedExplorerRootWindow(), preview);
-            TraceCtrlZ($"ctrl-shift-z-dialog-result={confirmed}");
-            if (confirmed)
+            try
             {
-                BrokerResult result = _workspace.RunRedo(preview.TransactionId);
-                if (result.ExitCode != 0)
+                TraceCtrlZ("tray-redo-dispatch-start");
+                IntPtr owner = ExplorerCtrlZBridge.GetFocusedExplorerRootWindow();
+                TraceCtrlZ($"ctrl-shift-z-dialog-before owner={owner} transaction={preview.TransactionId:D}");
+                bool confirmed = CtrlZUndoDialog.Confirm(owner, preview, TraceCtrlZ);
+                TraceCtrlZ($"ctrl-shift-z-dialog-result={confirmed}");
+                if (confirmed)
                 {
-                    TraceCtrlZ("ctrl-shift-z-redo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
-                    _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Shift+Z";
-                    _notifyIcon.BalloonTipText = "Redo failed. No file changes were confirmed.";
-                    _notifyIcon.ShowBalloonTip(4000);
+                    BrokerResult result = _workspace.RunRedo(preview.TransactionId);
+                    if (result.ExitCode != 0)
+                    {
+                        TraceCtrlZ("ctrl-shift-z-redo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
+                        _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Shift+Z";
+                        _notifyIcon.BalloonTipText = "Redo failed. No file changes were confirmed.";
+                        _notifyIcon.ShowBalloonTip(4000);
+                    }
                 }
-            }
 
-            TraceCtrlZ("tray-redo-dispatch-end");
+                TraceCtrlZ("tray-redo-dispatch-end");
+            }
+            catch (Exception ex)
+            {
+                TraceCtrlZ($"ctrl-shift-z-redo-dialog-failed {ex.GetType().Name}: {ex.Message}");
+                _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Shift+Z";
+                _notifyIcon.BalloonTipText = "Redo prompt failed. No file changes were confirmed.";
+                _notifyIcon.ShowBalloonTip(4000);
+            }
         });
     }
 

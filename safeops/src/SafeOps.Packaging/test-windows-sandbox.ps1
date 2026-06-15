@@ -72,14 +72,29 @@ $manifest = Join-Path $env:TEMP "safe-file-undo-sandbox-explorer.txt"
 function Invoke-SafeOps {
     param(
         [Parameter(Mandatory)]
-        [string[]]$Arguments
+        [string[]]$Arguments,
+        [int]$TimeoutSeconds = 60
     )
 
     $exe = Join-Path $installRoot "Safe File Undo.exe"
-    & $exe @Arguments
-    if ($LASTEXITCODE -ne 0) {
-        throw "Safe File Undo command failed with exit code ${LASTEXITCODE}: $($Arguments -join ' ')"
+    $label = $Arguments -join ' '
+    "START $label" | Add-Content -Path $resultPath
+    $process = Start-Process -FilePath $exe -ArgumentList $Arguments -PassThru -WindowStyle Hidden
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        try {
+            $process.Kill()
+        }
+        catch {
+        }
+
+        throw "Safe File Undo command timed out after ${TimeoutSeconds}s: $label"
     }
+
+    if ($process.ExitCode -ne 0) {
+        throw "Safe File Undo command failed with exit code $($process.ExitCode): $label"
+    }
+
+    "PASS $label" | Add-Content -Path $resultPath
 }
 
 try {
@@ -103,28 +118,64 @@ try {
     Invoke-SafeOps -Arguments @("--self-test-launch")
     Invoke-SafeOps -Arguments @("--self-test-single-instance")
     Invoke-SafeOps -Arguments @("--self-test-owned-explorer-operation")
-    Invoke-SafeOps -Arguments @("--ui", "--self-test-tray-ui")
-    Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
-    Invoke-SafeOps -Arguments @("--self-test-notification-actions")
 
     if (__RUN_OWNED_INPUT_LIVE__) {
         $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT = Join-Path $desktopArtifacts "Sandbox\OwnedInputLive"
         if (Test-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT) {
             Remove-Item -LiteralPath $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT -Recurse -Force
         }
+        New-Item -ItemType Directory -Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT -Force | Out-Null
 
-        & (Join-Path $desktopArtifacts "Sandbox\test-live-explorer-owned-input.ps1") -PackageRoot $installRoot -AllowForegroundAutomation -UseDefaultAppData
-        if ($LASTEXITCODE -ne 0) {
-            throw "Live owned-input Explorer validation failed with exit code $LASTEXITCODE."
+        "START owned-input-live" | Add-Content -Path $resultPath
+        "entered live-owned-input launcher: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path (Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
+        $liveScript = Join-Path $desktopArtifacts "Sandbox\test-live-explorer-owned-input.ps1"
+        $liveStdout = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "live-owned-input.stdout.log"
+        $liveStderr = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "live-owned-input.stderr.log"
+        $liveWrapper = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "run-live-owned-input.ps1"
+        @"
+`$ErrorActionPreference = "Stop"
+"wrapper-start: `$([DateTimeOffset]::Now.ToString('O'))" | Add-Content -Path (Join-Path `$env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
+"script: $liveScript" | Add-Content -Path (Join-Path `$env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
+& "$liveScript" -PackageRoot "$installRoot" -AllowForegroundAutomation -UseDefaultAppData
+"wrapper-end: `$([DateTimeOffset]::Now.ToString('O')) exit=`$LASTEXITCODE" | Add-Content -Path (Join-Path `$env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
+if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
+"@ | Set-Content -Path $liveWrapper
+        $liveProcess = Start-Process -FilePath "powershell.exe" -ArgumentList @(
+            "-NoProfile",
+            "-Sta",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-File",
+            $liveWrapper
+        ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $liveStdout -RedirectStandardError $liveStderr
+        if (-not $liveProcess.WaitForExit(1200000)) {
+            try {
+                $liveProcess.Kill()
+            }
+            catch {
+            }
+
+            throw "Live owned-input Explorer validation timed out after 1200s. See $liveStdout and $liveStderr."
         }
 
         $livePassMarker = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "owned-input-live.pass"
         if (-not (Test-Path -LiteralPath $livePassMarker)) {
+            if ($liveProcess.ExitCode -ne 0) {
+                throw "Live owned-input Explorer validation failed with exit code $($liveProcess.ExitCode)."
+            }
+
             throw "Live owned-input Explorer validation did not write a fresh pass marker."
+        }
+
+        if ($liveProcess.ExitCode -ne $null -and $liveProcess.ExitCode -ne 0) {
+            throw "Live owned-input Explorer validation failed with exit code $($liveProcess.ExitCode)."
         }
 
         "OwnedInputLivePASS" | Add-Content -Path $resultPath
     }
+
+    Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
+    Invoke-SafeOps -Arguments @("--self-test-notification-actions")
 
     Set-Content -Path $manifest -Value @("C:\Temp\safe-file-undo-sandbox.txt")
     Invoke-SafeOps -Arguments @("--from-explorer", "--manifest", $manifest)

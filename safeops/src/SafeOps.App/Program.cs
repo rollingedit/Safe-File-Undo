@@ -2110,7 +2110,7 @@ static TransactionRecord RunMoveUndo(
     SqliteTransactionItemRepository items)
 {
     IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
-    if (storedItems.Count > 1)
+    if (CanRunObservedBatchUndo(transaction, storedItems))
     {
         return RunMoveBatchUndo(transaction, transactions, steps, storedItems);
     }
@@ -2127,7 +2127,7 @@ static TransactionRecord RunRenameUndo(
     SqliteTransactionItemRepository items)
 {
     IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
-    if (storedItems.Count > 1)
+    if (CanRunObservedBatchUndo(transaction, storedItems))
     {
         return RunMoveBatchUndo(transaction, transactions, steps, storedItems);
     }
@@ -2146,7 +2146,7 @@ static TransactionRecord RunCopyUndo(
     SqliteTransactionItemRepository items)
 {
     IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
-    if (storedItems.Count > 1)
+    if (CanRunObservedBatchUndo(transaction, storedItems))
     {
         return RunCopyBatchUndo(transaction, transactions, steps, payloads, storedItems);
     }
@@ -2159,6 +2159,26 @@ static TransactionRecord RunCopyUndo(
         payloads,
         items);
     return runner.Undo(plan);
+}
+
+static bool CanRunObservedBatchUndo(TransactionRecord transaction, IReadOnlyList<TransactionItemRecord> items)
+{
+    if (items.Count == 0)
+    {
+        return false;
+    }
+
+    if (items.Count > 1)
+    {
+        return true;
+    }
+
+    TransactionItemRecord item = items[0];
+    return transaction.Status == TransactionStatus.Completed &&
+        transaction.UndoStatus == UndoStatus.Available &&
+        string.Equals(item.Status, "Completed", StringComparison.Ordinal) &&
+        !item.DestinationExistedBefore &&
+        string.IsNullOrWhiteSpace(item.PayloadPath);
 }
 
 static TransactionRecord RunMoveBatchUndo(
@@ -2193,6 +2213,7 @@ static TransactionRecord RunMoveBatchUndo(
         steps.UpdateStatus(stepId, "Started");
         try
         {
+            EnsureCurrentItemMatchesRecordedSnapshot(item);
             MovePathForBatchUndo(item.CurrentPath!, item.OriginalPath!);
             steps.UpdateStatus(stepId, "Completed");
         }
@@ -2304,6 +2325,7 @@ static TransactionRecord RunCopyBatchUndo(
         steps.UpdateStatus(stepId, "Started");
         try
         {
+            EnsureCurrentItemMatchesRecordedSnapshot(item);
             DeletePathForBatchUndo(item.CurrentPath!);
             steps.UpdateStatus(stepId, "Completed");
         }
@@ -2464,6 +2486,36 @@ static void DeletePathForBatchUndo(string path)
     }
 
     File.Delete(path);
+}
+
+static void EnsureCurrentItemMatchesRecordedSnapshot(TransactionItemRecord item)
+{
+    if (string.IsNullOrWhiteSpace(item.CurrentPath))
+    {
+        throw new InvalidOperationException("Observed undo item is missing its current path.");
+    }
+
+    bool isDirectory = string.Equals(item.ItemKind, "Directory", StringComparison.OrdinalIgnoreCase);
+    if (isDirectory)
+    {
+        if (!Directory.Exists(item.CurrentPath))
+        {
+            throw new DirectoryNotFoundException($"Observed undo directory is missing: {item.CurrentPath}");
+        }
+
+        return;
+    }
+
+    if (item.SizeAfter is null || item.ModifiedUtcAfter is null)
+    {
+        throw new InvalidOperationException("Observed undo item is missing its exact file snapshot.");
+    }
+
+    var snapshot = new FileSnapshot(item.SizeAfter.Value, item.ModifiedUtcAfter.Value.UtcDateTime);
+    if (!snapshot.Matches(item.CurrentPath))
+    {
+        throw new IOException($"Observed undo blocked because the file changed after tracking: {item.CurrentPath}");
+    }
 }
 
 static void EnsureUndoAvailableForBatch(TransactionRecord transaction, IReadOnlyList<PayloadRecord>? payloads = null)
@@ -3191,6 +3243,12 @@ static int RunCliOperation(Func<TransactionRecord> operation, TextWriter output,
     catch (Exception ex) when (ex is ArgumentException or IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
     {
         error.WriteLine($"Safe File Undo operation failed: {ex.Message}");
+        return 1;
+    }
+    catch (Exception ex) when (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SAFEOPS_CTRLZ_TRACE")))
+    {
+        error.WriteLine($"Safe File Undo operation failed: {ex.GetType().FullName}: {ex.Message}");
+        error.WriteLine(ex.StackTrace);
         return 1;
     }
 }

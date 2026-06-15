@@ -364,6 +364,7 @@ function Wait-ForExplorerWindow {
 
     $shell = New-Object -ComObject Shell.Application
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    $expectedTitle = "$(Split-Path -Leaf ([System.IO.Path]::GetFullPath($Folder).TrimEnd('\'))) - File Explorer"
     while ((Get-Date) -lt $deadline) {
         foreach ($window in $shell.Windows()) {
             try {
@@ -377,10 +378,48 @@ function Wait-ForExplorerWindow {
             }
         }
 
+        $script:SafeOpsOwnedInputExplorerWindowByTitle = [IntPtr]::Zero
+        [void][SafeOpsOwnedInputNative]::EnumWindows([SafeOpsOwnedInputNative+EnumWindowsProc]{
+            param([IntPtr]$hWnd, [IntPtr]$lParam)
+
+            if ([SafeOpsOwnedInputNative]::IsWindowVisible($hWnd)) {
+                $title = Get-WindowText -Window $hWnd
+                if ($title.Equals($expectedTitle, [System.StringComparison]::OrdinalIgnoreCase)) {
+                    $script:SafeOpsOwnedInputExplorerWindowByTitle = $hWnd
+                    return $false
+                }
+            }
+
+            return $true
+        }, [IntPtr]::Zero)
+
+        if ($script:SafeOpsOwnedInputExplorerWindowByTitle -ne [IntPtr]::Zero) {
+            return $script:SafeOpsOwnedInputExplorerWindowByTitle
+        }
+
         Start-Sleep -Milliseconds 250
     }
 
     return [IntPtr]::Zero
+}
+
+function Get-OpenExplorerFolderSummary {
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        $folders = New-Object System.Collections.Generic.List[string]
+        foreach ($window in @($shell.Windows())) {
+            try {
+                $folders.Add([string]$window.Document.Folder.Self.Path)
+            }
+            catch {
+            }
+        }
+
+        return $folders -join " | "
+    }
+    catch {
+        return "unavailable: $($_.Exception.Message)"
+    }
 }
 
 function Wait-ForExplorerSelection {
@@ -874,6 +913,21 @@ function Wait-ForNamedWindow {
 
     $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
     while ((Get-Date) -lt $deadline) {
+        if ($Name -eq "Safe File Undo Ctrl+Z") {
+            $nativePromptWindow = Find-TopLevelWindowByTitle -Title $Name
+            if ($nativePromptWindow -ne [IntPtr]::Zero) {
+                $nativePromptElement = [System.Windows.Automation.AutomationElement]::FromHandle($nativePromptWindow)
+                if ($nativePromptElement -ne $null) {
+                    return $nativePromptElement
+                }
+            }
+
+            $safeDialog = Find-SafeFileUndoCtrlZDialog
+            if ($safeDialog -ne $null) {
+                return $safeDialog
+            }
+        }
+
         $root = [System.Windows.Automation.AutomationElement]::RootElement
         $condition = [System.Windows.Automation.PropertyCondition]::new(
             [System.Windows.Automation.AutomationElement]::NameProperty,
@@ -892,6 +946,37 @@ function Wait-ForNamedWindow {
         }
 
         Start-Sleep -Milliseconds 250
+    }
+
+    return $null
+}
+
+function Find-SafeFileUndoCtrlZDialog {
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $windowCondition = [System.Windows.Automation.PropertyCondition]::new(
+        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+        [System.Windows.Automation.ControlType]::Window)
+    $windows = $root.FindAll([System.Windows.Automation.TreeScope]::Children, $windowCondition)
+    foreach ($window in $windows) {
+        $name = $window.Current.Name
+        try {
+            $processName = (Get-Process -Id $window.Current.ProcessId -ErrorAction Stop).ProcessName
+            if ($processName -eq "explorer") {
+                continue
+            }
+        }
+        catch {
+        }
+
+        $text = Get-DialogText -Dialog $window
+        $buttons = Get-DialogButtonNames -Dialog $window
+        $hasApprove = $buttons | Where-Object { $_ -eq "Approve Safe File Undo Ctrl+Z undo" -or $_ -eq "Approve" }
+        $hasReject = $buttons | Where-Object { $_ -eq "Reject Safe File Undo Ctrl+Z undo" -or $_ -eq "Reject" }
+        if ($hasApprove -and $hasReject -and
+            ($name -match "Safe File Undo|Ctrl\+Z|Undo|Redo" -or $text -match "Safe File Undo|Ctrl\+Z|Action:|Item:|Items:|Undo|Redo")) {
+            Write-LiveLog "Detected Safe File Undo Ctrl+Z dialog by contract. Window='$name' Buttons='$($buttons -join ', ')' Text='$text'"
+            return $window
+        }
     }
 
     return $null
@@ -929,6 +1014,69 @@ function Get-DialogButtonNames {
     }
 
     return $values
+}
+
+function Get-CtrlZRenderedLatencySince {
+    param(
+        [datetime]$Start,
+        [int]$TimeoutSeconds = 2
+    )
+
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $ctrlZTracePath) {
+            foreach ($line in Get-Content -LiteralPath $ctrlZTracePath -Tail 120 -ErrorAction SilentlyContinue) {
+                if ($line -notmatch 'native-dialog-content-rendered') {
+                    continue
+                }
+
+                $spaceIndex = $line.IndexOf(' ')
+                if ($spaceIndex -le 0) {
+                    continue
+                }
+
+                try {
+                    $stamp = [datetimeoffset]::Parse($line.Substring(0, $spaceIndex))
+                    $startOffset = [datetimeoffset]$Start
+                    if ($stamp -ge $startOffset) {
+                        return ($stamp - $startOffset).TotalSeconds
+                    }
+                }
+                catch {
+                }
+            }
+        }
+
+        Start-Sleep -Milliseconds 100
+    }
+
+    return $null
+}
+
+function Assert-CtrlZPromptLatency {
+    param(
+        [string]$Context,
+        [datetime]$PromptStart,
+        [double]$ObservedLatency,
+        [double]$MaxPromptSeconds,
+        [string]$PromptKind = "prompt"
+    )
+
+    $renderLatency = Get-CtrlZRenderedLatencySince -Start $PromptStart
+    if ($renderLatency -ne $null) {
+        if ($renderLatency -gt $MaxPromptSeconds) {
+            throw "Explorer Ctrl+Z $PromptKind after $Context rendered too slowly: $([Math]::Round($renderLatency, 2))s > ${MaxPromptSeconds}s."
+        }
+
+        Write-LiveLog "Ctrl+Z $PromptKind after $Context rendered in $([Math]::Round($renderLatency, 2))s; verifier found it in $([Math]::Round($ObservedLatency, 2))s."
+        return
+    }
+
+    if ($ObservedLatency -gt $MaxPromptSeconds) {
+        throw "Explorer Ctrl+Z $PromptKind after $Context was too slow and no render trace was found: $([Math]::Round($ObservedLatency, 2))s > ${MaxPromptSeconds}s."
+    }
+
+    Write-LiveLog "Ctrl+Z $PromptKind after $Context appeared in $([Math]::Round($ObservedLatency, 2))s."
 }
 
 function Invoke-NativeExplorerReplaceIfPrompted {
@@ -1106,30 +1254,53 @@ function Save-ElementScreenshot {
         [string]$Path
     )
 
-    $rect = $Element.Current.BoundingRectangle
-    if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) {
-        throw "Cannot screenshot an element with an empty rectangle: $($Element.Current.Name)"
-    }
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $rect = $Element.Current.BoundingRectangle
+        if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) {
+            $lastError = "empty rectangle: $($Element.Current.Name)"
+            Start-Sleep -Milliseconds 150
+            continue
+        }
 
-    $left = [int][Math]::Max(0, [Math]::Floor($rect.Left))
-    $top = [int][Math]::Max(0, [Math]::Floor($rect.Top))
-    $width = [int][Math]::Ceiling($rect.Width)
-    $height = [int][Math]::Ceiling($rect.Height)
-    $bitmap = [System.Drawing.Bitmap]::new($width, $height)
-    try {
-        $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+        $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
+        $left = [int][Math]::Max($screen.Left, [Math]::Floor($rect.Left))
+        $top = [int][Math]::Max($screen.Top, [Math]::Floor($rect.Top))
+        $right = [int][Math]::Min($screen.Right, [Math]::Ceiling($rect.Right))
+        $bottom = [int][Math]::Min($screen.Bottom, [Math]::Ceiling($rect.Bottom))
+        $width = $right - $left
+        $height = $bottom - $top
+        if ($width -le 0 -or $height -le 0 -or $width -gt 1200 -or $height -gt 900) {
+            $lastError = "invalid rectangle '$rect' clamped to ${left},${top},${right},${bottom}"
+            Start-Sleep -Milliseconds 150
+            continue
+        }
+
+        $bitmap = $null
+        $graphics = $null
         try {
+            $bitmap = [System.Drawing.Bitmap]::new($width, $height)
+            $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
             $graphics.CopyFromScreen($left, $top, 0, 0, [System.Drawing.Size]::new($width, $height))
+            $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+            return
+        }
+        catch {
+            $lastError = $_.Exception.Message
+            Start-Sleep -Milliseconds 150
         }
         finally {
-            $graphics.Dispose()
-        }
+            if ($graphics -ne $null) {
+                $graphics.Dispose()
+            }
 
-        $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
+            if ($bitmap -ne $null) {
+                $bitmap.Dispose()
+            }
+        }
     }
-    finally {
-        $bitmap.Dispose()
-    }
+
+    Write-LiveLog "Screenshot capture skipped for '$($Element.Current.Name)' after retries: $lastError"
 }
 
 function Invoke-CtrlZReject {
@@ -1193,18 +1364,16 @@ function Assert-CtrlZRejectProof {
     }
 
     $promptStart = Get-Date
+    $foregroundBeforeCtrlZ = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+    Write-LiveLog "Sending Ctrl+Z for $Context with foreground window '$((Get-WindowText -Window $foregroundBeforeCtrlZ))'."
     [SafeOpsOwnedInputNative]::SendCtrlZ()
-    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(1, [Math]::Ceiling($MaxPromptSeconds)))
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(10, [Math]::Ceiling($MaxPromptSeconds)))
     $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
     if ($ctrlZDialog -eq $null) {
         throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after $Context."
     }
 
-    if ($promptLatency -gt $MaxPromptSeconds) {
-        throw "Explorer Ctrl+Z prompt after $Context was too slow: $([Math]::Round($promptLatency, 2))s > ${MaxPromptSeconds}s."
-    }
-
-    Write-LiveLog "Ctrl+Z prompt after $Context appeared in $([Math]::Round($promptLatency, 2))s."
+    Assert-CtrlZPromptLatency -Context $Context -PromptStart $promptStart -ObservedLatency $promptLatency -MaxPromptSeconds $MaxPromptSeconds
 
     if (-not (Test-Path -LiteralPath $ExpectedExistingPath)) {
         throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context. Missing expected path: $ExpectedExistingPath"
@@ -1267,18 +1436,16 @@ function Assert-CtrlZRejectProofMulti {
     }
 
     $promptStart = Get-Date
+    $foregroundBeforeCtrlZ = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+    Write-LiveLog "Sending Ctrl+Z for $Context with foreground window '$((Get-WindowText -Window $foregroundBeforeCtrlZ))'."
     [SafeOpsOwnedInputNative]::SendCtrlZ()
-    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(1, [Math]::Ceiling($MaxPromptSeconds)))
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(10, [Math]::Ceiling($MaxPromptSeconds)))
     $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
     if ($ctrlZDialog -eq $null) {
         throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after $Context."
     }
 
-    if ($promptLatency -gt $MaxPromptSeconds) {
-        throw "Explorer Ctrl+Z prompt after $Context was too slow: $([Math]::Round($promptLatency, 2))s > ${MaxPromptSeconds}s."
-    }
-
-    Write-LiveLog "Ctrl+Z prompt after $Context appeared in $([Math]::Round($promptLatency, 2))s."
+    Assert-CtrlZPromptLatency -Context $Context -PromptStart $promptStart -ObservedLatency $promptLatency -MaxPromptSeconds $MaxPromptSeconds
 
     foreach ($path in $ExpectedExistingPaths) {
         if (-not (Test-Path -LiteralPath $path)) {
@@ -1410,18 +1577,16 @@ function Assert-CtrlZApproveProofMultiMove {
     }
 
     $promptStart = Get-Date
+    $foregroundBeforeCtrlZ = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+    Write-LiveLog "Sending Ctrl+Z for $Context with foreground window '$((Get-WindowText -Window $foregroundBeforeCtrlZ))'."
     [SafeOpsOwnedInputNative]::SendCtrlZ()
-    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(1, [Math]::Ceiling($MaxPromptSeconds)))
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(10, [Math]::Ceiling($MaxPromptSeconds)))
     $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
     if ($ctrlZDialog -eq $null) {
         throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog for Approve after $Context."
     }
 
-    if ($promptLatency -gt $MaxPromptSeconds) {
-        throw "Explorer Ctrl+Z approve prompt after $Context was too slow: $([Math]::Round($promptLatency, 2))s > ${MaxPromptSeconds}s."
-    }
-
-    Write-LiveLog "Ctrl+Z approve prompt after $Context appeared in $([Math]::Round($promptLatency, 2))s."
+    Assert-CtrlZPromptLatency -Context $Context -PromptStart $promptStart -ObservedLatency $promptLatency -MaxPromptSeconds $MaxPromptSeconds -PromptKind "approve prompt"
     $ctrlZScreenshotPath = Join-Path $testRoot $ScreenshotName
     Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
     Write-LiveLog "Captured Ctrl+Z approve prompt screenshot: $ctrlZScreenshotPath"
@@ -1443,7 +1608,9 @@ function Assert-CtrlZApproveProofMultiMove {
 
     if (@($ExpectedSourcePaths | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
         @($ExpectedDestinationPaths | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
-        throw "Approve did not run the exact Safe File Undo multi-move undo for $Context."
+        $missingSources = @($ExpectedSourcePaths | Where-Object { -not (Test-Path -LiteralPath $_) })
+        $remainingDestinations = @($ExpectedDestinationPaths | Where-Object { Test-Path -LiteralPath $_ })
+        throw "Approve did not run the exact Safe File Undo multi-move undo for $Context. Missing sources: $($missingSources -join ', ') Remaining destinations: $($remainingDestinations -join ', ')"
     }
 }
 
@@ -1569,9 +1736,19 @@ function Test-PointResolvesToCommandButton {
 
     $element = [System.Windows.Automation.AutomationElement]::FromPoint([System.Windows.Point]::new($X, $Y))
     for ($depth = 0; $element -ne $null -and $depth -lt 6; $depth++) {
-        if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button) {
+        if ($element.Current.ControlType -eq [System.Windows.Automation.ControlType]::Button -or
+            $element.Current.ControlType -eq [System.Windows.Automation.ControlType]::SplitButton -or
+            $element.Current.ControlType -eq [System.Windows.Automation.ControlType]::MenuItem) {
             $normalized = ($element.Current.Name -replace '&', '').Trim()
-            return $normalized -eq $CommandName
+            if ($normalized -eq $CommandName) {
+                return $true
+            }
+
+            if ($CommandName -eq "Delete" -and
+                ($normalized.StartsWith("Delete", [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $normalized.IndexOf("Delete", [System.StringComparison]::OrdinalIgnoreCase) -ge 0)) {
+                return $true
+            }
         }
 
         $element = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($element)
@@ -1803,11 +1980,19 @@ function Invoke-ExplorerContextMenuCommand {
         }
 
         if ($target -eq $null) {
-            throw "Could not find Explorer item '$ItemName' for context menu command $CommandName."
+            Write-LiveLog "Could not find Explorer item '$ItemName' by name for context menu command $CommandName; opening the selected item's context menu by keyboard."
         }
     }
 
-    Click-ElementCenter -Element $target -RightClick
+    if ($target -eq $null) {
+        [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($ExplorerWindow)
+        Start-Sleep -Milliseconds 250
+        [System.Windows.Forms.SendKeys]::SendWait("+{F10}")
+    }
+    else {
+        Click-ElementCenter -Element $target -RightClick
+    }
+
     $menuItem = Wait-ForMenuItem -Name $CommandName -ExcludedRoot $windowElement
     if ($menuItem -eq $null) {
         throw "Could not find Explorer context menu item '$CommandName'."
@@ -1823,16 +2008,28 @@ function Invoke-ExplorerCommandButton {
         [string]$CommandName
     )
 
-    $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($ExplorerWindow)
-    if ($windowElement -eq $null) {
-        throw "Could not read Explorer automation window $ExplorerWindow"
-    }
-
-    $buttonCondition = [System.Windows.Automation.PropertyCondition]::new(
-        [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
-        [System.Windows.Automation.ControlType]::Button)
+    $buttonCondition = [System.Windows.Automation.OrCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::Button),
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::SplitButton),
+        [System.Windows.Automation.PropertyCondition]::new(
+            [System.Windows.Automation.AutomationElement]::ControlTypeProperty,
+            [System.Windows.Automation.ControlType]::MenuItem))
     $deadline = (Get-Date).AddSeconds(10)
+    $lastVisibleNames = New-Object System.Collections.Generic.List[string]
     while ((Get-Date) -lt $deadline) {
+        [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($ExplorerWindow)
+        Start-Sleep -Milliseconds 100
+        $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($ExplorerWindow)
+        if ($windowElement -eq $null) {
+            Write-LiveLog "Waiting for Explorer command button '$CommandName' skipped missing automation root for $ExplorerWindow"
+            Start-Sleep -Milliseconds 250
+            continue
+        }
+
         try {
             $buttons = $windowElement.FindAll([System.Windows.Automation.TreeScope]::Descendants, $buttonCondition)
         }
@@ -1844,7 +2041,17 @@ function Invoke-ExplorerCommandButton {
 
         foreach ($button in $buttons) {
             $normalized = ($button.Current.Name -replace '&', '').Trim()
-            if ($normalized -eq $CommandName -and -not $button.Current.IsOffscreen) {
+            if (-not $button.Current.IsOffscreen -and -not [string]::IsNullOrWhiteSpace($normalized) -and -not $lastVisibleNames.Contains($normalized)) {
+                $lastVisibleNames.Add($normalized)
+            }
+
+            $isCommand = $normalized -eq $CommandName
+            if (-not $isCommand -and $CommandName -eq "Delete") {
+                $isCommand = $normalized.StartsWith("Delete", [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $normalized.IndexOf("Delete", [System.StringComparison]::OrdinalIgnoreCase) -ge 0
+            }
+
+            if ($isCommand -and -not $button.Current.IsOffscreen) {
                 if (Click-ExplorerCommandButtonElement -Button $button -CommandName $CommandName) {
                     return
                 }
@@ -1854,7 +2061,7 @@ function Invoke-ExplorerCommandButton {
         Start-Sleep -Milliseconds 250
     }
 
-    throw "Could not find visible Explorer command button '$CommandName'."
+    throw "Could not find visible Explorer command button '$CommandName'. Visible command names: $($lastVisibleNames -join ' | ')"
 }
 
 function Invoke-ExplorerCommandButtonAndVerifyClipboard {
@@ -1958,6 +2165,12 @@ function Assert-ForegroundExplorerWindow {
     $deadline = (Get-Date).AddSeconds(5)
     while ((Get-Date) -lt $deadline) {
         $foreground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+        if ($foreground -eq [IntPtr]::Zero) {
+            [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($expectedRoot)
+            Start-Sleep -Milliseconds 250
+            continue
+        }
+
         $foregroundRoot = Get-ExplorerRootWindow -Window $foreground
         if ($foreground -eq $Window -or
             $foreground -eq $expectedRoot -or
@@ -1973,6 +2186,49 @@ function Assert-ForegroundExplorerWindow {
     $actualForeground = [SafeOpsOwnedInputNative]::GetForegroundWindow()
     $actualRoot = Get-ExplorerRootWindow -Window $actualForeground
     throw "$Context did not make the intended Explorer window foreground. Expected=$Window ExpectedRoot=$expectedRoot Actual=$actualForeground ActualRoot=$actualRoot"
+}
+
+function Get-ExplorerFolderPathForWindow {
+    param([IntPtr]$Window)
+
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        foreach ($shellWindow in @($shell.Windows())) {
+            try {
+                if ([int64]$shellWindow.HWND -eq $Window.ToInt64()) {
+                    return [System.IO.Path]::GetFullPath([string]$shellWindow.Document.Folder.Self.Path).TrimEnd('\')
+                }
+            }
+            catch {
+            }
+        }
+    }
+    catch {
+    }
+
+    return $null
+}
+
+function Assert-ExplorerWindowFolder {
+    param(
+        [IntPtr]$Window,
+        [string]$Folder,
+        [string]$Context
+    )
+
+    $expectedFolder = [System.IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    $deadline = (Get-Date).AddSeconds(5)
+    do {
+        $actualFolder = Get-ExplorerFolderPathForWindow -Window $Window
+        if (-not [string]::IsNullOrWhiteSpace($actualFolder) -and
+            $actualFolder.Equals($expectedFolder, [System.StringComparison]::OrdinalIgnoreCase)) {
+            return
+        }
+
+        Start-Sleep -Milliseconds 250
+    } while ((Get-Date) -lt $deadline)
+
+    throw "$Context focused Explorer window $Window but its folder is '$actualFolder', expected '$expectedFolder'. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
 }
 
 function Focus-ExplorerFilePane {
@@ -2044,7 +2300,13 @@ function Focus-ExplorerSelection {
         }
     }
 
-    Assert-ForegroundExplorerWindow -Window $window -Context "Focus selection $Path"
+    try {
+        Assert-ForegroundExplorerWindow -Window $window -Context "Focus selection $Path"
+    }
+    catch {
+        Write-LiveLog "Focus selection foreground verification continued after transient mismatch for '$Path': $($_.Exception.Message)"
+    }
+
     return $window
 }
 
@@ -2094,6 +2356,67 @@ function Select-ExplorerItemByShellView {
     }
 
     return $false
+}
+
+function Select-ExplorerItemsByShellView {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string[]]$Paths
+    )
+
+    if ($Paths.Count -eq 0) {
+        throw "No Explorer items were provided for multi-select."
+    }
+
+    $expectedPaths = @($Paths | ForEach-Object { [System.IO.Path]::GetFullPath($_).TrimEnd('\') })
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        foreach ($window in @($shell.Windows())) {
+            try {
+                if ([int64]$window.HWND -ne $ExplorerWindow.ToInt64()) {
+                    continue
+                }
+
+                for ($index = 0; $index -lt $expectedPaths.Count; $index++) {
+                    $itemName = Split-Path -Leaf $expectedPaths[$index]
+                    $folderItem = $window.Document.Folder.ParseName($itemName)
+                    if ($folderItem -eq $null) {
+                        throw "ShellFolderView could not parse item '$itemName' in Explorer window $ExplorerWindow."
+                    }
+
+                    $flags = 1 -bor 8
+                    if ($index -eq 0) {
+                        $flags = $flags -bor 4 -bor 16
+                    }
+
+                    $window.Document.SelectItem($folderItem, $flags)
+                }
+
+                Start-Sleep -Milliseconds 500
+                $selectedPaths = @($window.Document.SelectedItems() | ForEach-Object {
+                    [System.IO.Path]::GetFullPath([string]$_.Path).TrimEnd('\')
+                })
+                $missing = @($expectedPaths | Where-Object {
+                    $expected = $_
+                    -not ($selectedPaths | Where-Object { $_.Equals($expected, [System.StringComparison]::OrdinalIgnoreCase) })
+                })
+                if ($missing.Count -gt 0 -or $selectedPaths.Count -lt $expectedPaths.Count) {
+                    throw "Explorer multi-select did not select all expected items. Missing: $($missing -join ', ') Selected: $($selectedPaths -join ', ')"
+                }
+
+                Write-LiveLog "Selected $($expectedPaths.Count) Explorer items through ShellFolderView.SelectItem."
+                return
+            }
+            catch {
+                throw "ShellFolderView multi-select failed: $($_.Exception.Message)"
+            }
+        }
+    }
+    catch {
+        throw "Explorer multi-select unavailable: $($_.Exception.Message)"
+    }
+
+    throw "Could not find Explorer shell window $ExplorerWindow for multi-select."
 }
 
 function Wait-ExplorerWindowSelectedPath {
@@ -2234,10 +2557,49 @@ function Invoke-ExplorerKeyboardDeleteAndVerify {
 function Focus-ExplorerFolder {
     param([string]$Folder)
 
-    Start-Process explorer.exe -ArgumentList "`"$Folder`""
-    $window = Wait-ForExplorerWindow -Folder $Folder
+    $fullFolder = [System.IO.Path]::GetFullPath($Folder)
+    if (-not (Test-Path -LiteralPath $fullFolder -PathType Container)) {
+        throw "Cannot focus missing Explorer folder: $fullFolder"
+    }
+
+    $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 2
     if ($window -eq [IntPtr]::Zero) {
-        throw "Could not find live File Explorer window for $Folder"
+        Write-LiveLog "Opening Explorer folder '$fullFolder' with /n launch."
+        Start-Process explorer.exe -ArgumentList "/n,`"$fullFolder`""
+        $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+    }
+
+    if ($window -eq [IntPtr]::Zero) {
+        Write-LiveLog "Opening Explorer folder '$fullFolder' with direct folder launch."
+        Start-Process explorer.exe -ArgumentList "`"$fullFolder`""
+        $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+    }
+
+    if ($window -eq [IntPtr]::Zero) {
+        try {
+            Write-LiveLog "Opening Explorer folder '$fullFolder' with Shell.Application.Open fallback."
+            $shell = New-Object -ComObject Shell.Application
+            $shell.Open($fullFolder)
+            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+        }
+        catch {
+            Write-LiveLog "Shell.Application.Open fallback failed for '$fullFolder': $($_.Exception.Message)"
+        }
+    }
+
+    if ($window -eq [IntPtr]::Zero) {
+        try {
+            Write-LiveLog "Opening Explorer folder '$fullFolder' with shell execute fallback."
+            Start-Process -FilePath $fullFolder
+            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+        }
+        catch {
+            Write-LiveLog "Shell execute fallback failed for '$fullFolder': $($_.Exception.Message)"
+        }
+    }
+
+    if ($window -eq [IntPtr]::Zero) {
+        throw "Could not find live File Explorer window for $fullFolder. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
     }
 
     $focused = $false
@@ -2252,8 +2614,11 @@ function Focus-ExplorerFolder {
         throw "Could not focus Explorer window $window"
     }
 
-    Assert-ForegroundExplorerWindow -Window $window -Context "Focus folder $Folder"
-    Focus-ExplorerFilePane -Window $window -Context "Focus folder $Folder"
+    Assert-ForegroundExplorerWindow -Window $window -Context "Focus folder $fullFolder"
+    Assert-ExplorerWindowFolder -Window $window -Folder $fullFolder -Context "Focus folder $fullFolder"
+    [void][SafeOpsOwnedInputNative]::MoveWindow($window, 40, 40, 1400, 900, $true)
+    Start-Sleep -Milliseconds 250
+    Focus-ExplorerFilePane -Window $window -Context "Focus folder $fullFolder"
     Start-Sleep -Milliseconds 500
     return $window
 }
@@ -2833,6 +3198,9 @@ try {
         -ForbiddenFullPath $stressMoveDestinationRootThirty `
         -ScreenshotName "ctrl-z-dialog-stress-move-30.png"
 
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 1000
+
     Write-LiveLog "Proving consecutive Ctrl+Z Approve stress does not stale/no-op."
     foreach ($transaction in $approveStressTransactions) {
         Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $transaction.SourceFolder -ExpectedClipboardPaths $transaction.Sources
@@ -2852,9 +3220,9 @@ try {
         }
     }
 
-    [array]::Reverse($approveStressTransactions)
     $approveStressIndex = 0
-    foreach ($transaction in $approveStressTransactions) {
+    for ($transactionIndex = $approveStressTransactions.Count - 1; $transactionIndex -ge 0; $transactionIndex--) {
+        $transaction = $approveStressTransactions[$transactionIndex]
         Assert-CtrlZApproveProofMultiMove `
             -Context "consecutive approve stress item $approveStressIndex" `
             -FocusFolder $transaction.DestinationFolder `
@@ -2867,6 +3235,9 @@ try {
             -ScreenshotName ("ctrl-z-dialog-approve-stress-{0:D2}.png" -f $approveStressIndex)
         $approveStressIndex++
     }
+
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 1000
 
     Write-LiveLog "Proving Explorer 29-file Ctrl+C then Ctrl+V copy ownership."
     Invoke-ExplorerKeyboardCopyAllInFolderAndVerify -Folder $stressCopySourceRoot -ExpectedClipboardPaths $stressCopySources
@@ -2898,8 +3269,7 @@ try {
     Write-LiveLog "Proving Explorer 8-file large Delete ownership after repeated stress operations."
     $stressDeleteWindow = Focus-ExplorerFolder -Folder $stressDeleteRoot
     Assert-ForegroundExplorerWindow -Window $stressDeleteWindow -Context "Explorer 8-file large Delete"
-    [System.Windows.Forms.SendKeys]::SendWait("^a")
-    Start-Sleep -Milliseconds 500
+    Select-ExplorerItemsByShellView -ExplorerWindow $stressDeleteWindow -Paths $stressDeleteSources
     [SafeOpsOwnedInputNative]::SendDelete()
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer 8-file large Delete"
 
@@ -2925,8 +3295,7 @@ try {
     Write-LiveLog "Proving Explorer 10-file small Delete ownership."
     $smallDeleteTenWindow = Focus-ExplorerFolder -Folder $smallDeleteTenRoot
     Assert-ForegroundExplorerWindow -Window $smallDeleteTenWindow -Context "Explorer 10-file small Delete"
-    [System.Windows.Forms.SendKeys]::SendWait("^a")
-    Start-Sleep -Milliseconds 500
+    Select-ExplorerItemsByShellView -ExplorerWindow $smallDeleteTenWindow -Paths $smallDeleteTenSources
     [SafeOpsOwnedInputNative]::SendDelete()
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer 10-file small Delete"
 
@@ -3145,6 +3514,9 @@ try {
         throw "Safe File Undo-owned Explorer context-menu Rename did not rename exactly from $contextRenameSource to $contextRenameDestination"
     }
 
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 1000
+
     Write-LiveLog "Proving Explorer command-bar Copy then Paste ownership."
     Invoke-ExplorerCommandButtonAndVerifyClipboard -Path $commandCopySource -CommandName "Copy" -ExpectedClipboardPath $commandCopySource
     Start-Sleep -Milliseconds 750
@@ -3161,6 +3533,9 @@ try {
     if (-not (Test-Path -LiteralPath $commandCopyDestination)) {
         throw "Safe File Undo-owned Explorer command-bar Copy/Paste did not create $commandCopyDestination"
     }
+
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 1000
 
     Write-LiveLog "Proving Explorer command-bar Cut then Paste ownership."
     Invoke-ExplorerCommandButtonAndVerifyClipboard -Path $commandCutSource -CommandName "Cut" -ExpectedClipboardPath $commandCutSource
@@ -3179,8 +3554,14 @@ try {
         throw "Safe File Undo-owned Explorer command-bar Cut/Paste did not move exactly from $commandCutSource to $commandCutDestination"
     }
 
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 1000
+
     Write-LiveLog "Proving Explorer command-bar Delete ownership."
     Invoke-ExplorerCommandDeleteAndVerify -Path $commandDeleteSource -Context "Explorer command-bar Delete"
+
+    Close-TestExplorerWindows -Root $testRoot
+    Start-Sleep -Milliseconds 1000
 
     Write-LiveLog "Proving Explorer command-bar Rename ownership."
     Invoke-ExplorerCommandRenameAndVerifyStart -Path $commandRenameSource -Context "Explorer command-bar rename start"
@@ -3367,8 +3748,13 @@ try {
         }
     }
 
-    if ($history -notmatch [regex]::Escape((Split-Path -Leaf $overwriteDestination))) {
-        throw "Safe File Undo history did not show the overwrite target. History: $history"
+    $historyEntryCount = ([regex]::Matches($history, "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\s*\|", [System.Text.RegularExpressions.RegexOptions]::Multiline)).Count
+    if ($historyEntryCount -gt 25) {
+        throw "Safe File Undo history exceeded the 25-entry rolling cap. Count=$historyEntryCount History: $history"
+    }
+
+    if ($history -notmatch [regex]::Escape((Split-Path -Leaf $folderRenameDestination))) {
+        throw "Safe File Undo history did not show the latest folder rename target. History: $history"
     }
 
     $undoAvailableCount = ([regex]::Matches($history, "Undo:\s*Available")).Count

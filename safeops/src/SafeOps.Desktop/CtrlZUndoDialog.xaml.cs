@@ -5,6 +5,8 @@ using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
 using Microsoft.Win32;
+using Forms = System.Windows.Forms;
+using Drawing = System.Drawing;
 
 namespace SafeOps.Desktop;
 
@@ -23,12 +25,43 @@ public partial class CtrlZUndoDialog : Window
         DetailsText.Text = BuildAffectedItemsText(preview);
     }
 
-    public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview)
+    public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview, Action<string>? trace = null)
     {
-        var dialog = new CtrlZUndoDialog(preview);
-        ConfigureOwnerAndPosition(dialog, ownerWindow);
+        trace?.Invoke("native-dialog-construct-start");
+        var dialog = new CtrlZUndoDialog(preview)
+        {
+            ShowActivated = true,
+            ShowInTaskbar = false
+        };
+        trace?.Invoke("native-dialog-construct-end");
+        if (ownerWindow != IntPtr.Zero && IsWindow(ownerWindow) && IsWindowVisible(ownerWindow))
+        {
+            new WindowInteropHelper(dialog).Owner = ownerWindow;
+            trace?.Invoke($"native-dialog-owner-set owner={ownerWindow}");
+        }
 
-        return dialog.ShowDialog() == true;
+        ConfigureOwnerAndPosition(dialog, ownerWindow, trace);
+        dialog.ContentRendered += (_, _) => trace?.Invoke("native-dialog-content-rendered");
+
+        trace?.Invoke("native-dialog-show-start");
+        try
+        {
+            bool confirmed = dialog.ShowDialog() == true;
+            trace?.Invoke($"native-dialog-show-end confirmed={confirmed}");
+            return confirmed;
+        }
+        catch (Exception ex)
+        {
+            trace?.Invoke($"native-dialog-show-failed {ex.GetType().Name}: {ex.Message}");
+            throw;
+        }
+        finally
+        {
+            if (dialog.IsVisible)
+            {
+                dialog.Close();
+            }
+        }
     }
 
     internal static bool SelfTestCompactContract(OwnedUndoPreview preview)
@@ -313,35 +346,39 @@ public partial class CtrlZUndoDialog : Window
         return "..." + separator + string.Join(separator, parts.TakeLast(3));
     }
 
-    private static void ConfigureOwnerAndPosition(Window dialog, IntPtr ownerWindow)
+    private static void ConfigureOwnerAndPosition(Window dialog, IntPtr ownerWindow, Action<string>? trace)
     {
-        if (ownerWindow == IntPtr.Zero)
+        if (ownerWindow == IntPtr.Zero || !IsWindow(ownerWindow) || !IsWindowVisible(ownerWindow))
         {
+            trace?.Invoke($"dialog-owner-skip owner={ownerWindow}");
             dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
             return;
         }
 
-        var helper = new WindowInteropHelper(dialog)
+        if (TryCenterOverWindow(dialog, ownerWindow))
         {
-            Owner = ownerWindow
-        };
-        dialog.SourceInitialized += (_, _) =>
+            trace?.Invoke($"dialog-positioned-over-owner owner={ownerWindow}");
+        }
+        else
         {
-            dialog.UpdateLayout();
-            CenterOverWindow(dialog, ownerWindow);
-        };
+            trace?.Invoke($"dialog-owner-position-failed owner={ownerWindow}");
+            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
+        }
+        dialog.SourceInitialized += (_, _) => trace?.Invoke("dialog-source-initialized");
     }
 
-    private static void CenterOverWindow(Window dialog, IntPtr ownerWindow)
+    private static bool TryCenterOverWindow(Window dialog, IntPtr ownerWindow)
     {
         if (!GetWindowRect(ownerWindow, out RECT ownerRect))
         {
-            dialog.WindowStartupLocation = WindowStartupLocation.CenterScreen;
-            return;
+            return false;
         }
 
-        dialog.Left = ownerRect.Left + ((ownerRect.Right - ownerRect.Left) - dialog.ActualWidth) / 2;
-        dialog.Top = ownerRect.Top + ((ownerRect.Bottom - ownerRect.Top) - dialog.ActualHeight) / 2;
+        const double estimatedHeight = 150;
+        dialog.WindowStartupLocation = WindowStartupLocation.Manual;
+        dialog.Left = ownerRect.Left + ((ownerRect.Right - ownerRect.Left) - CompactWidth) / 2;
+        dialog.Top = ownerRect.Top + ((ownerRect.Bottom - ownerRect.Top) - estimatedHeight) / 2;
+        return true;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -356,6 +393,209 @@ public partial class CtrlZUndoDialog : Window
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
 
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool IsWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool IsWindowVisible(IntPtr hWnd);
+
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int attributeValue, int attributeSize);
+
+    private sealed class NativeCtrlZUndoDialog : Forms.Form
+    {
+        private const int DialogWidth = 280;
+        private readonly Forms.Button? _detailsButton;
+        private readonly Forms.TextBox? _detailsBox;
+        private bool _detailsVisible;
+
+        private NativeCtrlZUndoDialog(OwnedUndoPreview preview)
+        {
+            Text = "Safe File Undo Ctrl+Z";
+            StartPosition = Forms.FormStartPosition.Manual;
+            FormBorderStyle = Forms.FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            Width = DialogWidth;
+            AutoSize = true;
+            AutoSizeMode = Forms.AutoSizeMode.GrowAndShrink;
+            Padding = new Forms.Padding(8);
+            Font = new Drawing.Font("Segoe UI", 8.25f);
+
+            var root = new Forms.TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = Forms.AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                Dock = Forms.DockStyle.Fill,
+                Margin = Forms.Padding.Empty
+            };
+            Controls.Add(root);
+
+            var title = new Forms.Label
+            {
+                AutoSize = false,
+                Width = DialogWidth - 34,
+                Text = preview.Title,
+                Font = new Drawing.Font(Font, Drawing.FontStyle.Bold),
+                Margin = new Forms.Padding(0, 0, 0, 5)
+            };
+            title.Height = GetTextHeight(title.Text, title.Font, title.Width);
+            root.Controls.Add(title);
+
+            string visibleText = BuildVisibleText(preview);
+            var message = new Forms.Label
+            {
+                AutoSize = false,
+                Width = DialogWidth - 34,
+                Text = visibleText,
+                Margin = new Forms.Padding(0, 0, 0, 5)
+            };
+            message.Height = GetTextHeight(message.Text, message.Font, message.Width);
+            root.Controls.Add(message);
+
+            if (preview.AffectedItems.Count > 1)
+            {
+                _detailsButton = new Forms.Button
+                {
+                    AutoSize = true,
+                    Text = BuildDetailsHeader(preview),
+                    AccessibleName = BuildDetailsHeader(preview),
+                    Margin = new Forms.Padding(0, 0, 0, 5)
+                };
+                _detailsButton.Click += (_, _) => ToggleDetails();
+                root.Controls.Add(_detailsButton);
+
+                _detailsBox = new Forms.TextBox
+                {
+                    Multiline = true,
+                    ReadOnly = true,
+                    ScrollBars = Forms.ScrollBars.Vertical,
+                    Width = DialogWidth - 34,
+                    Height = 120,
+                    Text = BuildAffectedItemsText(preview),
+                    Visible = false,
+                    TabStop = false,
+                    Margin = new Forms.Padding(0, 0, 0, 7)
+                };
+                root.Controls.Add(_detailsBox);
+            }
+
+            var buttons = new Forms.FlowLayoutPanel
+            {
+                FlowDirection = Forms.FlowDirection.RightToLeft,
+                AutoSize = true,
+                Width = DialogWidth - 34,
+                Margin = new Forms.Padding(0, 2, 0, 0)
+            };
+            root.Controls.Add(buttons);
+
+            var approve = new Forms.Button
+            {
+                Text = "Approve",
+                AccessibleName = "Approve Safe File Undo Ctrl+Z undo",
+                DialogResult = Forms.DialogResult.OK,
+                Width = 74,
+                Height = 24,
+                Margin = new Forms.Padding(5, 0, 0, 0)
+            };
+            buttons.Controls.Add(approve);
+
+            var reject = new Forms.Button
+            {
+                Text = "Reject",
+                AccessibleName = "Reject Safe File Undo Ctrl+Z undo",
+                DialogResult = Forms.DialogResult.Cancel,
+                Width = 74,
+                Height = 24,
+                Margin = new Forms.Padding(0)
+            };
+            buttons.Controls.Add(reject);
+
+            AcceptButton = approve;
+            CancelButton = reject;
+        }
+
+        public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview, Action<string>? trace)
+        {
+            trace?.Invoke("native-dialog-construct-start");
+            using var dialog = new NativeCtrlZUndoDialog(preview);
+            trace?.Invoke("native-dialog-construct-end");
+            PositionDialog(dialog, ownerWindow, trace);
+            dialog.Shown += (_, _) =>
+            {
+                trace?.Invoke("native-dialog-content-rendered");
+                dialog.Activate();
+            };
+
+            trace?.Invoke("native-dialog-show-start");
+            try
+            {
+                Forms.DialogResult result = dialog.ShowDialog(new WindowHandleOwner(ownerWindow));
+                bool confirmed = result == Forms.DialogResult.OK;
+                trace?.Invoke($"native-dialog-show-end confirmed={confirmed}");
+                return confirmed;
+            }
+            catch (Exception ex)
+            {
+                trace?.Invoke($"native-dialog-show-failed {ex.GetType().Name}: {ex.Message}");
+                throw;
+            }
+        }
+
+        private static void PositionDialog(Forms.Form dialog, IntPtr ownerWindow, Action<string>? trace)
+        {
+            dialog.StartPosition = Forms.FormStartPosition.Manual;
+            if (ownerWindow != IntPtr.Zero &&
+                IsWindow(ownerWindow) &&
+                IsWindowVisible(ownerWindow) &&
+                GetWindowRect(ownerWindow, out RECT ownerRect))
+            {
+                int ownerWidth = ownerRect.Right - ownerRect.Left;
+                int ownerHeight = ownerRect.Bottom - ownerRect.Top;
+                int estimatedHeight = 150;
+                dialog.Location = new Drawing.Point(
+                    ownerRect.Left + Math.Max(0, (ownerWidth - DialogWidth) / 2),
+                    ownerRect.Top + Math.Max(0, (ownerHeight - estimatedHeight) / 2));
+                trace?.Invoke($"native-dialog-positioned-over-owner owner={ownerWindow}");
+                return;
+            }
+
+            Drawing.Rectangle workArea = Forms.Screen.PrimaryScreen?.WorkingArea ?? new Drawing.Rectangle(0, 0, 1024, 768);
+            dialog.Location = new Drawing.Point(
+                workArea.Left + Math.Max(0, (workArea.Width - DialogWidth) / 2),
+                workArea.Top + Math.Max(0, (workArea.Height - 150) / 2));
+            trace?.Invoke($"native-dialog-owner-skip owner={ownerWindow}");
+        }
+
+        private static int GetTextHeight(string text, Drawing.Font font, int width)
+        {
+            Drawing.Size proposed = new(width, 0);
+            Drawing.Size size = Forms.TextRenderer.MeasureText(text, font, proposed, Forms.TextFormatFlags.WordBreak);
+            return Math.Max(size.Height + 2, font.Height + 4);
+        }
+
+        private void ToggleDetails()
+        {
+            if (_detailsButton is null || _detailsBox is null)
+            {
+                return;
+            }
+
+            _detailsVisible = !_detailsVisible;
+            _detailsBox.Visible = _detailsVisible;
+            _detailsButton.Text = _detailsVisible ? "Hide files" : _detailsButton.AccessibleName;
+        }
+    }
+
+    private sealed class WindowHandleOwner : Forms.IWin32Window
+    {
+        public WindowHandleOwner(IntPtr handle)
+        {
+            Handle = handle;
+        }
+
+        public IntPtr Handle { get; }
+    }
 }

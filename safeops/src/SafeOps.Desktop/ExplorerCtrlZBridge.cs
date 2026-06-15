@@ -485,11 +485,13 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return IntPtr.Zero;
         }
 
-        IntPtr rootWindow = GetAncestor(foregroundWindow, GetAncestorRoot);
-        if (rootWindow == IntPtr.Zero)
+        IntPtr threadWindow = TryGetForegroundThreadExplorerWindow(foregroundWindow);
+        if (threadWindow != IntPtr.Zero)
         {
-            rootWindow = foregroundWindow;
+            return threadWindow;
         }
+
+        IntPtr rootWindow = GetRootWindow(foregroundWindow);
 
         if (FileExplorerWindowClasses.Contains(GetWindowClassName(rootWindow), StringComparer.Ordinal))
         {
@@ -504,6 +506,46 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
         Trace($"focused-root unavailable foregroundClass={GetWindowClassName(foregroundWindow)} foregroundTitle={GetWindowTitle(foregroundWindow)} rootClass={GetWindowClassName(rootWindow)} rootTitle={GetWindowTitle(rootWindow)}");
         return IntPtr.Zero;
+    }
+
+    private static IntPtr TryGetForegroundThreadExplorerWindow(IntPtr foregroundWindow)
+    {
+        _ = GetWindowThreadProcessId(foregroundWindow, out uint threadId);
+        if (threadId == 0)
+        {
+            return IntPtr.Zero;
+        }
+
+        var info = new GUITHREADINFO
+        {
+            Size = Marshal.SizeOf<GUITHREADINFO>()
+        };
+        if (!GetGUIThreadInfo(threadId, ref info))
+        {
+            return IntPtr.Zero;
+        }
+
+        foreach (IntPtr candidate in new[] { info.Active, info.Focus, info.Capture, info.MenuOwner, foregroundWindow })
+        {
+            IntPtr root = GetRootWindow(candidate);
+            if (root != IntPtr.Zero && FileExplorerWindowClasses.Contains(GetWindowClassName(root), StringComparer.Ordinal))
+            {
+                return root;
+            }
+        }
+
+        return IntPtr.Zero;
+    }
+
+    private static IntPtr GetRootWindow(IntPtr window)
+    {
+        if (window == IntPtr.Zero)
+        {
+            return IntPtr.Zero;
+        }
+
+        IntPtr rootWindow = GetAncestor(window, GetAncestorRoot);
+        return rootWindow == IntPtr.Zero ? window : rootWindow;
     }
 
     private static IntPtr TryResolveFocusedShellExplorerWindow(IntPtr foregroundWindow, IntPtr rootWindow)

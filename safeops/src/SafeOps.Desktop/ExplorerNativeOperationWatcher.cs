@@ -110,7 +110,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnCreated(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
+        if (_disposed || !IsExplorerUserActionContext() || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -120,7 +120,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnChanged(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
+        if (_disposed || !IsExplorerUserActionContext() || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -136,6 +136,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private void OnRenamed(object sender, RenamedEventArgs args)
     {
         if (_disposed ||
+            !IsExplorerUserActionContext() ||
             IsWorkspacePath(args.OldFullPath) ||
             IsWorkspacePath(args.FullPath) ||
             IsIgnoredNoisePath(args.OldFullPath) ||
@@ -149,7 +150,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private void OnDeleted(object sender, FileSystemEventArgs args)
     {
-        if (_disposed || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
+        if (_disposed || !IsExplorerUserActionContext() || IsWorkspacePath(args.FullPath) || IsIgnoredNoisePath(args.FullPath))
         {
             return;
         }
@@ -188,6 +189,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                !IsExplorerUserActionContext() ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
                 IsWorkspacePath(destinationPath))
             {
@@ -214,6 +216,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                !IsExplorerUserActionContext() ||
                 IsWorkspacePath(destinationPath) ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
                 !_preOverwriteSnapshots.Remove(Path.GetFullPath(destinationPath), out PreOverwriteSnapshot? snapshot))
@@ -248,6 +251,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                !IsExplorerUserActionContext() ||
                 (!File.Exists(newPath) && !Directory.Exists(newPath)) ||
                 IsWorkspacePath(oldPath) ||
                 IsWorkspacePath(newPath) ||
@@ -280,6 +284,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
+                !IsExplorerUserActionContext() ||
                 IsWorkspacePath(deletedPath))
             {
                 return;
@@ -327,6 +332,19 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (IsRecoverableWatcherException(ex) || ex is ThreadStateException)
         {
             Trace($"native clipboard snapshot unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private static bool IsExplorerUserActionContext()
+    {
+        try
+        {
+            return ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ExternalException or COMException)
+        {
+            Trace($"native explorer context unavailable {ex.GetType().Name}: {ex.Message}");
+            return false;
         }
     }
 

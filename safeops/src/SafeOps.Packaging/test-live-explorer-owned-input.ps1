@@ -4,7 +4,8 @@ param(
     [switch]$AllowForegroundAutomation,
     [switch]$UseDefaultAppData,
     [string]$TestRootParent,
-    [switch]$InitialCopyOnly
+    [switch]$InitialCopyOnly,
+    [switch]$ManualFailureStressOnly
 )
 
 $ErrorActionPreference = "Stop"
@@ -3282,39 +3283,41 @@ try {
     Close-TestExplorerWindows -Root $testRoot
     Start-Sleep -Milliseconds 1000
 
-    Write-LiveLog "Proving consecutive Ctrl+Z Approve stress does not stale/no-op."
-    foreach ($transaction in $approveStressTransactions) {
-        Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $transaction.SourceFolder -ExpectedClipboardPaths $transaction.Sources
-        Start-Sleep -Milliseconds 500
-        Focus-ExplorerFolder -Folder $transaction.DestinationFolder | Out-Null
-        [SafeOpsOwnedInputNative]::SendCtrlV()
-        Assert-NoAutomaticSafeOpsWindow -Context "Explorer consecutive approve stress Ctrl+X then Ctrl+V"
+    if (-not $ManualFailureStressOnly) {
+        Write-LiveLog "Proving consecutive Ctrl+Z Approve stress does not stale/no-op."
+        foreach ($transaction in $approveStressTransactions) {
+            Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $transaction.SourceFolder -ExpectedClipboardPaths $transaction.Sources
+            Start-Sleep -Milliseconds 500
+            Focus-ExplorerFolder -Folder $transaction.DestinationFolder | Out-Null
+            [SafeOpsOwnedInputNative]::SendCtrlV()
+            Assert-NoAutomaticSafeOpsWindow -Context "Explorer consecutive approve stress Ctrl+X then Ctrl+V"
 
-        $deadline = (Get-Date).AddSeconds(30)
-        while ((Get-Date) -lt $deadline -and (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
-            Start-Sleep -Milliseconds 250
+            $deadline = (Get-Date).AddSeconds(30)
+            while ((Get-Date) -lt $deadline -and (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+                Start-Sleep -Milliseconds 250
+            }
+
+            if (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+                @($transaction.Sources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+                throw "Safe File Undo-owned Explorer approve stress move did not move exactly from $($transaction.SourceFolder) to $($transaction.DestinationFolder)"
+            }
         }
 
-        if (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
-            @($transaction.Sources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
-            throw "Safe File Undo-owned Explorer approve stress move did not move exactly from $($transaction.SourceFolder) to $($transaction.DestinationFolder)"
+        $approveStressIndex = 0
+        for ($transactionIndex = $approveStressTransactions.Count - 1; $transactionIndex -ge 0; $transactionIndex--) {
+            $transaction = $approveStressTransactions[$transactionIndex]
+            Assert-CtrlZApproveProofMultiMove `
+                -Context "consecutive approve stress item $approveStressIndex" `
+                -FocusFolder $transaction.DestinationFolder `
+                -ExpectedDestinationPaths $transaction.Destinations `
+                -ExpectedSourcePaths $transaction.Sources `
+                -ExpectedTitle "Undo move?" `
+                -ExpectedAction "Move 3 items back" `
+                -ExpectedItem "3 files" `
+                -ForbiddenFullPath $transaction.DestinationFolder `
+                -ScreenshotName ("ctrl-z-dialog-approve-stress-{0:D2}.png" -f $approveStressIndex)
+            $approveStressIndex++
         }
-    }
-
-    $approveStressIndex = 0
-    for ($transactionIndex = $approveStressTransactions.Count - 1; $transactionIndex -ge 0; $transactionIndex--) {
-        $transaction = $approveStressTransactions[$transactionIndex]
-        Assert-CtrlZApproveProofMultiMove `
-            -Context "consecutive approve stress item $approveStressIndex" `
-            -FocusFolder $transaction.DestinationFolder `
-            -ExpectedDestinationPaths $transaction.Destinations `
-            -ExpectedSourcePaths $transaction.Sources `
-            -ExpectedTitle "Undo move?" `
-            -ExpectedAction "Move 3 items back" `
-            -ExpectedItem "3 files" `
-            -ForbiddenFullPath $transaction.DestinationFolder `
-            -ScreenshotName ("ctrl-z-dialog-approve-stress-{0:D2}.png" -f $approveStressIndex)
-        $approveStressIndex++
     }
 
     Close-TestExplorerWindows -Root $testRoot
@@ -3443,6 +3446,13 @@ try {
         -ExpectedItem (Split-Path -Leaf $largeVideoDestination) `
         -ForbiddenFullPath $largeVideoDestination `
         -ScreenshotName "ctrl-z-dialog-large-video-move.png"
+
+    if ($ManualFailureStressOnly) {
+        Stop-LiveTray -Process $tray
+        $passed = $true
+        Write-LiveLog "Safe File Undo manual-failure stress validation passed."
+        return
+    }
 
     Write-LiveLog "Proving Explorer sparse 4 GiB video permanent-delete prompt is handled without hanging."
     $largeDeleteWindow = Focus-ExplorerSelection -Path $largeDeleteSource

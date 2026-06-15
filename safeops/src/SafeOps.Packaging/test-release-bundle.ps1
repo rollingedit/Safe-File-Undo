@@ -241,8 +241,19 @@ try {
 
     $setupInstalledExe = Join-Path $setupInstallRoot "Safe File Undo.exe"
     $setupInstalledDesktopExe = Join-Path $setupInstallRoot "Safe File Undo.Desktop.exe"
+    $setupInstalledManifestPath = Join-Path $setupInstallRoot "PACKAGE_MANIFEST.json"
     if (-not (Test-Path -LiteralPath $setupInstalledExe)) {
         throw "Safe File Undo Setup.exe did not install the broker executable to $setupInstallRoot"
+    }
+    if (-not (Test-Path -LiteralPath $setupInstalledManifestPath)) {
+        throw "Safe File Undo Setup.exe did not install PACKAGE_MANIFEST.json to $setupInstallRoot"
+    }
+
+    $sourceManifest = Get-Content -Raw -LiteralPath (Join-Path $extractedPackageRoot "PACKAGE_MANIFEST.json") | ConvertFrom-Json
+    $setupInstalledManifest = Get-Content -Raw -LiteralPath $setupInstalledManifestPath | ConvertFrom-Json
+    if ($setupInstalledManifest.commit -ne $sourceManifest.commit -or
+        $setupInstalledManifest.builtAtUtc -ne $sourceManifest.builtAtUtc) {
+        throw "Safe File Undo Setup.exe installed stale payload metadata. Source commit=$($sourceManifest.commit) builtAt=$($sourceManifest.builtAtUtc); installed commit=$($setupInstalledManifest.commit) builtAt=$($setupInstalledManifest.builtAtUtc)."
     }
 
     $setupStaleFile = Join-Path $setupInstallRoot "stale-old-setup-build.txt"
@@ -280,6 +291,12 @@ try {
 
     if (-not (Test-Path -LiteralPath $setupInstalledExe)) {
         throw "Safe File Undo Setup.exe refresh install did not leave the broker executable installed at $setupInstallRoot"
+    }
+
+    $setupInstalledManifest = Get-Content -Raw -LiteralPath $setupInstalledManifestPath | ConvertFrom-Json
+    if ($setupInstalledManifest.commit -ne $sourceManifest.commit -or
+        $setupInstalledManifest.builtAtUtc -ne $sourceManifest.builtAtUtc) {
+        throw "Safe File Undo Setup.exe refresh install installed stale payload metadata. Source commit=$($sourceManifest.commit) builtAt=$($sourceManifest.builtAtUtc); installed commit=$($setupInstalledManifest.commit) builtAt=$($setupInstalledManifest.builtAtUtc)."
     }
 
     Invoke-WithEnvironment -Environment $instanceEnvironment -Command { & $setupInstalledExe --ui --self-test-explorer-ctrl-z-ui }

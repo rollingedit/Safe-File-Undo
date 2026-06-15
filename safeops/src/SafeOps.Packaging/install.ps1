@@ -411,6 +411,7 @@ Test-PackageChecksums -Root $packageRootPath
 if (-not $AllowUnsigned) {
     Test-PackageSignatures -Root $packageRootPath
 }
+$sourceManifest = Get-Content -Raw -LiteralPath (Join-Path $packageRootPath "PACKAGE_MANIFEST.json") | ConvertFrom-Json
 
 Write-Host "Cleaning previous Safe File Undo registrations..."
 Remove-LegacySafeOpsState `
@@ -473,6 +474,16 @@ catch {
 $installedExe = Join-Path $InstallRoot "Safe File Undo.exe"
 $installedDesktopExe = Join-Path $InstallRoot "Safe File Undo.Desktop.exe"
 $installedTools = Join-Path $InstallRoot "tools"
+$installedManifestPath = Join-Path $InstallRoot "PACKAGE_MANIFEST.json"
+if (-not (Test-Path -LiteralPath $installedManifestPath)) {
+    throw "Safe File Undo install did not copy PACKAGE_MANIFEST.json."
+}
+
+$installedManifest = Get-Content -Raw -LiteralPath $installedManifestPath | ConvertFrom-Json
+if ($installedManifest.commit -ne $sourceManifest.commit -or
+    $installedManifest.builtAtUtc -ne $sourceManifest.builtAtUtc) {
+    throw "Safe File Undo install copied a stale or mismatched package. Source commit=$($sourceManifest.commit) builtAt=$($sourceManifest.builtAtUtc); installed commit=$($installedManifest.commit) builtAt=$($installedManifest.builtAtUtc)."
+}
 
 & (Join-Path $installedTools "dev-unregister-shell.ps1") -RegistryRoot $RegistryRoot
 
@@ -507,7 +518,18 @@ $receipt = [ordered]@{
 $receipt | ConvertTo-Json | Set-Content -Path (Join-Path $InstallRoot "INSTALL_RECEIPT.json")
 
 if (-not $NoLaunch) {
-    Start-Process -FilePath $installedDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $InstallRoot
+    $trayProcess = Start-Process -FilePath $installedDesktopExe -ArgumentList @("--tray-ui") -WorkingDirectory $InstallRoot -PassThru
+    Start-Sleep -Milliseconds 1500
+    try {
+        $trayProcess.Refresh()
+    }
+    catch {
+    }
+
+    if ($trayProcess.HasExited) {
+        throw "Safe File Undo tray exited immediately after install with exit code $($trayProcess.ExitCode). Ctrl+Z protection is not running."
+    }
+
     Write-Host "Safe File Undo tray started."
 }
 

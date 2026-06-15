@@ -12,8 +12,6 @@ internal enum ExplorerCtrlZAction
 {
     ForwardNativeCtrlZ,
     ForwardNativeCtrlShiftZ,
-    SwallowNoOp,
-    SwallowTrackingMiss,
     ShowSafeOpsUndo
 }
 
@@ -31,9 +29,7 @@ internal static class ExplorerCtrlZDecision
             return ExplorerCtrlZAction.ShowSafeOpsUndo;
         }
 
-        return explorerUndoActive
-            ? ExplorerCtrlZAction.SwallowTrackingMiss
-            : ExplorerCtrlZAction.SwallowNoOp;
+        return ExplorerCtrlZAction.ForwardNativeCtrlZ;
     }
 }
 
@@ -135,18 +131,6 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return;
         }
 
-        if (action == ExplorerCtrlZAction.SwallowNoOp)
-        {
-            Trace("swallow-no-op");
-            return;
-        }
-
-        if (action == ExplorerCtrlZAction.SwallowTrackingMiss)
-        {
-            Trace("swallow-tracking-miss");
-            return;
-        }
-
         if (forwardNativeCtrlZ)
         {
             ForwardCtrlZ();
@@ -171,18 +155,6 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return;
         }
 
-        if (action == ExplorerCtrlZAction.SwallowNoOp)
-        {
-            Trace("redo-swallow-no-op");
-            return;
-        }
-
-        if (action == ExplorerCtrlZAction.SwallowTrackingMiss)
-        {
-            Trace("redo-swallow-tracking-miss");
-            return;
-        }
-
         if (forwardNativeCtrlShiftZ)
         {
             ForwardCtrlShiftZ();
@@ -201,9 +173,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
             return ExplorerCtrlZAction.ShowSafeOpsUndo;
         }
 
-        return explorerRedoActive
-            ? ExplorerCtrlZAction.SwallowTrackingMiss
-            : ExplorerCtrlZAction.SwallowNoOp;
+        return ExplorerCtrlZAction.ForwardNativeCtrlShiftZ;
     }
 
     internal static bool IsExplorerUndoSignalActive()

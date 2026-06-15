@@ -2,7 +2,8 @@
 param(
     [string]$PackageRoot = "artifacts\Safe File Undo-win-x64",
     [switch]$AllowForegroundAutomation,
-    [switch]$UseDefaultAppData
+    [switch]$UseDefaultAppData,
+    [string]$TestRootParent
 )
 
 $ErrorActionPreference = "Stop"
@@ -28,6 +29,37 @@ $safeOpsDesktopExe = Join-Path $resolvedPackageRoot "Safe File Undo.Desktop.exe"
 if (-not (Test-Path -LiteralPath $safeOpsDesktopExe)) {
     throw "Safe File Undo.Desktop.exe was not found: $safeOpsDesktopExe"
 }
+
+function Assert-NoConflictingInstalledShellRegistration {
+    param([string]$PackageRootPath)
+
+    $expectedRoot = [System.IO.Path]::GetFullPath($PackageRootPath).TrimEnd('\') + '\'
+    $registeredExe = $null
+    foreach ($path in @(
+        "HKCU:\Software\Classes\*\shell\Safe File Undo",
+        "HKCU:\Software\Classes\Directory\shell\Safe File Undo"
+    )) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            continue
+        }
+
+        $value = (Get-ItemProperty -LiteralPath $path -Name "SafeFileUndoExe" -ErrorAction SilentlyContinue).SafeFileUndoExe
+        if (-not [string]::IsNullOrWhiteSpace($value)) {
+            $registeredExe = [System.IO.Path]::GetFullPath($value)
+            break
+        }
+    }
+
+    if ([string]::IsNullOrWhiteSpace($registeredExe)) {
+        return
+    }
+
+    if (-not $registeredExe.StartsWith($expectedRoot, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Live Explorer proof is polluted by an installed Safe File Undo shell registration outside the package under test: $registeredExe. Run the rebuilt installer refresh/uninstall first, or run this proof in a clean Sandbox/VM."
+    }
+}
+
+Assert-NoConflictingInstalledShellRegistration -PackageRootPath $resolvedPackageRoot
 
 Add-Type -AssemblyName UIAutomationClient
 Add-Type -AssemblyName UIAutomationTypes
@@ -1855,7 +1887,12 @@ function Close-TestExplorerWindows {
     }, [IntPtr]::Zero)
 }
 
-$testRootParent = Join-Path ([Environment]::GetFolderPath("CommonDocuments")) "SafeOpsLiveOwnedInput"
+if ([string]::IsNullOrWhiteSpace($TestRootParent)) {
+    $testRootParent = Join-Path ([Environment]::GetFolderPath("CommonDocuments")) "SafeOpsLiveOwnedInput"
+}
+else {
+    $testRootParent = [System.IO.Path]::GetFullPath($TestRootParent)
+}
 $testRoot = Join-Path $testRootParent ([guid]::NewGuid().ToString("N"))
 $appDataRoot = if ($UseDefaultAppData) { $null } else { Join-Path $testRoot "AppData" }
 $sourceRoot = Join-Path $testRoot "Source"

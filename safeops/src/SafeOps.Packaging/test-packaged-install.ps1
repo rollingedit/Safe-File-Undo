@@ -55,6 +55,17 @@ function Assert-RegistryValue {
     }
 }
 
+function Assert-RegistryPathMissing {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+
+    if (Test-Path $Path) {
+        throw "Registry key should not exist: $Path"
+    }
+}
+
 function Invoke-InstalledSafeOps {
     param(
         [Parameter(Mandatory)]
@@ -252,26 +263,15 @@ try {
     Invoke-InstalledSafeOpsWithEnvironment -Exe $installedExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null
     Invoke-InstalledSafeOps -Exe $installedExe -Arguments @("--self-test-notification-actions")
 
-    $clsidRoot = Join-Path $registryRoot "CLSID\$clsid"
-    $inproc = Join-Path $clsidRoot "InprocServer32"
-    Assert-RegistryValue -Path $clsidRoot -Name "(default)" -Expected "Safe File Undo Explorer Command"
-    Assert-RegistryValue -Path $inproc -Name "(default)" -Expected $installedShellDll
-    Assert-RegistryValue -Path $inproc -Name "ThreadingModel" -Expected "Apartment"
-
-    foreach ($target in @(
+    foreach ($removedShellPath in @(
+        (Join-Path $registryRoot "CLSID\$clsid"),
         (Join-Path $registryRoot "*\shell\Safe File Undo"),
-        (Join-Path $registryRoot "Directory\shell\Safe File Undo")
-    )) {
-        Assert-RegistryValue -Path $target -Name "MUIVerb" -Expected "Safe File Undo..."
-        Assert-RegistryValue -Path $target -Name "ExplorerCommandHandler" -Expected $clsid
-        Assert-RegistryValue -Path $target -Name "SafeFileUndoExe" -Expected $installedExe
-    }
-    foreach ($copyHook in @(
+        (Join-Path $registryRoot "Directory\shell\Safe File Undo"),
         (Join-Path $registryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $registryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
         (Join-Path $registryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo")
     )) {
-        Assert-RegistryValue -Path $copyHook -Name "(default)" -Expected $clsid
+        Assert-RegistryPathMissing -Path $removedShellPath
     }
 
     $protocolRoot = Join-Path $registryRoot "safefileundo"
@@ -408,10 +408,16 @@ try {
     Invoke-InstalledSafeOps -Exe $releaseInstalledExe -Arguments @("--self-test-owned-explorer-operation")
     Invoke-InstalledSafeOpsWithEnvironment -Exe $releaseInstalledExe -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui") -Environment $instanceEnvironment | Out-Null
 
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Name "SafeFileUndoExe" -Expected $releaseInstalledExe
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    foreach ($removedShellPath in @(
+        (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
+        (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo")
+    )) {
+        Assert-RegistryPathMissing -Path $removedShellPath
+    }
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safefileundo\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
     if (-not (Test-Path $toastShortcut)) {
@@ -440,16 +446,20 @@ try {
             "SAFEOPS_REPAIR_CLASSES_ROOT" = Convert-HkcuPathToSubKey -Path $releaseRegistryRoot
             "SAFEOPS_REPAIR_STARTUP_ROOT" = Convert-HkcuPathToSubKey -Path $releaseStartupRegistryRoot
         }
-    if ($repairOutput -notlike "*Repaired: Integration: Shell, protocol, and startup registration were repaired.*") {
+    if ($repairOutput -notlike "*Repaired: Integration: Protocol and startup registration were repaired.*") {
         throw "Installed repair output did not confirm integration repair. Output: $repairOutput"
     }
 
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Name "SafeFileUndoExe" -Expected $releaseInstalledExe
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo") -Name "ExplorerCommandHandler" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "CLSID\$clsid\InprocServer32") -Name "(default)" -Expected (Join-Path $releaseInstallRoot "Safe File Undo.ShellExt.dll")
+    foreach ($removedShellPath in @(
+        (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
+        (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo")
+    )) {
+        Assert-RegistryPathMissing -Path $removedShellPath
+    }
     Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "safefileundo\shell\open\command") -Name "(default)" -Expected "`"$releaseInstalledExe`" --ui --handle-notification `"%1`""
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
@@ -484,10 +494,16 @@ try {
     catch [System.InvalidOperationException] {
     }
 
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo") -Name "SafeFileUndoExe" -Expected $releaseInstalledExe
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
-    Assert-RegistryValue -Path (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo") -Name "(default)" -Expected $clsid
+    foreach ($removedShellPath in @(
+        (Join-Path $releaseRegistryRoot "CLSID\$clsid"),
+        (Join-Path $releaseRegistryRoot "*\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shell\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "Directory\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "*\shellex\CopyHookHandlers\Safe File Undo"),
+        (Join-Path $releaseRegistryRoot "AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo")
+    )) {
+        Assert-RegistryPathMissing -Path $removedShellPath
+    }
     Assert-RegistryValue -Path $releaseStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseInstalledDesktopExe`" --tray-ui"
 
     if ((Get-Content -Raw -Path $releaseDataSentinel).Trim() -ne "release transaction data sentinel") {

@@ -472,13 +472,9 @@ catch {
 
 $installedExe = Join-Path $InstallRoot "Safe File Undo.exe"
 $installedDesktopExe = Join-Path $InstallRoot "Safe File Undo.Desktop.exe"
-$installedShellDll = Join-Path $InstallRoot "Safe File Undo.ShellExt.dll"
 $installedTools = Join-Path $InstallRoot "tools"
 
-& (Join-Path $installedTools "repair-shell-registration.ps1") `
-    -SafeFileUndoExe $installedExe `
-    -ShellDll $installedShellDll `
-    -RegistryRoot $RegistryRoot
+& (Join-Path $installedTools "dev-unregister-shell.ps1") -RegistryRoot $RegistryRoot
 
 & (Join-Path $installedTools "register-protocol.ps1") `
     -SafeFileUndoExe $installedExe `

@@ -554,21 +554,20 @@ if (args is ["--self-test-integration-repair"])
 
     try
     {
-        WindowsIntegrationRepair.Repair(exe, shellDll, classesRoot, startupRoot);
-        AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}", "", "Safe File Undo Explorer Command");
-        AssertRegistryValue(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}\InprocServer32", "", shellDll);
-        AssertRegistryValue(classesRoot + $@"\*\shell\Safe File Undo", "ExplorerCommandHandler", WindowsIntegrationRepair.ShellClsid);
-        AssertRegistryValue(classesRoot + $@"\Directory\shell\Safe File Undo", "SafeFileUndoExe", exe);
-        AssertRegistryValue(classesRoot + @"\Directory\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
-        AssertRegistryValue(classesRoot + @"\*\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
-        AssertRegistryValue(classesRoot + @"\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo", "", WindowsIntegrationRepair.ShellClsid);
+        WindowsIntegrationRepair.Repair(exe, classesRoot, startupRoot);
+        AssertRegistryKeyMissing(classesRoot + $@"\CLSID\{WindowsIntegrationRepair.ShellClsid}");
+        AssertRegistryKeyMissing(classesRoot + $@"\*\shell\Safe File Undo");
+        AssertRegistryKeyMissing(classesRoot + $@"\Directory\shell\Safe File Undo");
+        AssertRegistryKeyMissing(classesRoot + @"\Directory\shellex\CopyHookHandlers\Safe File Undo");
+        AssertRegistryKeyMissing(classesRoot + @"\*\shellex\CopyHookHandlers\Safe File Undo");
+        AssertRegistryKeyMissing(classesRoot + @"\AllFilesystemObjects\shellex\CopyHookHandlers\Safe File Undo");
         AssertRegistryValue(classesRoot + @"\safefileundo\shell\open\command", "", $"\"{exe}\" --ui --handle-notification \"%1\"");
         AssertRegistryValue(startupRoot, "Safe File Undo", $"\"{desktopExe}\" --tray-ui");
         File.Delete(desktopExe);
         bool blockedConsoleStartupRepair = false;
         try
         {
-            WindowsIntegrationRepair.Repair(exe, shellDll, classesRoot, startupRoot);
+            WindowsIntegrationRepair.Repair(exe, classesRoot, startupRoot);
         }
         catch (FileNotFoundException ex) when (string.Equals(ex.FileName, desktopExe, StringComparison.OrdinalIgnoreCase))
         {
@@ -3076,6 +3075,16 @@ static void AssertRegistryValue(string subKey, string valueName, string expected
     if (!string.Equals(value?.ToString(), expected, StringComparison.Ordinal))
     {
         throw new InvalidOperationException($"Registry value mismatch for {subKey} [{valueName}].");
+    }
+}
+
+[SupportedOSPlatform("windows")]
+static void AssertRegistryKeyMissing(string subKey)
+{
+    using Microsoft.Win32.RegistryKey? key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(subKey);
+    if (key is not null)
+    {
+        throw new InvalidOperationException($"Registry key should not exist: {subKey}");
     }
 }
 

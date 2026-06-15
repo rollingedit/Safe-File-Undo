@@ -1381,6 +1381,72 @@ function Assert-CtrlZApproveProof {
     }
 }
 
+function Assert-CtrlZApproveProofMultiMove {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string[]]$ExpectedDestinationPaths,
+        [string[]]$ExpectedSourcePaths,
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath,
+        [string]$ScreenshotName,
+        [double]$MaxPromptSeconds = 5.0
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Z Approve after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    foreach ($path in $ExpectedDestinationPaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Ctrl+Z approve precondition failed for ${Context}: expected destination path to exist: $path"
+        }
+    }
+
+    foreach ($path in $ExpectedSourcePaths) {
+        if (Test-Path -LiteralPath $path) {
+            throw "Ctrl+Z approve precondition failed for ${Context}: expected source path to be absent before undo: $path"
+        }
+    }
+
+    $promptStart = Get-Date
+    [SafeOpsOwnedInputNative]::SendCtrlZ()
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(1, [Math]::Ceiling($MaxPromptSeconds)))
+    $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
+    if ($ctrlZDialog -eq $null) {
+        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog for Approve after $Context."
+    }
+
+    if ($promptLatency -gt $MaxPromptSeconds) {
+        throw "Explorer Ctrl+Z approve prompt after $Context was too slow: $([Math]::Round($promptLatency, 2))s > ${MaxPromptSeconds}s."
+    }
+
+    Write-LiveLog "Ctrl+Z approve prompt after $Context appeared in $([Math]::Round($promptLatency, 2))s."
+    $ctrlZScreenshotPath = Join-Path $testRoot $ScreenshotName
+    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
+    Write-LiveLog "Captured Ctrl+Z approve prompt screenshot: $ctrlZScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $ctrlZDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZApprove -Dialog $ctrlZDialog
+
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and (@($ExpectedSourcePaths | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($ExpectedSourcePaths | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+        @($ExpectedDestinationPaths | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Approve did not run the exact Safe File Undo multi-move undo for $Context."
+    }
+}
+
 function Assert-CtrlShiftZRedoProof {
     param(
         [string]$Context,
@@ -2366,6 +2432,8 @@ $stressMoveSourceRootA = Join-Path $testRoot "StressMoveSourceA"
 $stressMoveDestinationRootA = Join-Path $testRoot "StressMoveDestinationA"
 $stressMoveSourceRootB = Join-Path $testRoot "StressMoveSourceB"
 $stressMoveDestinationRootB = Join-Path $testRoot "StressMoveDestinationB"
+$stressMoveSourceRootThirty = Join-Path $testRoot "StressMoveSourceThirty"
+$stressMoveDestinationRootThirty = Join-Path $testRoot "StressMoveDestinationThirty"
 $stressCopySourceRoot = Join-Path $testRoot "StressCopySource"
 $stressCopyDestinationRoot = Join-Path $testRoot "StressCopyDestination"
 $stressDeleteRoot = Join-Path $testRoot "StressDelete"
@@ -2374,6 +2442,7 @@ $largeRecycleDeleteRoot = Join-Path $testRoot "LargeRecycleDelete"
 $largeVideoSourceRoot = Join-Path $testRoot "LargeVideoSource"
 $largeVideoDestinationRoot = Join-Path $testRoot "LargeVideoDestination"
 $largeDeleteRoot = Join-Path $testRoot "LargeDelete"
+$approveStressRoot = Join-Path $testRoot "ApproveStress"
 $largeVideoSource = Join-Path $largeVideoSourceRoot "four-gib-video.mp4"
 $largeVideoDestination = Join-Path $largeVideoDestinationRoot "four-gib-video.mp4"
 $largeRecycleDeleteSource = Join-Path $largeRecycleDeleteRoot "large-recycle-delete.flac"
@@ -2444,6 +2513,8 @@ try {
         $stressMoveDestinationRootA,
         $stressMoveSourceRootB,
         $stressMoveDestinationRootB,
+        $stressMoveSourceRootThirty,
+        $stressMoveDestinationRootThirty,
         $stressCopySourceRoot,
         $stressCopyDestinationRoot,
         $stressDeleteRoot,
@@ -2451,7 +2522,8 @@ try {
         $largeRecycleDeleteRoot,
         $largeVideoSourceRoot,
         $largeVideoDestinationRoot,
-        $largeDeleteRoot)
+        $largeDeleteRoot,
+        $approveStressRoot)
     if (-not [string]::IsNullOrWhiteSpace($appDataRoot)) {
         $directories += $appDataRoot
     }
@@ -2471,14 +2543,30 @@ try {
     $stressMoveDestinationsA = Join-LeafPaths -Folder $stressMoveDestinationRootA -SourcePaths $stressMoveSourcesA
     $stressMoveSourcesB = New-LargeBinaryFiles -Folder $stressMoveSourceRootB -Prefix "stress-move-b" -Count 8 -MegabytesPerFile 4
     $stressMoveDestinationsB = Join-LeafPaths -Folder $stressMoveDestinationRootB -SourcePaths $stressMoveSourcesB
+    $stressMoveSourcesThirty = New-LargeBinaryFiles -Folder $stressMoveSourceRootThirty -Prefix "stress-move-thirty" -Count 30 -MegabytesPerFile 1
+    $stressMoveDestinationsThirty = Join-LeafPaths -Folder $stressMoveDestinationRootThirty -SourcePaths $stressMoveSourcesThirty
     $stressCopySources = New-LargeBinaryFiles -Folder $stressCopySourceRoot -Prefix "stress-copy" -Count 29 -MegabytesPerFile 1
     $stressCopyDestinations = Join-LeafPaths -Folder $stressCopyDestinationRoot -SourcePaths $stressCopySources
     $stressDeleteSources = New-LargeBinaryFiles -Folder $stressDeleteRoot -Prefix "stress-delete" -Count 8 -MegabytesPerFile 4
     $smallDeleteTenSources = New-LargeBinaryFiles -Folder $smallDeleteTenRoot -Prefix "small-delete" -Count 10 -MegabytesPerFile 1
-    $largeRecycleDeleteSources = New-LargeBinaryFiles -Folder $largeRecycleDeleteRoot -Prefix "large-recycle-delete" -Count 1 -MegabytesPerFile 64
+    $largeRecycleDeleteSources = @(New-LargeBinaryFiles -Folder $largeRecycleDeleteRoot -Prefix "large-recycle-delete" -Count 1 -MegabytesPerFile 64)
     $largeRecycleDeleteSource = $largeRecycleDeleteSources[0]
     New-SparseLargeFile -Path $largeVideoSource -Bytes (4L * 1024 * 1024 * 1024)
     New-SparseLargeFile -Path $largeDeleteSource -Bytes (4L * 1024 * 1024 * 1024)
+    $approveStressTransactions = New-Object System.Collections.Generic.List[object]
+    for ($stressIndex = 0; $stressIndex -lt 6; $stressIndex++) {
+        $sourceFolder = Join-Path $approveStressRoot ("Source{0:D2}" -f $stressIndex)
+        $destinationFolder = Join-Path $approveStressRoot ("Destination{0:D2}" -f $stressIndex)
+        New-Item -ItemType Directory -Path @($sourceFolder, $destinationFolder) -Force | Out-Null
+        $sources = New-LargeBinaryFiles -Folder $sourceFolder -Prefix ("approve-move-{0:D2}" -f $stressIndex) -Count 3 -MegabytesPerFile 1
+        $destinations = Join-LeafPaths -Folder $destinationFolder -SourcePaths $sources
+        $approveStressTransactions.Add([pscustomobject]@{
+            SourceFolder = $sourceFolder
+            DestinationFolder = $destinationFolder
+            Sources = $sources
+            Destinations = $destinations
+        })
+    }
     Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "Safe File Undo live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
@@ -2715,6 +2803,70 @@ try {
         -ExpectedItem "8 files" `
         -ForbiddenFullPath $stressMoveDestinationRootB `
         -ScreenshotName "ctrl-z-dialog-stress-move-8-b.png"
+
+    Write-LiveLog "Proving Explorer 30-file FLAC Ctrl+X then Ctrl+V move ownership."
+    Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $stressMoveSourceRootThirty -ExpectedClipboardPaths $stressMoveSourcesThirty
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $stressMoveDestinationRootThirty | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer 30-file FLAC Ctrl+X then Ctrl+V"
+
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and (@($stressMoveDestinationsThirty | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($stressMoveDestinationsThirty | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+        @($stressMoveSourcesThirty | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer 30-file FLAC move did not move exactly from $stressMoveSourceRootThirty to $stressMoveDestinationRootThirty"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer 30-file FLAC Ctrl+X/Ctrl+V move" `
+        -FocusFolder $stressMoveDestinationRootThirty `
+        -ExpectedExistingPaths $stressMoveDestinationsThirty `
+        -ExpectedAbsentPaths $stressMoveSourcesThirty `
+        -ExpectedTitle "Undo move?" `
+        -ExpectedAction "Move 30 items back" `
+        -ExpectedItem "30 files" `
+        -ForbiddenFullPath $stressMoveDestinationRootThirty `
+        -ScreenshotName "ctrl-z-dialog-stress-move-30.png"
+
+    Write-LiveLog "Proving consecutive Ctrl+Z Approve stress does not stale/no-op."
+    foreach ($transaction in $approveStressTransactions) {
+        Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $transaction.SourceFolder -ExpectedClipboardPaths $transaction.Sources
+        Start-Sleep -Milliseconds 500
+        Focus-ExplorerFolder -Folder $transaction.DestinationFolder | Out-Null
+        [SafeOpsOwnedInputNative]::SendCtrlV()
+        Assert-NoAutomaticSafeOpsWindow -Context "Explorer consecutive approve stress Ctrl+X then Ctrl+V"
+
+        $deadline = (Get-Date).AddSeconds(30)
+        while ((Get-Date) -lt $deadline -and (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+            Start-Sleep -Milliseconds 250
+        }
+
+        if (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+            @($transaction.Sources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+            throw "Safe File Undo-owned Explorer approve stress move did not move exactly from $($transaction.SourceFolder) to $($transaction.DestinationFolder)"
+        }
+    }
+
+    [array]::Reverse($approveStressTransactions)
+    $approveStressIndex = 0
+    foreach ($transaction in $approveStressTransactions) {
+        Assert-CtrlZApproveProofMultiMove `
+            -Context "consecutive approve stress item $approveStressIndex" `
+            -FocusFolder $transaction.DestinationFolder `
+            -ExpectedDestinationPaths $transaction.Destinations `
+            -ExpectedSourcePaths $transaction.Sources `
+            -ExpectedTitle "Undo move?" `
+            -ExpectedAction "Move 3 items back" `
+            -ExpectedItem "3 files" `
+            -ForbiddenFullPath $transaction.DestinationFolder `
+            -ScreenshotName ("ctrl-z-dialog-approve-stress-{0:D2}.png" -f $approveStressIndex)
+        $approveStressIndex++
+    }
 
     Write-LiveLog "Proving Explorer 29-file Ctrl+C then Ctrl+V copy ownership."
     Invoke-ExplorerKeyboardCopyAllInFolderAndVerify -Folder $stressCopySourceRoot -ExpectedClipboardPaths $stressCopySources

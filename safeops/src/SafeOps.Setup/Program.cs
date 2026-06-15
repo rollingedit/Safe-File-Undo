@@ -49,7 +49,7 @@ if (options.ShowHelp)
 
 if (options.SelfTestProgressUi)
 {
-    return SetupProgressForm.SelfTestContract() ? 0 : 1;
+    return SetupProgressForm.SelfTestContract() && SetupMaintenanceForm.SelfTestContract() ? 0 : 1;
 }
 
 if (options.Quiet)
@@ -65,6 +65,41 @@ if (options.Quiet)
 }
 
 ApplicationConfiguration.Initialize();
+if (options.ShouldShowMaintenanceChoice && IsInstalledAtDefaultRoot())
+{
+    using var maintenance = new SetupMaintenanceForm();
+    DialogResult choice = maintenance.ShowDialog();
+    if (choice == DialogResult.Cancel)
+    {
+        return 0;
+    }
+
+    using var maintenanceProgress = new SetupProgressForm();
+    maintenanceProgress.Shown += async (_, _) =>
+    {
+        try
+        {
+            if (choice == DialogResult.No)
+            {
+                maintenanceProgress.ExitCode = await RunUninstallAsync(options, maintenanceProgress);
+                maintenanceProgress.MarkComplete("Safe File Undo uninstalled.", "Safe File Undo uninstalled");
+            }
+            else
+            {
+                maintenanceProgress.ExitCode = await RunSetupAsync(options, maintenanceProgress);
+                maintenanceProgress.MarkComplete("Safe File Undo reinstalled.");
+            }
+        }
+        catch (Exception ex)
+        {
+            maintenanceProgress.ExitCode = 1;
+            maintenanceProgress.MarkFailed("Safe File Undo setup failed: " + ex.Message);
+        }
+    };
+    Application.Run(maintenanceProgress);
+    return maintenanceProgress.ExitCode;
+}
+
 using var form = new SetupProgressForm();
 form.Shown += async (_, _) =>
 {
@@ -82,6 +117,17 @@ form.Shown += async (_, _) =>
 
 Application.Run(form);
 return form.ExitCode;
+
+static bool IsInstalledAtDefaultRoot()
+{
+    string installRoot = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Programs",
+        "Safe File Undo");
+    return File.Exists(Path.Combine(installRoot, "Safe File Undo.exe")) ||
+        File.Exists(Path.Combine(installRoot, "tools", "uninstall.ps1")) ||
+        File.Exists(Path.Combine(installRoot, "INSTALL_RECEIPT.json"));
+}
 
 static async Task<int> RunSetupAsync(SetupOptions options, ISetupProgress progress)
 {
@@ -169,6 +215,82 @@ static async Task<int> RunSetupAsync(SetupOptions options, ISetupProgress progre
         if (Directory.Exists(tempRoot))
         {
             Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+}
+
+static async Task<int> RunUninstallAsync(SetupOptions options, ISetupProgress progress)
+{
+    string installRoot = options.InstallRoot ?? Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "Programs",
+        "Safe File Undo");
+    string uninstallScript = Path.Combine(installRoot, "tools", "uninstall.ps1");
+    if (!File.Exists(uninstallScript))
+    {
+        throw new FileNotFoundException("Safe File Undo uninstall script was not found in the existing install.", uninstallScript);
+    }
+
+    progress.Report(20, "Stopping Safe File Undo...");
+    StopInstalledSafeFileUndoProcesses(installRoot);
+
+    List<string> uninstallArguments =
+    [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        uninstallScript
+    ];
+    options.AppendUninstallArguments(uninstallArguments);
+
+    progress.Report(45, "Uninstalling Safe File Undo...");
+    int exitCode = await RunPowerShellAsync(uninstallArguments, line =>
+    {
+        if (line.Contains("startup registration removed", StringComparison.OrdinalIgnoreCase))
+        {
+            progress.Report(60, "Removing startup registration...");
+        }
+        else if (line.Contains("protocol registration removed", StringComparison.OrdinalIgnoreCase))
+        {
+            progress.Report(70, "Removing protocol registration...");
+        }
+        else if (line.Contains("shell extension", StringComparison.OrdinalIgnoreCase))
+        {
+            progress.Report(80, "Removing Explorer integration...");
+        }
+        else if (line.Contains("Safe File Undo uninstalled.", StringComparison.OrdinalIgnoreCase))
+        {
+            progress.Report(95, "Finishing uninstall...");
+        }
+    });
+
+    if (exitCode != 0)
+    {
+        throw new InvalidOperationException("The Safe File Undo uninstall script failed with exit code " + exitCode + ".");
+    }
+
+    progress.Report(100, "Safe File Undo uninstalled.");
+    return 0;
+}
+
+static void StopInstalledSafeFileUndoProcesses(string installRoot)
+{
+    string root = Path.GetFullPath(installRoot).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+    foreach (Process process in Process.GetProcesses())
+    {
+        try
+        {
+            string? path = process.MainModule?.FileName;
+            if (!string.IsNullOrWhiteSpace(path) &&
+                Path.GetFullPath(path).StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(5000);
+            }
+        }
+        catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or UnauthorizedAccessException)
+        {
         }
     }
 }
@@ -297,10 +419,10 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         _message.Text = message;
     }
 
-    public void MarkComplete(string message)
+    public void MarkComplete(string message, string title = "Safe File Undo installed")
     {
         Report(100, message);
-        _title.Text = "Safe File Undo installed";
+        _title.Text = title;
         _close.Enabled = true;
     }
 
@@ -351,6 +473,65 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         return failed._progress.Value == 0 &&
             string.Equals(failed._title.Text, "Install failed", StringComparison.Ordinal) &&
             failed._close.Enabled;
+    }
+}
+
+internal sealed class SetupMaintenanceForm : Form
+{
+    private readonly Label _title = new();
+    private readonly Label _message = new();
+    private readonly Button _repair = new();
+    private readonly Button _uninstall = new();
+    private readonly Button _cancel = new();
+
+    public SetupMaintenanceForm()
+    {
+        Text = "Safe File Undo Setup";
+        StartPosition = FormStartPosition.CenterScreen;
+        FormBorderStyle = FormBorderStyle.FixedDialog;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        ClientSize = new System.Drawing.Size(420, 172);
+
+        _title.Text = "Safe File Undo is already installed";
+        _title.Font = new System.Drawing.Font(Font, System.Drawing.FontStyle.Bold);
+        _title.SetBounds(16, 16, 380, 24);
+
+        _message.Text = "Choose what to do with the existing install.";
+        _message.SetBounds(16, 50, 380, 20);
+
+        _repair.Text = "Repair / Reinstall";
+        _repair.SetBounds(16, 96, 126, 30);
+        _repair.DialogResult = DialogResult.Yes;
+
+        _uninstall.Text = "Uninstall";
+        _uninstall.SetBounds(150, 96, 126, 30);
+        _uninstall.DialogResult = DialogResult.No;
+
+        _cancel.Text = "Cancel";
+        _cancel.SetBounds(284, 96, 120, 30);
+        _cancel.DialogResult = DialogResult.Cancel;
+
+        AcceptButton = _repair;
+        CancelButton = _cancel;
+        Controls.AddRange([_title, _message, _repair, _uninstall, _cancel]);
+    }
+
+    public static bool SelfTestContract()
+    {
+        using var form = new SetupMaintenanceForm();
+        return string.Equals(form.Text, "Safe File Undo Setup", StringComparison.Ordinal) &&
+            form.StartPosition == FormStartPosition.CenterScreen &&
+            form.FormBorderStyle == FormBorderStyle.FixedDialog &&
+            !form.MaximizeBox &&
+            !form.MinimizeBox &&
+            string.Equals(form._title.Text, "Safe File Undo is already installed", StringComparison.Ordinal) &&
+            string.Equals(form._repair.Text, "Repair / Reinstall", StringComparison.Ordinal) &&
+            string.Equals(form._uninstall.Text, "Uninstall", StringComparison.Ordinal) &&
+            string.Equals(form._cancel.Text, "Cancel", StringComparison.Ordinal) &&
+            form._repair.DialogResult == DialogResult.Yes &&
+            form._uninstall.DialogResult == DialogResult.No &&
+            form._cancel.DialogResult == DialogResult.Cancel;
     }
 }
 
@@ -471,6 +652,24 @@ internal sealed record SetupOptions(
             arguments.Add("-RegisterSparsePackage");
         }
     }
+
+    public void AppendUninstallArguments(List<string> arguments)
+    {
+        AppendPair(arguments, "-InstallRoot", InstallRoot);
+        AppendPair(arguments, "-RegistryRoot", RegistryRoot);
+        AppendPair(arguments, "-StartupRegistryRoot", StartupRegistryRoot);
+        AppendPair(arguments, "-StartMenuProgramsRoot", StartMenuProgramsRoot);
+    }
+
+    public bool ShouldShowMaintenanceChoice =>
+        !Quiet &&
+        string.IsNullOrWhiteSpace(InstallRoot) &&
+        string.IsNullOrWhiteSpace(RegistryRoot) &&
+        string.IsNullOrWhiteSpace(StartupRegistryRoot) &&
+        string.IsNullOrWhiteSpace(StartMenuProgramsRoot) &&
+        !NoStartup &&
+        !NoLaunch &&
+        !RegisterSparsePackage;
 
     private static void AppendPair(List<string> arguments, string name, string? value)
     {

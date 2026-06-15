@@ -201,8 +201,8 @@ catch {
 }
 '@
 $runner = $runner.Replace("__SANDBOX_PACKAGE_ROOT__", $sandboxPackageExpression)
-$trueLiteral = '$' + 'true'
-$falseLiteral = '$' + 'false'
+$trueLiteral = '`$true'
+$falseLiteral = '`$false'
 $runner = $runner.Replace("__ALLOW_UNSIGNED__", $(if ($AllowUnsigned.IsPresent) { $trueLiteral } else { $falseLiteral }))
 $runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $(if ($RegisterSparsePackage.IsPresent) { $trueLiteral } else { $falseLiteral }))
 $runner = $runner.Replace("__RUN_OWNED_INPUT_LIVE__", $(if ($RunOwnedInputLive.IsPresent) { $trueLiteral } else { $falseLiteral }))

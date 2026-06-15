@@ -27,41 +27,7 @@ public partial class CtrlZUndoDialog : Window
 
     public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview, Action<string>? trace = null)
     {
-        trace?.Invoke("native-dialog-construct-start");
-        var dialog = new CtrlZUndoDialog(preview)
-        {
-            ShowActivated = true,
-            ShowInTaskbar = false
-        };
-        trace?.Invoke("native-dialog-construct-end");
-        if (ownerWindow != IntPtr.Zero && IsWindow(ownerWindow) && IsWindowVisible(ownerWindow))
-        {
-            new WindowInteropHelper(dialog).Owner = ownerWindow;
-            trace?.Invoke($"native-dialog-owner-set owner={ownerWindow}");
-        }
-
-        ConfigureOwnerAndPosition(dialog, ownerWindow, trace);
-        dialog.ContentRendered += (_, _) => trace?.Invoke("native-dialog-content-rendered");
-
-        trace?.Invoke("native-dialog-show-start");
-        try
-        {
-            bool confirmed = dialog.ShowDialog() == true;
-            trace?.Invoke($"native-dialog-show-end confirmed={confirmed}");
-            return confirmed;
-        }
-        catch (Exception ex)
-        {
-            trace?.Invoke($"native-dialog-show-failed {ex.GetType().Name}: {ex.Message}");
-            throw;
-        }
-        finally
-        {
-            if (dialog.IsVisible)
-            {
-                dialog.Close();
-            }
-        }
+        return NativeCtrlZUndoDialog.Confirm(ownerWindow, preview, trace);
     }
 
     internal static bool SelfTestCompactContract(OwnedUndoPreview preview)

@@ -26,7 +26,7 @@ internal static class ExplorerCtrlZDecision
             return ExplorerCtrlZAction.ForwardNativeCtrlZ;
         }
 
-        if (hasOwnedUndo && explorerUndoActive)
+        if (hasOwnedUndo)
         {
             return ExplorerCtrlZAction.ShowSafeOpsUndo;
         }

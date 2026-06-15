@@ -598,6 +598,34 @@ function Invoke-ExplorerKeyboardCopyAllInFolderAndVerify {
     throw $lastError
 }
 
+function Invoke-ExplorerKeyboardCutAllInFolderAndVerify {
+    param(
+        [string]$Folder,
+        [string[]]$ExpectedClipboardPaths
+    )
+
+    $lastError = $null
+    for ($attempt = 1; $attempt -le 3; $attempt++) {
+        $window = Focus-ExplorerFolder -Folder $Folder
+        Assert-ForegroundExplorerWindow -Window $window -Context "Explorer multi-file Ctrl+X attempt $attempt"
+        [System.Windows.Forms.SendKeys]::SendWait("^a")
+        Start-Sleep -Milliseconds 500
+        [SafeOpsOwnedInputNative]::SendCtrlX()
+
+        try {
+            Assert-ClipboardContainsPaths -ExpectedPaths $ExpectedClipboardPaths -Context "Explorer multi-file Ctrl+X"
+            return
+        }
+        catch {
+            $lastError = $_
+            Write-LiveLog "Explorer multi-file Ctrl+X attempt $attempt did not update clipboard: $($_.Exception.Message)"
+            Start-Sleep -Milliseconds 500
+        }
+    }
+
+    throw $lastError
+}
+
 function Invoke-ExplorerContextMenuKeyboardCommand {
     param(
         [IntPtr]$ExplorerWindow,
@@ -1088,6 +1116,79 @@ function Assert-CtrlZRejectProof {
 
     if (-not [string]::IsNullOrWhiteSpace($ExpectedAbsentPath) -and (Test-Path -LiteralPath $ExpectedAbsentPath)) {
         throw "Reject changed files after Safe File Undo Ctrl+Z prompt for $Context. Unexpected path appeared: $ExpectedAbsentPath"
+    }
+}
+
+function Assert-CtrlZRejectProofMulti {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string[]]$ExpectedExistingPaths = @(),
+        [string[]]$ExpectedAbsentPaths = @(),
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath,
+        [string]$ScreenshotName
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Z prompt after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    foreach ($path in $ExpectedExistingPaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Ctrl+Z precondition failed for $Context before pressing Ctrl+Z: expected path to exist: $path"
+        }
+    }
+
+    foreach ($path in $ExpectedAbsentPaths) {
+        if (Test-Path -LiteralPath $path) {
+            throw "Ctrl+Z precondition failed for $Context before pressing Ctrl+Z: expected path to be absent: $path"
+        }
+    }
+
+    [SafeOpsOwnedInputNative]::SendCtrlZ()
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($ctrlZDialog -eq $null) {
+        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after $Context."
+    }
+
+    foreach ($path in $ExpectedExistingPaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context. Missing expected path: $path"
+        }
+    }
+
+    foreach ($path in $ExpectedAbsentPaths) {
+        if (Test-Path -LiteralPath $path) {
+            throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context. Unexpected path appeared: $path"
+        }
+    }
+
+    $ctrlZScreenshotPath = Join-Path $testRoot $ScreenshotName
+    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
+    Write-LiveLog "Captured Ctrl+Z prompt screenshot: $ctrlZScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $ctrlZDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZReject -Dialog $ctrlZDialog
+    Start-Sleep -Milliseconds 500
+
+    foreach ($path in $ExpectedExistingPaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Reject changed files after Safe File Undo Ctrl+Z prompt for $Context. Missing expected path: $path"
+        }
+    }
+
+    foreach ($path in $ExpectedAbsentPaths) {
+        if (Test-Path -LiteralPath $path) {
+            throw "Reject changed files after Safe File Undo Ctrl+Z prompt for $Context. Unexpected path appeared: $path"
+        }
     }
 }
 
@@ -1972,6 +2073,20 @@ $multiCopySourceA = Join-Path $multiCopySourceRoot "multi-copy-a.txt"
 $multiCopySourceB = Join-Path $multiCopySourceRoot "multi-copy-b.txt"
 $multiCopyDestinationA = Join-Path $multiCopyDestinationRoot "multi-copy-a.txt"
 $multiCopyDestinationB = Join-Path $multiCopyDestinationRoot "multi-copy-b.txt"
+$multiMoveSourceRoot = Join-Path $testRoot "MultiMoveSource"
+$multiMoveDestinationRoot = Join-Path $testRoot "MultiMoveDestination"
+$multiMoveSourceA = Join-Path $multiMoveSourceRoot "multi-move-a.txt"
+$multiMoveSourceB = Join-Path $multiMoveSourceRoot "multi-move-b.txt"
+$multiMoveDestinationA = Join-Path $multiMoveDestinationRoot "multi-move-a.txt"
+$multiMoveDestinationB = Join-Path $multiMoveDestinationRoot "multi-move-b.txt"
+$multiDeleteRoot = Join-Path $testRoot "MultiDelete"
+$multiDeleteSourceA = Join-Path $multiDeleteRoot "multi-delete-a.txt"
+$multiDeleteSourceB = Join-Path $multiDeleteRoot "multi-delete-b.txt"
+$multiRenameRoot = Join-Path $testRoot "MultiRename"
+$multiRenameSourceA = Join-Path $multiRenameRoot "multi-rename-a.txt"
+$multiRenameSourceB = Join-Path $multiRenameRoot "multi-rename-b.txt"
+$multiRenameDestinationA = Join-Path $multiRenameRoot "multi-renamed.txt"
+$multiRenameDestinationB = Join-Path $multiRenameRoot "multi-renamed (2).txt"
 $approveCopySource = Join-Path $sourceRoot "approve-copy-source.txt"
 $approveCopyDestination = Join-Path $destinationRoot "approve-copy-source.txt"
 $overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
@@ -2022,7 +2137,18 @@ function Write-LiveLog {
 }
 
 try {
-    $directories = @($sourceRoot, $destinationRoot, $contextDestinationRoot, $dragSourceRoot, $dragDestinationRoot, $multiCopySourceRoot, $multiCopyDestinationRoot)
+    $directories = @(
+        $sourceRoot,
+        $destinationRoot,
+        $contextDestinationRoot,
+        $dragSourceRoot,
+        $dragDestinationRoot,
+        $multiCopySourceRoot,
+        $multiCopyDestinationRoot,
+        $multiMoveSourceRoot,
+        $multiMoveDestinationRoot,
+        $multiDeleteRoot,
+        $multiRenameRoot)
     if (-not [string]::IsNullOrWhiteSpace($appDataRoot)) {
         $directories += $appDataRoot
     }
@@ -2032,6 +2158,12 @@ try {
     Set-Content -LiteralPath $copySource -Value "Safe File Undo live owned input copy validation"
     Set-Content -LiteralPath $multiCopySourceA -Value "Safe File Undo live owned input multi copy validation A"
     Set-Content -LiteralPath $multiCopySourceB -Value "Safe File Undo live owned input multi copy validation B"
+    Set-Content -LiteralPath $multiMoveSourceA -Value "Safe File Undo live owned input multi move validation A"
+    Set-Content -LiteralPath $multiMoveSourceB -Value "Safe File Undo live owned input multi move validation B"
+    Set-Content -LiteralPath $multiDeleteSourceA -Value "Safe File Undo live owned input multi delete validation A"
+    Set-Content -LiteralPath $multiDeleteSourceB -Value "Safe File Undo live owned input multi delete validation B"
+    Set-Content -LiteralPath $multiRenameSourceA -Value "Safe File Undo live owned input multi rename validation A"
+    Set-Content -LiteralPath $multiRenameSourceB -Value "Safe File Undo live owned input multi rename validation B"
     Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "Safe File Undo live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
@@ -2106,19 +2238,103 @@ try {
         throw "Safe File Undo-owned Explorer multi-file Ctrl+V did not create copied files: $multiCopyDestinationA, $multiCopyDestinationB"
     }
 
-    Assert-CtrlZRejectProof `
+    Assert-CtrlZRejectProofMulti `
         -Context "real Explorer multi-file Ctrl+C/Ctrl+V copy" `
         -FocusFolder $multiCopyDestinationRoot `
-        -ExpectedExistingPath $multiCopyDestinationA `
+        -ExpectedExistingPaths @($multiCopyDestinationA, $multiCopyDestinationB) `
         -ExpectedTitle "Undo copy?" `
         -ExpectedAction "Remove copied items" `
         -ExpectedItem "2 files" `
-        -ForbiddenFullPath $multiCopyDestinationA `
+        -ForbiddenFullPath $multiCopyDestinationRoot `
         -ScreenshotName "ctrl-z-dialog-multi-copy.png"
 
     if (-not (Test-Path -LiteralPath $multiCopyDestinationA) -or -not (Test-Path -LiteralPath $multiCopyDestinationB)) {
         throw "Safe File Undo multi-file Ctrl+Z Reject removed one or more copied files."
     }
+
+    Write-LiveLog "Proving Explorer multi-file Ctrl+X then Ctrl+V move ownership."
+    Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $multiMoveSourceRoot -ExpectedClipboardPaths @($multiMoveSourceA, $multiMoveSourceB)
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $multiMoveDestinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer multi-file Ctrl+X then Ctrl+V"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (-not (Test-Path -LiteralPath $multiMoveDestinationA) -or -not (Test-Path -LiteralPath $multiMoveDestinationB))) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $multiMoveDestinationA) -or -not (Test-Path -LiteralPath $multiMoveDestinationB) -or (Test-Path -LiteralPath $multiMoveSourceA) -or (Test-Path -LiteralPath $multiMoveSourceB)) {
+        throw "Safe File Undo-owned Explorer multi-file move did not move exactly from $multiMoveSourceRoot to $multiMoveDestinationRoot"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer multi-file Ctrl+X/Ctrl+V move" `
+        -FocusFolder $multiMoveDestinationRoot `
+        -ExpectedExistingPaths @($multiMoveDestinationA, $multiMoveDestinationB) `
+        -ExpectedAbsentPaths @($multiMoveSourceA, $multiMoveSourceB) `
+        -ExpectedTitle "Undo move?" `
+        -ExpectedAction "Move back" `
+        -ExpectedItem "2 files" `
+        -ForbiddenFullPath $multiMoveDestinationRoot `
+        -ScreenshotName "ctrl-z-dialog-multi-move.png"
+
+    Write-LiveLog "Proving Explorer multi-file Delete ownership."
+    $multiDeleteWindow = Focus-ExplorerFolder -Folder $multiDeleteRoot
+    Assert-ForegroundExplorerWindow -Window $multiDeleteWindow -Context "Explorer multi-file Delete"
+    [System.Windows.Forms.SendKeys]::SendWait("^a")
+    Start-Sleep -Milliseconds 500
+    [SafeOpsOwnedInputNative]::SendDelete()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer multi-file Delete"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and ((Test-Path -LiteralPath $multiDeleteSourceA) -or (Test-Path -LiteralPath $multiDeleteSourceB))) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if ((Test-Path -LiteralPath $multiDeleteSourceA) -or (Test-Path -LiteralPath $multiDeleteSourceB)) {
+        throw "Safe File Undo-owned Explorer multi-file Delete did not remove both files."
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer multi-file Delete" `
+        -FocusFolder $multiDeleteRoot `
+        -ExpectedAbsentPaths @($multiDeleteSourceA, $multiDeleteSourceB) `
+        -ExpectedTitle "Undo delete?" `
+        -ExpectedAction "Restore deleted items" `
+        -ExpectedItem "2 files" `
+        -ForbiddenFullPath $multiDeleteRoot `
+        -ScreenshotName "ctrl-z-dialog-multi-delete.png"
+
+    Write-LiveLog "Proving Explorer multi-file F2 rename ownership."
+    $multiRenameWindow = Focus-ExplorerFolder -Folder $multiRenameRoot
+    Assert-ForegroundExplorerWindow -Window $multiRenameWindow -Context "Explorer multi-file F2 rename"
+    [System.Windows.Forms.SendKeys]::SendWait("^a")
+    Start-Sleep -Milliseconds 500
+    [SafeOpsOwnedInputNative]::SendF2()
+    Rename-ExplorerInlineSelection -NewName (Split-Path -Leaf $multiRenameDestinationA)
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer multi-file F2 rename commit"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (-not (Test-Path -LiteralPath $multiRenameDestinationA) -or -not (Test-Path -LiteralPath $multiRenameDestinationB))) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $multiRenameDestinationA) -or -not (Test-Path -LiteralPath $multiRenameDestinationB) -or (Test-Path -LiteralPath $multiRenameSourceA) -or (Test-Path -LiteralPath $multiRenameSourceB)) {
+        throw "Safe File Undo-owned Explorer multi-file rename did not rename exactly to $multiRenameDestinationA and $multiRenameDestinationB"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer multi-file F2 rename" `
+        -FocusFolder $multiRenameRoot `
+        -ExpectedExistingPaths @($multiRenameDestinationA, $multiRenameDestinationB) `
+        -ExpectedAbsentPaths @($multiRenameSourceA, $multiRenameSourceB) `
+        -ExpectedTitle "Undo rename?" `
+        -ExpectedAction "Rename back" `
+        -ExpectedItem "2 files" `
+        -ForbiddenFullPath $multiRenameRoot `
+        -ScreenshotName "ctrl-z-dialog-multi-rename.png"
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership for Approve."
     Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $approveCopySource -CommandName "Copy"

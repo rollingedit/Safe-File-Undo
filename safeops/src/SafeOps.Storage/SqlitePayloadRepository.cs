@@ -131,6 +131,16 @@ public sealed class SqlitePayloadRepository : IPayloadRepository
         return Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture);
     }
 
+    public void UpdateExpiration(Guid id, DateTimeOffset? expiresAtUtc)
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "UPDATE payloads SET expires_at_utc = $expiresAtUtc WHERE id = $id;";
+        command.Parameters.AddWithValue("$id", id.ToString("D"));
+        command.Parameters.AddWithValue("$expiresAtUtc", expiresAtUtc is null ? DBNull.Value : expiresAtUtc.Value.ToString("O"));
+        command.ExecuteNonQuery();
+    }
+
     public void UpdateStatus(Guid id, string status)
     {
         using SqliteConnection connection = _database.OpenConnection();

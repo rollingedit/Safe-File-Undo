@@ -26,6 +26,38 @@ public sealed class RetentionManager
         return candidates.Select(payload => payload.Id).ToArray();
     }
 
+    public IReadOnlyList<Guid> ArmInactivePayloadGrace(
+        TimeSpan grace,
+        IReadOnlySet<Guid> protectedTransactionIds,
+        DateTimeOffset nowUtc)
+    {
+        ArgumentNullException.ThrowIfNull(protectedTransactionIds);
+        if (grace < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(grace), "Inactive payload grace must not be negative.");
+        }
+
+        DateTimeOffset graceExpiresAt = nowUtc.Add(grace);
+        var armed = new List<Guid>();
+        foreach (PayloadRecord payload in _payloads.ListUnpinnedActiveByCreated())
+        {
+            if (protectedTransactionIds.Contains(payload.TransactionId))
+            {
+                continue;
+            }
+
+            if (payload.ExpiresAtUtc is not null && payload.ExpiresAtUtc <= graceExpiresAt)
+            {
+                continue;
+            }
+
+            _payloads.UpdateExpiration(payload.Id, graceExpiresAt);
+            armed.Add(payload.Id);
+        }
+
+        return armed;
+    }
+
     public IReadOnlyList<Guid> PurgeExpiredPayloadFiles()
     {
         IReadOnlyList<PayloadRecord> candidates = _payloads.ListByStatuses(PurgeableStatuses);

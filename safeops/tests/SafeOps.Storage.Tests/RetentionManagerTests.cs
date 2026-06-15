@@ -159,6 +159,45 @@ public sealed class RetentionManagerTests
         Assert.Equal(UndoStatus.Available, repositories.Transactions.Get(activeTransactionId)?.UndoStatus);
     }
 
+    [Fact]
+    public void ArmInactivePayloadGrace_ShortensInactivePayloadExpiry()
+    {
+        Repositories repositories = CreateRepositories();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid inactiveTransactionId = CreateTransaction(repositories.Transactions, now.AddMinutes(-30));
+        Guid activeTransactionId = CreateTransaction(repositories.Transactions, now);
+        Guid inactivePayloadId = Guid.NewGuid();
+        Guid activePayloadId = Guid.NewGuid();
+        repositories.Payloads.Upsert(new PayloadRecord(inactivePayloadId, inactiveTransactionId, @"C:\inactive", 80, now.AddMinutes(-30), now.AddDays(30), false, "Active"));
+        repositories.Payloads.Upsert(new PayloadRecord(activePayloadId, activeTransactionId, @"C:\active", 80, now, now.AddDays(30), false, "Active"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        IReadOnlyList<Guid> armed = retention.ArmInactivePayloadGrace(
+            TimeSpan.FromMinutes(10),
+            new HashSet<Guid> { activeTransactionId },
+            now);
+
+        Assert.Equal(inactivePayloadId, Assert.Single(armed));
+        Assert.Equal(now.AddMinutes(10).ToString("O"), repositories.Payloads.Get(inactivePayloadId)?.ExpiresAtUtc?.ToString("O"));
+        Assert.Equal(now.AddDays(30).ToString("O"), repositories.Payloads.Get(activePayloadId)?.ExpiresAtUtc?.ToString("O"));
+    }
+
+    [Fact]
+    public void ArmInactivePayloadGrace_DoesNotExtendShorterExpiry()
+    {
+        Repositories repositories = CreateRepositories();
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid transactionId = CreateTransaction(repositories.Transactions, now.AddMinutes(-30));
+        Guid payloadId = Guid.NewGuid();
+        repositories.Payloads.Upsert(new PayloadRecord(payloadId, transactionId, @"C:\inactive", 80, now.AddMinutes(-30), now.AddMinutes(2), false, "Active"));
+        var retention = new RetentionManager(repositories.Payloads, repositories.Transactions);
+
+        IReadOnlyList<Guid> armed = retention.ArmInactivePayloadGrace(TimeSpan.FromMinutes(10), new HashSet<Guid>(), now);
+
+        Assert.Empty(armed);
+        Assert.Equal(now.AddMinutes(2).ToString("O"), repositories.Payloads.Get(payloadId)?.ExpiresAtUtc?.ToString("O"));
+    }
+
     private static Guid CreateTransaction(SqliteTransactionRepository repository)
     {
         return CreateTransaction(repository, DateTimeOffset.UtcNow);

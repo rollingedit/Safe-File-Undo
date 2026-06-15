@@ -18,5 +18,7 @@ public interface IPayloadRepository
 
     long GetUnpinnedActiveBytes();
 
+    void UpdateExpiration(Guid id, DateTimeOffset? expiresAtUtc);
+
     void UpdateStatus(Guid id, string status);
 }

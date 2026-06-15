@@ -72,6 +72,22 @@ public sealed class SqlitePayloadRepositoryTests
         Assert.Equal(@"C:\new-active", matches[1].Path);
     }
 
+    [Fact]
+    public void UpdateExpiration_ChangesPayloadExpiry()
+    {
+        (SqliteTransactionRepository transactions, SqlitePayloadRepository payloads) = CreateRepositories();
+        Guid transactionId = CreateTransaction(transactions);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid payloadId = Guid.NewGuid();
+        payloads.Upsert(new PayloadRecord(payloadId, transactionId, @"C:\payload", 1, now, now.AddDays(30), false, "Active"));
+
+        payloads.UpdateExpiration(payloadId, now.AddMinutes(10));
+
+        PayloadRecord? updated = payloads.Get(payloadId);
+        Assert.NotNull(updated);
+        Assert.Equal(now.AddMinutes(10).ToString("O"), updated.ExpiresAtUtc?.ToString("O"));
+    }
+
     private static Guid CreateTransaction(SqliteTransactionRepository repository)
     {
         DateTimeOffset now = DateTimeOffset.UtcNow;

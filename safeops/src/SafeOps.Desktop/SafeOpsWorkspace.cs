@@ -66,12 +66,14 @@ public sealed class SafeOpsWorkspace : IDisposable
     public int RunRetentionSweep()
     {
         var retention = new RetentionManager(_payloads, _transactions);
+        DateTimeOffset nowUtc = DateTimeOffset.UtcNow;
         HashSet<Guid> activeTransactions = _transactions
             .ListRecent(ActiveUndoLookupLimit)
             .Select(transaction => transaction.Id)
             .ToHashSet();
-        int expired = retention.ExpireDuePayloads(DateTimeOffset.UtcNow).Count;
-        expired += retention.EnforcePayloadQuota(RetentionSettings.Default, activeTransactions, DateTimeOffset.UtcNow).Count;
+        retention.ArmInactivePayloadGrace(RetentionSettings.DefaultInactivePayloadGrace, activeTransactions, nowUtc);
+        int expired = retention.ExpireDuePayloads(nowUtc).Count;
+        expired += retention.EnforcePayloadQuota(RetentionSettings.Default, activeTransactions, nowUtc).Count;
         retention.PurgeExpiredPayloadFiles();
         return expired;
     }

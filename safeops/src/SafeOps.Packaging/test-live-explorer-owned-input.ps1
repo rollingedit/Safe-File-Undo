@@ -376,12 +376,6 @@ function Wait-ForExplorerWindow {
             }
         }
 
-        $folderTitle = (Split-Path -Leaf $Folder) + " - File Explorer"
-        $titleWindow = Find-TopLevelWindowByTitle -Title $folderTitle
-        if ($titleWindow -ne [IntPtr]::Zero) {
-            return $titleWindow
-        }
-
         Start-Sleep -Milliseconds 250
     }
 
@@ -415,12 +409,6 @@ function Wait-ForExplorerSelection {
             }
             catch {
             }
-        }
-
-        $folderTitle = (Split-Path -Leaf $folder) + " - File Explorer"
-        $titleWindow = Find-TopLevelWindowByTitle -Title $folderTitle
-        if ($titleWindow -ne [IntPtr]::Zero) {
-            return $titleWindow
         }
 
         Start-Sleep -Milliseconds 250
@@ -547,7 +535,6 @@ function Invoke-ExplorerKeyboardClipboardCommandAndVerify {
     $itemName = Split-Path -Leaf $Path
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $window = Focus-ExplorerSelection -Path $Path
-        Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
         try {
             [System.Windows.Forms.Clipboard]::Clear()
         }
@@ -635,6 +622,77 @@ function Invoke-ExplorerKeyboardCutAllInFolderAndVerify {
     throw $lastError
 }
 
+function New-LargeBinaryFiles {
+    param(
+        [string]$Folder,
+        [string]$Prefix,
+        [int]$Count,
+        [int]$MegabytesPerFile
+    )
+
+    New-Item -ItemType Directory -Path $Folder -Force | Out-Null
+    $bufferSize = 1024 * 1024
+    $buffer = New-Object byte[] $bufferSize
+    for ($index = 0; $index -lt $buffer.Length; $index++) {
+        $buffer[$index] = [byte](($index * 31 + 17) % 251)
+    }
+
+    $paths = New-Object System.Collections.Generic.List[string]
+    for ($fileIndex = 0; $fileIndex -lt $Count; $fileIndex++) {
+        $path = Join-Path $Folder ("{0}-{1:D2}.flac" -f $Prefix, $fileIndex)
+        $stream = [System.IO.File]::Open($path, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        try {
+            for ($megabyte = 0; $megabyte -lt $MegabytesPerFile; $megabyte++) {
+                $stream.Write($buffer, 0, $buffer.Length)
+            }
+        }
+        finally {
+            $stream.Dispose()
+        }
+
+        $paths.Add($path)
+    }
+
+    return $paths.ToArray()
+}
+
+function New-SparseLargeFile {
+    param(
+        [string]$Path,
+        [long]$Bytes
+    )
+
+    New-Item -ItemType Directory -Path (Split-Path -Parent $Path) -Force | Out-Null
+    [System.IO.File]::WriteAllBytes($Path, [byte[]]::new(0))
+    try {
+        & fsutil.exe sparse setflag $Path | Out-Null
+    }
+    catch {
+        Write-LiveLog "Could not mark sparse test file with fsutil; continuing with FileStream length: $($_.Exception.Message)"
+    }
+
+    $stream = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::None)
+    try {
+        $stream.SetLength($Bytes)
+        $stream.Position = 0
+        $stream.WriteByte(0x53)
+        $stream.Position = $Bytes - 1
+        $stream.WriteByte(0x55)
+    }
+    finally {
+        $stream.Dispose()
+    }
+}
+
+function Join-LeafPaths {
+    param(
+        [string]$Folder,
+        [string[]]$SourcePaths
+    )
+
+    return @($SourcePaths | ForEach-Object { Join-Path $Folder (Split-Path -Leaf $_) })
+}
+
 function Invoke-ExplorerContextMenuKeyboardCommand {
     param(
         [IntPtr]$ExplorerWindow,
@@ -648,8 +706,6 @@ function Invoke-ExplorerContextMenuKeyboardCommand {
         default { throw "No context-menu keyboard accelerator is defined for $CommandName." }
     }
 
-    [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
-    Start-Sleep -Milliseconds 250
     [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($ExplorerWindow)
     Start-Sleep -Milliseconds 250
     Write-LiveLog "Opening Explorer context menu by keyboard for '$CommandName'."
@@ -803,7 +859,6 @@ function Start-ExplorerF2RenameAndVerify {
             Write-LiveLog "$Context attempt $attempt failed to start inline rename: $lastError"
         }
 
-        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
         Start-Sleep -Milliseconds 500
     }
 
@@ -1077,7 +1132,8 @@ function Assert-CtrlZRejectProof {
         [string]$ExpectedAction,
         [string]$ExpectedItem,
         [string]$ForbiddenFullPath,
-        [string]$ScreenshotName
+        [string]$ScreenshotName,
+        [double]$MaxPromptSeconds = 5.0
     )
 
     Write-LiveLog "Proving Explorer Ctrl+Z prompt after $Context."
@@ -1090,11 +1146,19 @@ function Assert-CtrlZRejectProof {
         throw "Ctrl+Z precondition failed for $Context before pressing Ctrl+Z: expected path to be absent: $ExpectedAbsentPath"
     }
 
+    $promptStart = Get-Date
     [SafeOpsOwnedInputNative]::SendCtrlZ()
-    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(1, [Math]::Ceiling($MaxPromptSeconds)))
+    $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
     if ($ctrlZDialog -eq $null) {
         throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after $Context."
     }
+
+    if ($promptLatency -gt $MaxPromptSeconds) {
+        throw "Explorer Ctrl+Z prompt after $Context was too slow: $([Math]::Round($promptLatency, 2))s > ${MaxPromptSeconds}s."
+    }
+
+    Write-LiveLog "Ctrl+Z prompt after $Context appeared in $([Math]::Round($promptLatency, 2))s."
 
     if (-not (Test-Path -LiteralPath $ExpectedExistingPath)) {
         throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context. Missing expected path: $ExpectedExistingPath"
@@ -1138,7 +1202,8 @@ function Assert-CtrlZRejectProofMulti {
         [string]$ExpectedAction,
         [string]$ExpectedItem,
         [string]$ForbiddenFullPath,
-        [string]$ScreenshotName
+        [string]$ScreenshotName,
+        [double]$MaxPromptSeconds = 5.0
     )
 
     Write-LiveLog "Proving Explorer Ctrl+Z prompt after $Context."
@@ -1155,11 +1220,19 @@ function Assert-CtrlZRejectProofMulti {
         }
     }
 
+    $promptStart = Get-Date
     [SafeOpsOwnedInputNative]::SendCtrlZ()
-    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(1, [Math]::Ceiling($MaxPromptSeconds)))
+    $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
     if ($ctrlZDialog -eq $null) {
         throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog after $Context."
     }
+
+    if ($promptLatency -gt $MaxPromptSeconds) {
+        throw "Explorer Ctrl+Z prompt after $Context was too slow: $([Math]::Round($promptLatency, 2))s > ${MaxPromptSeconds}s."
+    }
+
+    Write-LiveLog "Ctrl+Z prompt after $Context appeared in $([Math]::Round($promptLatency, 2))s."
 
     foreach ($path in $ExpectedExistingPaths) {
         if (-not (Test-Path -LiteralPath $path)) {
@@ -1757,7 +1830,6 @@ function Invoke-ExplorerCommandRenameAndVerifyStart {
             Write-LiveLog "$Context attempt $attempt failed to start inline rename: $lastError"
         }
 
-        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
         Start-Sleep -Milliseconds 500
     }
 
@@ -1814,27 +1886,70 @@ function Focus-ExplorerSelection {
     param([string]$Path)
 
     $folder = Split-Path -Parent $Path
-    Start-Process explorer.exe -ArgumentList "/select,`"$Path`""
-    $window = Wait-ForExplorerSelection -Path $Path
+    $itemName = Split-Path -Leaf $Path
+    $window = Focus-ExplorerFolder -Folder $folder
     if ($window -eq [IntPtr]::Zero) {
-        throw "Could not find live File Explorer window with selected path $Path"
+        throw "Could not find live File Explorer window for $folder"
     }
 
-    $focused = $false
-    for ($i = 0; $i -lt 8 -and -not $focused; $i++) {
-        $focused = [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)
-        if (-not $focused) {
-            Start-Sleep -Milliseconds 250
+    try {
+        Select-ExplorerItemInWindow -ExplorerWindow $window -ItemName $itemName
+    }
+    catch {
+        Write-LiveLog "Explorer UI selection for '$itemName' fell back to keyboard type-select: $($_.Exception.Message)"
+        [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($window)
+        Start-Sleep -Milliseconds 250
+        try {
+            Focus-ExplorerFilePane -Window $window -Context "Focus selection $Path"
         }
-    }
+        catch {
+            Write-LiveLog "Focus file pane before keyboard type-select failed; continuing with foreground Explorer handle: $($_.Exception.Message)"
+        }
 
-    if (-not $focused) {
-        throw "Could not focus Explorer window $window"
+        [System.Windows.Forms.SendKeys]::SendWait($itemName)
+        Start-Sleep -Milliseconds 500
     }
 
     Assert-ForegroundExplorerWindow -Window $window -Context "Focus selection $Path"
-    Start-Sleep -Milliseconds 750
     return $window
+}
+
+function Wait-ExplorerWindowSelectedPath {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$Path,
+        [int]$TimeoutSeconds = 5
+    )
+
+    $expectedPath = [System.IO.Path]::GetFullPath($Path).TrimEnd('\')
+    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $shell = New-Object -ComObject Shell.Application
+            foreach ($window in @($shell.Windows())) {
+                try {
+                    if ([int64]$window.HWND -ne $ExplorerWindow.ToInt64()) {
+                        continue
+                    }
+
+                    foreach ($item in @($window.Document.SelectedItems())) {
+                        $selectedPath = [System.IO.Path]::GetFullPath([string]$item.Path).TrimEnd('\')
+                        if ($selectedPath.Equals($expectedPath, [System.StringComparison]::OrdinalIgnoreCase)) {
+                            return $true
+                        }
+                    }
+                }
+                catch {
+                }
+            }
+        }
+        catch {
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    return $false
 }
 
 function Select-ExplorerItemInWindow {
@@ -1846,6 +1961,11 @@ function Select-ExplorerItemInWindow {
     $windowElement = [System.Windows.Automation.AutomationElement]::FromHandle($ExplorerWindow)
     if ($windowElement -eq $null) {
         throw "Could not read Explorer automation window $ExplorerWindow"
+    }
+
+    if (Test-ExplorerWindowHasSelectedItem -ExplorerWindow $ExplorerWindow -ItemName $ItemName) {
+        Write-LiveLog "Explorer item '$ItemName' is already selected in window $ExplorerWindow."
+        return
     }
 
     $target = Find-DescendantByName -Root $windowElement -Name $ItemName
@@ -1865,6 +1985,37 @@ function Select-ExplorerItemInWindow {
     Write-LiveLog "Selected Explorer item '$ItemName' for keyboard action."
 }
 
+function Test-ExplorerWindowHasSelectedItem {
+    param(
+        [IntPtr]$ExplorerWindow,
+        [string]$ItemName
+    )
+
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        foreach ($window in @($shell.Windows())) {
+            try {
+                if ([int64]$window.HWND -ne $ExplorerWindow.ToInt64()) {
+                    continue
+                }
+
+                foreach ($item in @($window.Document.SelectedItems())) {
+                    $selectedName = Split-Path -Leaf ([string]$item.Path)
+                    if ($selectedName.Equals($ItemName, [System.StringComparison]::OrdinalIgnoreCase)) {
+                        return $true
+                    }
+                }
+            }
+            catch {
+            }
+        }
+    }
+    catch {
+    }
+
+    return $false
+}
+
 function Invoke-ExplorerKeyboardDeleteAndVerify {
     param(
         [string]$Path,
@@ -1876,7 +2027,6 @@ function Invoke-ExplorerKeyboardDeleteAndVerify {
     for ($attempt = 1; $attempt -le 3; $attempt++) {
         $lastWindow = Focus-ExplorerSelection -Path $Path
         Assert-ForegroundExplorerWindow -Window $lastWindow -Context "$Context attempt $attempt"
-        Select-ExplorerItemInWindow -ExplorerWindow $lastWindow -ItemName $itemName
         Write-LiveLog "$Context sending Delete attempt $attempt."
         if ($attempt -eq 1) {
             [SafeOpsOwnedInputNative]::SendDelete()
@@ -2096,6 +2246,19 @@ $multiRenameSourceA = Join-Path $multiRenameRoot "multi-rename-a.txt"
 $multiRenameSourceB = Join-Path $multiRenameRoot "multi-rename-b.txt"
 $multiRenameDestinationA = Join-Path $multiRenameRoot "multi-renamed (1).txt"
 $multiRenameDestinationB = Join-Path $multiRenameRoot "multi-renamed (2).txt"
+$stressMoveSourceRootA = Join-Path $testRoot "StressMoveSourceA"
+$stressMoveDestinationRootA = Join-Path $testRoot "StressMoveDestinationA"
+$stressMoveSourceRootB = Join-Path $testRoot "StressMoveSourceB"
+$stressMoveDestinationRootB = Join-Path $testRoot "StressMoveDestinationB"
+$stressCopySourceRoot = Join-Path $testRoot "StressCopySource"
+$stressCopyDestinationRoot = Join-Path $testRoot "StressCopyDestination"
+$stressDeleteRoot = Join-Path $testRoot "StressDelete"
+$largeVideoSourceRoot = Join-Path $testRoot "LargeVideoSource"
+$largeVideoDestinationRoot = Join-Path $testRoot "LargeVideoDestination"
+$largeDeleteRoot = Join-Path $testRoot "LargeDelete"
+$largeVideoSource = Join-Path $largeVideoSourceRoot "four-gib-video.mp4"
+$largeVideoDestination = Join-Path $largeVideoDestinationRoot "four-gib-video.mp4"
+$largeDeleteSource = Join-Path $largeDeleteRoot "four-gib-delete.mp4"
 $approveCopySource = Join-Path $sourceRoot "approve-copy-source.txt"
 $approveCopyDestination = Join-Path $destinationRoot "approve-copy-source.txt"
 $overwriteSource = Join-Path $sourceRoot "overwrite-source.txt"
@@ -2157,7 +2320,17 @@ try {
         $multiMoveSourceRoot,
         $multiMoveDestinationRoot,
         $multiDeleteRoot,
-        $multiRenameRoot)
+        $multiRenameRoot,
+        $stressMoveSourceRootA,
+        $stressMoveDestinationRootA,
+        $stressMoveSourceRootB,
+        $stressMoveDestinationRootB,
+        $stressCopySourceRoot,
+        $stressCopyDestinationRoot,
+        $stressDeleteRoot,
+        $largeVideoSourceRoot,
+        $largeVideoDestinationRoot,
+        $largeDeleteRoot)
     if (-not [string]::IsNullOrWhiteSpace($appDataRoot)) {
         $directories += $appDataRoot
     }
@@ -2173,6 +2346,15 @@ try {
     Set-Content -LiteralPath $multiDeleteSourceB -Value "Safe File Undo live owned input multi delete validation B"
     Set-Content -LiteralPath $multiRenameSourceA -Value "Safe File Undo live owned input multi rename validation A"
     Set-Content -LiteralPath $multiRenameSourceB -Value "Safe File Undo live owned input multi rename validation B"
+    $stressMoveSourcesA = New-LargeBinaryFiles -Folder $stressMoveSourceRootA -Prefix "stress-move-a" -Count 8 -MegabytesPerFile 4
+    $stressMoveDestinationsA = Join-LeafPaths -Folder $stressMoveDestinationRootA -SourcePaths $stressMoveSourcesA
+    $stressMoveSourcesB = New-LargeBinaryFiles -Folder $stressMoveSourceRootB -Prefix "stress-move-b" -Count 8 -MegabytesPerFile 4
+    $stressMoveDestinationsB = Join-LeafPaths -Folder $stressMoveDestinationRootB -SourcePaths $stressMoveSourcesB
+    $stressCopySources = New-LargeBinaryFiles -Folder $stressCopySourceRoot -Prefix "stress-copy" -Count 29 -MegabytesPerFile 1
+    $stressCopyDestinations = Join-LeafPaths -Folder $stressCopyDestinationRoot -SourcePaths $stressCopySources
+    $stressDeleteSources = New-LargeBinaryFiles -Folder $stressDeleteRoot -Prefix "stress-delete" -Count 8 -MegabytesPerFile 4
+    New-SparseLargeFile -Path $largeVideoSource -Bytes (4L * 1024 * 1024 * 1024)
+    New-SparseLargeFile -Path $largeDeleteSource -Bytes (4L * 1024 * 1024 * 1024)
     Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
     Set-Content -LiteralPath $overwriteSource -Value "Safe File Undo live owned input overwrite replacement"
     Set-Content -LiteralPath $overwriteDestination -Value "pre-existing destination content"
@@ -2345,6 +2527,163 @@ try {
         -ForbiddenFullPath $multiRenameRoot `
         -ScreenshotName "ctrl-z-dialog-multi-rename.png"
 
+    Write-LiveLog "Proving repeated Explorer 8-file large Ctrl+X then Ctrl+V move ownership."
+    Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $stressMoveSourceRootA -ExpectedClipboardPaths $stressMoveSourcesA
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $stressMoveDestinationRootA | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer first 8-file large Ctrl+X then Ctrl+V"
+
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and (@($stressMoveDestinationsA | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($stressMoveDestinationsA | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+        @($stressMoveSourcesA | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer first 8-file large move did not move exactly from $stressMoveSourceRootA to $stressMoveDestinationRootA"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer first 8-file large Ctrl+X/Ctrl+V move" `
+        -FocusFolder $stressMoveDestinationRootA `
+        -ExpectedExistingPaths $stressMoveDestinationsA `
+        -ExpectedAbsentPaths $stressMoveSourcesA `
+        -ExpectedTitle "Undo move?" `
+        -ExpectedAction "Move 8 items back" `
+        -ExpectedItem "8 files" `
+        -ForbiddenFullPath $stressMoveDestinationRootA `
+        -ScreenshotName "ctrl-z-dialog-stress-move-8-a.png"
+
+    Write-LiveLog "Proving second repeated Explorer 8-file large Ctrl+X then Ctrl+V move ownership."
+    Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $stressMoveSourceRootB -ExpectedClipboardPaths $stressMoveSourcesB
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $stressMoveDestinationRootB | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer second 8-file large Ctrl+X then Ctrl+V"
+
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and (@($stressMoveDestinationsB | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($stressMoveDestinationsB | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+        @($stressMoveSourcesB | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer second 8-file large move did not move exactly from $stressMoveSourceRootB to $stressMoveDestinationRootB"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer second 8-file large Ctrl+X/Ctrl+V move" `
+        -FocusFolder $stressMoveDestinationRootB `
+        -ExpectedExistingPaths $stressMoveDestinationsB `
+        -ExpectedAbsentPaths $stressMoveSourcesB `
+        -ExpectedTitle "Undo move?" `
+        -ExpectedAction "Move 8 items back" `
+        -ExpectedItem "8 files" `
+        -ForbiddenFullPath $stressMoveDestinationRootB `
+        -ScreenshotName "ctrl-z-dialog-stress-move-8-b.png"
+
+    Write-LiveLog "Proving Explorer 29-file Ctrl+C then Ctrl+V copy ownership."
+    Invoke-ExplorerKeyboardCopyAllInFolderAndVerify -Folder $stressCopySourceRoot -ExpectedClipboardPaths $stressCopySources
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $stressCopyDestinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer 29-file Ctrl+V copy"
+
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and (@($stressCopyDestinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($stressCopyDestinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer 29-file Ctrl+V did not create all copied files under $stressCopyDestinationRoot"
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer 29-file Ctrl+C/Ctrl+V copy" `
+        -FocusFolder $stressCopyDestinationRoot `
+        -ExpectedExistingPaths $stressCopyDestinations `
+        -ExpectedTitle "Undo copy?" `
+        -ExpectedAction "Remove copied items" `
+        -ExpectedItem "29 files" `
+        -ForbiddenFullPath $stressCopyDestinationRoot `
+        -ScreenshotName "ctrl-z-dialog-stress-copy-29.png"
+
+    Write-LiveLog "Proving Explorer 8-file large Delete ownership after repeated stress operations."
+    $stressDeleteWindow = Focus-ExplorerFolder -Folder $stressDeleteRoot
+    Assert-ForegroundExplorerWindow -Window $stressDeleteWindow -Context "Explorer 8-file large Delete"
+    [System.Windows.Forms.SendKeys]::SendWait("^a")
+    Start-Sleep -Milliseconds 500
+    [SafeOpsOwnedInputNative]::SendDelete()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer 8-file large Delete"
+
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and (@($stressDeleteSources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (@($stressDeleteSources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+        throw "Safe File Undo-owned Explorer 8-file large Delete did not remove all files."
+    }
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer 8-file large Delete" `
+        -FocusFolder $stressDeleteRoot `
+        -ExpectedAbsentPaths $stressDeleteSources `
+        -ExpectedTitle "Undo delete?" `
+        -ExpectedAction "Restore deleted items" `
+        -ExpectedItem "8 files" `
+        -ForbiddenFullPath $stressDeleteRoot `
+        -ScreenshotName "ctrl-z-dialog-stress-delete-8.png"
+
+    Write-LiveLog "Proving Explorer sparse 4 GiB video Ctrl+X then Ctrl+V move ownership."
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $largeVideoSource -CommandName "Cut"
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $largeVideoDestinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer sparse 4 GiB video move"
+
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $largeVideoDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $largeVideoDestination) -or (Test-Path -LiteralPath $largeVideoSource)) {
+        throw "Safe File Undo-owned Explorer sparse 4 GiB video move did not move exactly from $largeVideoSource to $largeVideoDestination"
+    }
+
+    if ((Get-Item -LiteralPath $largeVideoDestination).Length -ne (4L * 1024 * 1024 * 1024)) {
+        throw "Sparse 4 GiB video destination does not report the expected size."
+    }
+
+    Assert-CtrlZRejectProof `
+        -Context "real Explorer sparse 4 GiB video Ctrl+X/Ctrl+V move" `
+        -FocusFolder $largeVideoDestinationRoot `
+        -ExpectedExistingPath $largeVideoDestination `
+        -ExpectedAbsentPath $largeVideoSource `
+        -ExpectedTitle "Undo move?" `
+        -ExpectedAction "Move back" `
+        -ExpectedItem (Split-Path -Leaf $largeVideoDestination) `
+        -ForbiddenFullPath $largeVideoDestination `
+        -ScreenshotName "ctrl-z-dialog-large-video-move.png"
+
+    Write-LiveLog "Proving Explorer sparse 4 GiB video Delete ownership."
+    Invoke-ExplorerKeyboardDeleteAndVerify -Path $largeDeleteSource -Context "Explorer sparse 4 GiB video Delete"
+
+    Assert-CtrlZRejectProofMulti `
+        -Context "real Explorer sparse 4 GiB video Delete" `
+        -FocusFolder $largeDeleteRoot `
+        -ExpectedAbsentPaths @($largeDeleteSource) `
+        -ExpectedTitle "Undo delete?" `
+        -ExpectedAction "Restore deleted item" `
+        -ExpectedItem (Split-Path -Leaf $largeDeleteSource) `
+        -ForbiddenFullPath $largeDeleteSource `
+        -ScreenshotName "ctrl-z-dialog-large-video-delete.png"
+
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V copy ownership for Approve."
     Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $approveCopySource -CommandName "Copy"
     Start-Sleep -Milliseconds 750
@@ -2462,7 +2801,6 @@ try {
     }
     catch {
         Write-LiveLog "Explorer context-menu Rename mouse path did not focus inline edit: $($_.Exception.Message)"
-        [System.Windows.Forms.SendKeys]::SendWait("{ESC}")
         Start-Sleep -Milliseconds 250
         $contextRenameWindow = Focus-ExplorerSelection -Path $contextRenameSource
         Invoke-ExplorerContextMenuKeyboardCommand -ExplorerWindow $contextRenameWindow -CommandName "Rename"

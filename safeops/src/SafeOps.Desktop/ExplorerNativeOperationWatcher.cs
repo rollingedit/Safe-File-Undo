@@ -12,6 +12,9 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private const string TracePathEnvironmentVariable = "SAFEOPS_OWNED_INPUT_TRACE";
     private static readonly TimeSpan ClipboardSnapshotTtl = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RecordedPathTtl = TimeSpan.FromMinutes(2);
+    private static readonly TimeSpan OverwriteSnapshotScanBudget = TimeSpan.FromMilliseconds(75);
+    private const int MaxOverwriteSnapshotPaths = 1;
+    private const int MaxOverwriteSnapshotCandidates = 32;
     private static readonly TimeSpan PendingClipboardBatchDelay = TimeSpan.FromMilliseconds(650);
     private static readonly TimeSpan PendingRenameBatchDelay = TimeSpan.FromMilliseconds(450);
     private static readonly TimeSpan PendingDeleteBatchDelay = TimeSpan.FromMilliseconds(650);
@@ -47,6 +50,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 watcher.Changed += OnChanged;
                 watcher.Renamed += OnRenamed;
                 watcher.Deleted += OnDeleted;
+                watcher.Error += OnWatcherError;
                 _watchers.Add(watcher);
                 Trace($"native watcher root={root}");
             }
@@ -79,6 +83,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             watcher.Changed -= OnChanged;
             watcher.Renamed -= OnRenamed;
             watcher.Deleted -= OnDeleted;
+            watcher.Error -= OnWatcherError;
             watcher.Dispose();
         }
 
@@ -140,7 +145,14 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
-        BeginDelayedRecord(() => TryRecordObservedDelete(args.FullPath), 300, "deleted");
+        BeginDelayedRecord(() => TryRecordObservedDelete(args.FullPath), 125, "deleted");
+        BeginDelayedRecord(() => TryRecordObservedDelete(args.FullPath), 600, "deleted-retry");
+    }
+
+    private void OnWatcherError(object sender, ErrorEventArgs args)
+    {
+        Exception exception = args.GetException();
+        Trace($"native watcher error {exception.GetType().Name}: {exception.Message}");
     }
 
     private void BeginDelayedRecord(Action record, int delayMilliseconds, string context)
@@ -260,8 +272,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             if (_disposed ||
-                IsWorkspacePath(deletedPath) ||
-                !TryMarkRecorded(Path.GetFullPath(deletedPath)))
+                IsWorkspacePath(deletedPath))
             {
                 return;
             }
@@ -270,6 +281,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             if (payload is null)
             {
                 Trace($"native delete ignored reason=no-recycle-payload path={deletedPath}");
+                return;
+            }
+
+            if (!TryMarkRecorded(Path.GetFullPath(deletedPath)))
+            {
                 return;
             }
 
@@ -311,6 +327,12 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             return;
         }
 
+        if (snapshot.Paths.Length > MaxOverwriteSnapshotPaths)
+        {
+            Trace($"native pre-overwrite snapshot skipped reason=multi-source count={snapshot.Paths.Length}");
+            return;
+        }
+
         string snapshotKey = string.Join("|", snapshot.Paths.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)) + $"|{snapshot.Move}";
         if (string.Equals(snapshotKey, _lastSnapshotKey, StringComparison.Ordinal))
         {
@@ -318,6 +340,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         _lastSnapshotKey = snapshotKey;
+        DateTimeOffset deadline = DateTimeOffset.UtcNow + OverwriteSnapshotScanBudget;
+        int candidatesSeen = 0;
         foreach (string source in snapshot.Paths)
         {
             string itemName = Path.GetFileName(source);
@@ -328,8 +352,21 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
             foreach (string root in GetWatchRoots())
             {
+                if (IsDriveRoot(root))
+                {
+                    continue;
+                }
+
                 foreach (string candidate in EnumerateCandidateDestinations(root, itemName))
                 {
+                    if (DateTimeOffset.UtcNow >= deadline ||
+                        candidatesSeen >= MaxOverwriteSnapshotCandidates)
+                    {
+                        Trace($"native pre-overwrite snapshot stopped reason=budget candidates={candidatesSeen}");
+                        return;
+                    }
+
+                    candidatesSeen++;
                     TrySnapshotOverwriteCandidate(source, candidate);
                 }
             }
@@ -652,10 +689,10 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private static IEnumerable<string> EnumerateCandidateDestinations(string root, string itemName)
     {
-        string[] entries;
+        IEnumerator<string> entries;
         try
         {
-            entries = Directory.EnumerateFileSystemEntries(root, itemName, SearchOption.AllDirectories).ToArray();
+            entries = Directory.EnumerateFileSystemEntries(root, itemName, SearchOption.AllDirectories).GetEnumerator();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
@@ -663,10 +700,39 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             yield break;
         }
 
-        foreach (string entry in entries)
+        using (entries)
         {
-            yield return entry;
+            while (true)
+            {
+                bool hasEntry;
+                try
+                {
+                    hasEntry = entries.MoveNext();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    Trace($"native overwrite candidate scan stopped {root}: {ex.GetType().Name} {ex.Message}");
+                    yield break;
+                }
+
+                if (!hasEntry)
+                {
+                    yield break;
+                }
+
+                yield return entries.Current;
+            }
         }
+    }
+
+    private static bool IsDriveRoot(string path)
+    {
+        string? root = Path.GetPathRoot(path);
+        return !string.IsNullOrWhiteSpace(root) &&
+            string.Equals(
+                Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
     }
 
     private static void CopyPath(string source, string destination)

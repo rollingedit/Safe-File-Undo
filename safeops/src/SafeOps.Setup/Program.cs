@@ -436,7 +436,7 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
         _close.Text = IsInstallCompletion(message, title) ? "Finish" : "Close";
         if (IsInstallCompletion(message, title))
         {
-            EmphasizeCompletionCommands();
+            _message.Rtf = BuildCompletionRtf();
         }
 
         _close.Enabled = true;
@@ -465,23 +465,26 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
             "Deleted items remain recoverable up to 10 minutes after undo.";
     }
 
-    private void EmphasizeCompletionCommands()
-    {
-        Font regular = _message.Font;
-        Font bold = new(regular, FontStyle.Bold);
-        foreach (string command in new[] { "Ctrl+Z", "Ctrl+Shift+Z" })
-        {
-            int index = _message.Text.IndexOf(command, StringComparison.Ordinal);
-            if (index < 0)
-            {
-                continue;
-            }
+    private static string BuildCompletionRtf() =>
+        @"{\rtf1\ansi Safe File Undo is running.\par\par\b Ctrl+Z\b0: approve or reject an undo.\par\b Ctrl+Shift+Z\b0: approve or reject a redo.\par\par Deleted items remain recoverable up to 10 minutes after undo.}";
 
-            _message.Select(index, command.Length);
-            _message.SelectionFont = bold;
+    private bool CommandSpanIsBold(string command)
+    {
+        if (!_message.IsHandleCreated)
+        {
+            _message.CreateControl();
         }
 
+        int index = _message.Text.IndexOf(command, StringComparison.Ordinal);
+        if (index < 0)
+        {
+            return false;
+        }
+
+        _message.Select(index, command.Length);
+        bool isBold = _message.SelectionFont?.Bold == true;
         _message.Select(0, 0);
+        return isBold;
     }
 
     private static bool IsInstallCompletion(string message, string title)
@@ -493,6 +496,24 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
 
     public static bool SelfTestContract()
     {
+        static bool Fail(string reason)
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(Path.GetTempPath(), "SafeFileUndoSetupSelfTestFailure.txt"), reason);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            return false;
+        }
+
+        static string NormalizeLines(string text)
+        {
+            return text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace("\r", "\n", StringComparison.Ordinal);
+        }
+
         using var form = new SetupProgressForm();
         if (!string.Equals(form.Text, "Safe File Undo Setup", StringComparison.Ordinal) ||
             form.StartPosition != FormStartPosition.CenterScreen ||
@@ -508,38 +529,37 @@ internal sealed class SetupProgressForm : Form, ISetupProgress
             form._progress.Value != 0 ||
             form._close.Enabled)
         {
-            return false;
+            return Fail("initial contract failed");
         }
 
         form.Report(45, "Installing Safe File Undo...");
         if (form._progress.Value != 45 ||
             !string.Equals(form._message.Text, "Installing Safe File Undo...", StringComparison.Ordinal))
         {
-            return false;
+            return Fail("report contract failed");
         }
 
         form.MarkComplete("Safe File Undo installed.");
-        if (form._progress.Value != 100 ||
-            !string.Equals(form._title.Text, "Safe File Undo installed", StringComparison.Ordinal) ||
-            !string.Equals(form._close.Text, "Finish", StringComparison.Ordinal) ||
-            !form._message.Text.Contains("running." + Environment.NewLine + Environment.NewLine + "Ctrl+Z", StringComparison.Ordinal) ||
-            !form._message.Text.Contains("Ctrl+Z: approve or reject an undo.", StringComparison.Ordinal) ||
-            !form._message.Text.Contains("Ctrl+Shift+Z: approve or reject a redo.", StringComparison.Ordinal) ||
-            !form._message.Text.Contains(Environment.NewLine + Environment.NewLine + "Deleted items remain recoverable up to 10 minutes after undo.", StringComparison.Ordinal) ||
-            form._message.Text.Contains("storage", StringComparison.OrdinalIgnoreCase) ||
-            form._message.Rtf?.Contains(@"\b Ctrl+Z", StringComparison.Ordinal) != true ||
-            form._message.Rtf?.Contains(@"\b Ctrl+Shift+Z", StringComparison.Ordinal) != true ||
-            !form._close.Enabled)
-        {
-            return false;
-        }
+        string completionText = NormalizeLines(form._message.Text);
+        if (form._progress.Value != 100) return Fail("complete progress failed");
+        if (!string.Equals(form._title.Text, "Safe File Undo installed", StringComparison.Ordinal)) return Fail("complete title failed");
+        if (!string.Equals(form._close.Text, "Finish", StringComparison.Ordinal)) return Fail("finish button text failed");
+        if (!completionText.Contains("running.\n\nCtrl+Z", StringComparison.Ordinal)) return Fail("running spacing failed: " + completionText.Replace("\n", "\\n", StringComparison.Ordinal));
+        if (!completionText.Contains("Ctrl+Z: approve or reject an undo.", StringComparison.Ordinal)) return Fail("ctrl z wording failed");
+        if (!completionText.Contains("Ctrl+Shift+Z: approve or reject a redo.", StringComparison.Ordinal)) return Fail("ctrl shift z wording failed");
+        if (!completionText.Contains("\n\nDeleted items remain recoverable up to 10 minutes after undo.", StringComparison.Ordinal)) return Fail("deleted spacing failed: " + completionText.Replace("\n", "\\n", StringComparison.Ordinal));
+        if (completionText.Contains("storage", StringComparison.OrdinalIgnoreCase)) return Fail("storage wording leaked");
+        if (!form.CommandSpanIsBold("Ctrl+Z")) return Fail("ctrl z bold failed");
+        if (!form.CommandSpanIsBold("Ctrl+Shift+Z")) return Fail("ctrl shift z bold failed");
+        if (!form._close.Enabled) return Fail("finish button disabled");
 
         using var failed = new SetupProgressForm();
         failed.MarkFailed("Safe File Undo setup failed: test");
         return failed._progress.Value == 0 &&
             string.Equals(failed._title.Text, "Install failed", StringComparison.Ordinal) &&
             string.Equals(failed._close.Text, "Close", StringComparison.Ordinal) &&
-            failed._close.Enabled;
+            failed._close.Enabled ||
+            Fail("failed state contract failed");
     }
 }
 

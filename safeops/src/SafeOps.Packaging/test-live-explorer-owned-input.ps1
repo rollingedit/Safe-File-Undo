@@ -176,6 +176,16 @@ public static class SafeOpsOwnedInputNative
         keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
     }
 
+    public static void SendCtrlShiftZ()
+    {
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        keybd_event(0x10, 0, 0, UIntPtr.Zero);
+        keybd_event(0x5A, 0, 0, UIntPtr.Zero);
+        keybd_event(0x5A, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x10, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
+    }
+
     public static void LeftClick(int x, int y)
     {
         SetCursorPos(x, y);
@@ -1046,6 +1056,98 @@ function Assert-CtrlZApproveProof {
     }
 }
 
+function Assert-CtrlShiftZRedoProof {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string]$ExpectedRestoredPath,
+        [string]$ExpectedSourcePath,
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath,
+        [string]$RejectScreenshotName,
+        [string]$ApproveScreenshotName
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Shift+Z Reject after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    if (Test-Path -LiteralPath $ExpectedRestoredPath) {
+        throw "Ctrl+Shift+Z redo precondition failed for ${Context}: expected redo target to be absent: $ExpectedRestoredPath"
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedSourcePath)) {
+        throw "Ctrl+Shift+Z redo precondition failed for ${Context}: expected source path to exist: $ExpectedSourcePath"
+    }
+
+    [SafeOpsOwnedInputNative]::SendCtrlShiftZ()
+    $redoDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($redoDialog -eq $null) {
+        throw "Explorer Ctrl+Shift+Z did not show the Safe File Undo redo dialog after $Context."
+    }
+
+    if (Test-Path -LiteralPath $ExpectedRestoredPath) {
+        throw "Explorer native Ctrl+Shift+Z mutated files before Safe File Undo approval for $Context."
+    }
+
+    $rejectScreenshotPath = Join-Path $testRoot $RejectScreenshotName
+    Save-ElementScreenshot -Element $redoDialog -Path $rejectScreenshotPath
+    Write-LiveLog "Captured Ctrl+Shift+Z reject prompt screenshot: $rejectScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $redoDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZReject -Dialog $redoDialog
+    Start-Sleep -Milliseconds 500
+    if (Test-Path -LiteralPath $ExpectedRestoredPath) {
+        throw "Reject changed files after Safe File Undo Ctrl+Shift+Z prompt for $Context."
+    }
+
+    Write-LiveLog "Proving Explorer Ctrl+Shift+Z Approve after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    [SafeOpsOwnedInputNative]::SendCtrlShiftZ()
+    $redoDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($redoDialog -eq $null) {
+        throw "Explorer Ctrl+Shift+Z did not show the Safe File Undo redo dialog for Approve after $Context."
+    }
+
+    if (Test-Path -LiteralPath $ExpectedRestoredPath) {
+        throw "Explorer native Ctrl+Shift+Z mutated files before Safe File Undo redo approval for $Context."
+    }
+
+    $approveScreenshotPath = Join-Path $testRoot $ApproveScreenshotName
+    Save-ElementScreenshot -Element $redoDialog -Path $approveScreenshotPath
+    Write-LiveLog "Captured Ctrl+Shift+Z approve prompt screenshot: $approveScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $redoDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZApprove -Dialog $redoDialog
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $ExpectedRestoredPath)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedRestoredPath)) {
+        throw "Approve did not run the exact Safe File Undo redo for $Context. Redone path is missing: $ExpectedRestoredPath"
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedSourcePath)) {
+        throw "Redo removed the source path for $Context. Source must remain: $ExpectedSourcePath"
+    }
+}
+
 function Click-ElementCenter {
     param(
         [System.Windows.Automation.AutomationElement]$Element,
@@ -1905,6 +2007,18 @@ try {
         -ExpectedItem (Split-Path -Leaf $approveCopyDestination) `
         -ForbiddenFullPath $approveCopyDestination `
         -ScreenshotName "ctrl-z-dialog-copy-approve.png"
+
+    Assert-CtrlShiftZRedoProof `
+        -Context "real Explorer Ctrl+C/Ctrl+V copy undo" `
+        -FocusFolder $destinationRoot `
+        -ExpectedRestoredPath $approveCopyDestination `
+        -ExpectedSourcePath $approveCopySource `
+        -ExpectedTitle "Redo copy?" `
+        -ExpectedAction "Copy again" `
+        -ExpectedItem (Split-Path -Leaf $approveCopyDestination) `
+        -ForbiddenFullPath $approveCopyDestination `
+        -RejectScreenshotName "ctrl-shift-z-dialog-copy-reject.png" `
+        -ApproveScreenshotName "ctrl-shift-z-dialog-copy-approve.png"
 
     Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V overwrite ownership."
     Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $overwriteSource -CommandName "Copy"

@@ -201,10 +201,12 @@ catch {
 }
 '@
 $runner = $runner.Replace("__SANDBOX_PACKAGE_ROOT__", $sandboxPackageExpression)
-$runner = $runner.Replace("__ALLOW_UNSIGNED__", $(if ($AllowUnsigned.IsPresent) { '$true' } else { '$false' }))
-$runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $(if ($RegisterSparsePackage.IsPresent) { '$true' } else { '$false' }))
-$runner = $runner.Replace("__RUN_OWNED_INPUT_LIVE__", $(if ($RunOwnedInputLive.IsPresent) { '$true' } else { '$false' }))
-$runner = $runner.Replace("__MANUAL_FAILURE_STRESS_ONLY__", $(if ($ManualFailureStressOnly.IsPresent) { '$true' } else { '$false' }))
+$trueLiteral = '$' + 'true'
+$falseLiteral = '$' + 'false'
+$runner = $runner.Replace("__ALLOW_UNSIGNED__", $(if ($AllowUnsigned.IsPresent) { $trueLiteral } else { $falseLiteral }))
+$runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $(if ($RegisterSparsePackage.IsPresent) { $trueLiteral } else { $falseLiteral }))
+$runner = $runner.Replace("__RUN_OWNED_INPUT_LIVE__", $(if ($RunOwnedInputLive.IsPresent) { $trueLiteral } else { $falseLiteral }))
+$runner = $runner.Replace("__MANUAL_FAILURE_STRESS_ONLY__", $(if ($ManualFailureStressOnly.IsPresent) { $trueLiteral } else { $falseLiteral }))
 Set-Content -Path $runnerPath -Value $runner
 
 $escapedArtifacts = [System.Security.SecurityElement]::Escape($artifactsRoot.Path)

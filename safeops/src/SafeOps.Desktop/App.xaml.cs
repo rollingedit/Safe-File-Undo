@@ -290,6 +290,26 @@ public partial class App : System.Windows.Application
             }
             TraceSelfTest("batch copy passed");
 
+            string moveCopyPhaseRoot = Path.Combine(root, "MoveCopyPhase");
+            string moveCopyPhaseOriginal = Path.Combine(moveCopyPhaseRoot, "OriginalFolder");
+            string moveCopyPhaseCurrent = Path.Combine(moveCopyPhaseRoot, "CurrentFolder");
+            Directory.CreateDirectory(moveCopyPhaseOriginal);
+            Directory.CreateDirectory(moveCopyPhaseCurrent);
+            File.WriteAllText(Path.Combine(moveCopyPhaseOriginal, "payload.txt"), "original remains during cross-volume move");
+            File.WriteAllText(Path.Combine(moveCopyPhaseCurrent, "payload.txt"), "original remains during cross-volume move");
+            Guid moveCopyPhaseTransactionId = setupWorkspace.RecordObservedMoveBatch([
+                new ObservedPathPair(moveCopyPhaseOriginal, moveCopyPhaseCurrent)
+            ]);
+            BrokerResult moveCopyPhaseUndoResult = setupWorkspace.RunBroker(["--undo", moveCopyPhaseTransactionId.ToString("D")]);
+            if (moveCopyPhaseUndoResult.ExitCode != 0 ||
+                !Directory.Exists(moveCopyPhaseOriginal) ||
+                Directory.Exists(moveCopyPhaseCurrent))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+            TraceSelfTest("copy-phase move undo passed");
+
             string renameBatchRoot = Path.Combine(root, "RenameBatch");
             Directory.CreateDirectory(renameBatchRoot);
             string renameOriginalA = Path.Combine(renameBatchRoot, "rename-a.txt");

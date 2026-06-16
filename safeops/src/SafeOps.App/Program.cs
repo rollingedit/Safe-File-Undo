@@ -2277,7 +2277,7 @@ static TransactionRecord RunMoveBatchUndo(
         try
         {
             EnsureCurrentItemMatchesRecordedSnapshot(item);
-            MovePathForBatchUndo(item.CurrentPath!, item.OriginalPath!);
+            UndoObservedMovePath(item.CurrentPath!, item.OriginalPath!);
             steps.UpdateStatus(stepId, "Completed");
         }
         catch
@@ -2290,6 +2290,26 @@ static TransactionRecord RunMoveBatchUndo(
     transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, DateTimeOffset.UtcNow);
     transactions.Upsert(transaction);
     return transaction;
+}
+
+static void UndoObservedMovePath(string currentPath, string originalPath)
+{
+    if (string.IsNullOrWhiteSpace(currentPath) || string.IsNullOrWhiteSpace(originalPath))
+    {
+        throw new InvalidOperationException("Observed move undo requires current and original paths.");
+    }
+
+    if (File.Exists(originalPath) || Directory.Exists(originalPath))
+    {
+        if (File.Exists(currentPath) || Directory.Exists(currentPath))
+        {
+            DeletePathForBatchUndo(currentPath);
+        }
+
+        return;
+    }
+
+    MovePathForBatchUndo(currentPath, originalPath);
 }
 
 static TransactionRecord RunDeleteBatchUndo(

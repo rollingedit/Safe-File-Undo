@@ -751,8 +751,21 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             }
 
             string sourceName = Path.GetFileName(source);
-            if (string.Equals(sourceName, destinationName, StringComparison.OrdinalIgnoreCase) ||
-                IsExplorerGeneratedCopyName(sourceName, destinationName))
+            if (string.Equals(sourceName, destinationName, StringComparison.OrdinalIgnoreCase))
+            {
+                return source;
+            }
+        }
+
+        foreach (string source in clipboard.Paths)
+        {
+            if (string.Equals(source, destinationPath, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            string sourceName = Path.GetFileName(source);
+            if (IsExplorerGeneratedCopyName(sourceName, destinationName))
             {
                 return source;
             }
@@ -818,6 +831,13 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     internal static bool IsExplorerGeneratedCopyNameForSelfTest(string sourceName, string destinationName)
     {
         return IsExplorerGeneratedCopyName(sourceName, destinationName);
+    }
+
+    internal static string? FindClipboardSourceForDestinationForSelfTest(string destinationPath, string[] clipboardPaths, bool move)
+    {
+        return FindClipboardSourceForDestination(
+            destinationPath,
+            new ClipboardSnapshot(clipboardPaths, move, DateTimeOffset.UtcNow));
     }
 
     private static bool IsExplorerGeneratedCopyName(string sourceName, string destinationName)
@@ -944,6 +964,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 .Select(pair => new ObservedPathPair(pair.Value, pair.Key))
                 .Where(pair => !string.Equals(pair.SourcePath, pair.DestinationPath, StringComparison.OrdinalIgnoreCase))
                 .Where(pair => File.Exists(pair.DestinationPath) || Directory.Exists(pair.DestinationPath))
+                .GroupBy(pair => pair.SourcePath, StringComparer.OrdinalIgnoreCase)
+                .Select(ChooseBestDestinationForSource)
                 .ToArray();
             if (pairs.Count == 0)
             {
@@ -963,6 +985,35 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         {
             Trace($"native observed clipboard batch unavailable {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private static ObservedPathPair ChooseBestDestinationForSource(IEnumerable<ObservedPathPair> candidates)
+    {
+        return candidates
+            .OrderByDescending(pair => GetPathCreationTimeUtc(pair.DestinationPath))
+            .ThenByDescending(pair => Path.GetFileName(pair.DestinationPath).Length)
+            .First();
+    }
+
+    private static DateTime GetPathCreationTimeUtc(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path))
+            {
+                return Directory.GetCreationTimeUtc(path);
+            }
+
+            if (File.Exists(path))
+            {
+                return File.GetCreationTimeUtc(path);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+        }
+
+        return DateTime.MinValue;
     }
 
     private void QueueRenameBatch(string oldPath, string newPath)

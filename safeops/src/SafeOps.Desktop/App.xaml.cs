@@ -436,6 +436,19 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            string matchRoot = Path.Combine(root, "GeneratedNameMatching");
+            string matchDestination = Path.Combine(matchRoot, "vocals - Copy.flac");
+            string exactSource = Path.Combine(matchRoot, "source", "vocals - Copy.flac");
+            string baseSource = Path.Combine(matchRoot, "source", "vocals.flac");
+            string? matchedSource = ExplorerNativeOperationWatcher.FindClipboardSourceForDestinationForSelfTest(
+                matchDestination,
+                [baseSource, exactSource],
+                move: true);
+            if (!string.Equals(matchedSource, exactSource, StringComparison.OrdinalIgnoreCase))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
             TraceSelfTest("generated copy name matching passed");
 
             if (ExplorerNativeOperationWatcher.ShouldFlushPendingClipboardBatchForSelfTest(

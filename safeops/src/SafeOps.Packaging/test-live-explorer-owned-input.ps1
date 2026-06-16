@@ -869,18 +869,26 @@ function Join-LeafPaths {
     return @($SourcePaths | ForEach-Object { Join-Path $Folder (Split-Path -Leaf $_) })
 }
 
+function Get-ExplorerContextMenuAccelerator {
+    param([string]$CommandName)
+
+    switch ($CommandName) {
+        "Copy" { return "c" }
+        "Cut" { return "t" }
+        "Rename" { return "m" }
+        "Delete" { return "d" }
+        "Paste" { return "p" }
+        default { throw "No context-menu keyboard accelerator is defined for $CommandName." }
+    }
+}
+
 function Invoke-ExplorerContextMenuKeyboardCommand {
     param(
         [IntPtr]$ExplorerWindow,
         [string]$CommandName
     )
 
-    $accelerator = switch ($CommandName) {
-        "Copy" { "c" }
-        "Cut" { "t" }
-        "Rename" { "m" }
-        default { throw "No context-menu keyboard accelerator is defined for $CommandName." }
-    }
+    $accelerator = Get-ExplorerContextMenuAccelerator -CommandName $CommandName
 
     [void][SafeOpsOwnedInputNative]::ForceForegroundWindow($ExplorerWindow)
     Start-Sleep -Milliseconds 250
@@ -2209,7 +2217,9 @@ function Invoke-ExplorerContextMenuCommand {
 
     $menuItem = Wait-ForMenuItem -Name $CommandName -ExcludedRoot $windowElement
     if ($menuItem -eq $null) {
-        throw "Could not find Explorer context menu item '$CommandName'."
+        Write-LiveLog "Could not find Explorer context menu item '$CommandName'; using keyboard context-menu accelerator fallback."
+        [System.Windows.Forms.SendKeys]::SendWait((Get-ExplorerContextMenuAccelerator -CommandName $CommandName))
+        return
     }
 
     Write-LiveLog "Clicking Explorer context menu '$CommandName' name='$($menuItem.Current.Name)' type='$($menuItem.Current.ControlType.ProgrammaticName)'"

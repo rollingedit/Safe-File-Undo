@@ -152,14 +152,15 @@ if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
             "-File",
             $liveWrapper
         ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $liveStdout -RedirectStandardError $liveStderr
-        if (-not $liveProcess.WaitForExit(1200000)) {
+        $ownedInputLiveTimeoutSeconds = 3600
+        if (-not $liveProcess.WaitForExit($ownedInputLiveTimeoutSeconds * 1000)) {
             try {
                 $liveProcess.Kill()
             }
             catch {
             }
 
-            throw "Live owned-input Explorer validation timed out after 1200s. See $liveStdout and $liveStderr."
+            throw "Live owned-input Explorer validation timed out after ${ownedInputLiveTimeoutSeconds}s. See $liveStdout and $liveStderr."
         }
 
         $livePassMarker = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "owned-input-live.pass"

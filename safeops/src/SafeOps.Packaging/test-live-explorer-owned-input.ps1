@@ -3868,7 +3868,8 @@ try {
     Start-Sleep -Milliseconds 750
 
     $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
-    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDestinationWindow -CommandName "Paste" -ItemName ""
+    Assert-ForegroundExplorerWindow -Window $contextDestinationWindow -Context "Explorer context-menu copy paste destination"
+    [SafeOpsOwnedInputNative]::SendCtrlV()
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu paste"
 
     $deadline = (Get-Date).AddSeconds(20)
@@ -3886,7 +3887,8 @@ try {
     Start-Sleep -Milliseconds 750
 
     $contextDestinationWindow = Focus-ExplorerFolder -Folder $contextDestinationRoot
-    Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDestinationWindow -CommandName "Paste" -ItemName ""
+    Assert-ForegroundExplorerWindow -Window $contextDestinationWindow -Context "Explorer context-menu cut paste destination"
+    [SafeOpsOwnedInputNative]::SendCtrlV()
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu cut paste"
 
     $deadline = (Get-Date).AddSeconds(20)

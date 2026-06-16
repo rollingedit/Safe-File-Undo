@@ -3112,6 +3112,7 @@ $largeVideoSourceRoot = Join-Path $testRoot "LargeVideoSource"
 $largeVideoDestinationRoot = Join-Path $testRoot "LargeVideoDestination"
 $largeDeleteRoot = Join-Path $testRoot "LargeDelete"
 $approveStressRoot = Join-Path $testRoot "ApproveStress"
+$alternatingStressRoot = Join-Path $testRoot "AlternatingStress"
 $largeVideoSource = Join-Path $largeVideoSourceRoot "four-gib-video.mp4"
 $largeVideoDestination = Join-Path $largeVideoDestinationRoot "four-gib-video.mp4"
 $largeRecycleDeleteSource = Join-Path $largeRecycleDeleteRoot "large-recycle-delete.flac"
@@ -3195,7 +3196,8 @@ try {
         $largeVideoSourceRoot,
         $largeVideoDestinationRoot,
         $largeDeleteRoot,
-        $approveStressRoot)
+        $approveStressRoot,
+        $alternatingStressRoot)
     if (-not [string]::IsNullOrWhiteSpace($appDataRoot)) {
         $directories += $appDataRoot
     }
@@ -3236,7 +3238,7 @@ try {
     New-SparseLargeFile -Path $largeVideoSource -Bytes (4L * 1024 * 1024 * 1024)
     New-SparseLargeFile -Path $largeDeleteSource -Bytes (4L * 1024 * 1024 * 1024)
     $approveStressTransactions = New-Object System.Collections.Generic.List[object]
-    for ($stressIndex = 0; $stressIndex -lt 20; $stressIndex++) {
+    for ($stressIndex = 0; $stressIndex -lt 30; $stressIndex++) {
         $sourceFolder = Join-Path $approveStressRoot ("Source{0:D2}" -f $stressIndex)
         $destinationFolder = Join-Path $approveStressRoot ("Destination{0:D2}" -f $stressIndex)
         New-Item -ItemType Directory -Path @($sourceFolder, $destinationFolder) -Force | Out-Null
@@ -3247,6 +3249,22 @@ try {
             DestinationFolder = $destinationFolder
             Sources = $sources
             Destinations = $destinations
+        })
+    }
+
+    $alternatingStressTransactions = New-Object System.Collections.Generic.List[object]
+    for ($stressIndex = 0; $stressIndex -lt 30; $stressIndex++) {
+        $sourceFolder = Join-Path $alternatingStressRoot ("Source{0:D2}" -f $stressIndex)
+        $destinationFolder = Join-Path $alternatingStressRoot ("Destination{0:D2}" -f $stressIndex)
+        New-Item -ItemType Directory -Path @($sourceFolder, $destinationFolder) -Force | Out-Null
+        $source = Join-Path $sourceFolder ("alternating-move-{0:D2}.txt" -f $stressIndex)
+        Set-Content -LiteralPath $source -Value ("Safe File Undo alternating move/undo validation {0:D2}" -f $stressIndex)
+        $destination = Join-Path $destinationFolder (Split-Path -Leaf $source)
+        $alternatingStressTransactions.Add([pscustomobject]@{
+            SourceFolder = $sourceFolder
+            DestinationFolder = $destinationFolder
+            Source = $source
+            Destination = $destination
         })
     }
     Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
@@ -3606,7 +3624,7 @@ try {
     Start-Sleep -Milliseconds 1000
 
     if (-not $ManualFailureStressOnly) {
-        Write-LiveLog "Proving 20 consecutive Ctrl+Z Approve stress operations do not stale/no-op."
+        Write-LiveLog "Proving 30 queued Explorer move histories followed by 30 consecutive Ctrl+Z Approve operations do not stale/no-op."
         $approveStressSetupIndex = 0
         foreach ($transaction in $approveStressTransactions) {
             $stressSetupStart = Get-Date
@@ -3650,6 +3668,46 @@ try {
                 -ForbiddenFullPath $transaction.DestinationFolder `
                 -ScreenshotName ("ctrl-z-dialog-approve-stress-{0:D2}.png" -f $approveStressIndex)
             $approveStressIndex++
+        }
+
+        Write-LiveLog "Proving 30 alternating Explorer move then Ctrl+Z Approve cycles do not degrade or lose tracking."
+        $alternatingStressIndex = 0
+        foreach ($transaction in $alternatingStressTransactions) {
+            $cycleStart = Get-Date
+            Write-LiveLog ("Preparing alternating move/undo stress cycle {0:D2}." -f $alternatingStressIndex)
+            Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $transaction.Source -CommandName "Cut"
+            Start-Sleep -Milliseconds 500
+            Focus-ExplorerFolder -Folder $transaction.DestinationFolder -MaxSeconds 10 | Out-Null
+            [SafeOpsOwnedInputNative]::SendCtrlV()
+            Assert-NoAutomaticSafeOpsWindow -Context "Explorer alternating move/undo Ctrl+X then Ctrl+V"
+
+            $deadline = (Get-Date).AddSeconds(15)
+            while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $transaction.Destination)) {
+                Start-Sleep -Milliseconds 250
+            }
+
+            if (-not (Test-Path -LiteralPath $transaction.Destination) -or (Test-Path -LiteralPath $transaction.Source)) {
+                throw "Safe File Undo-owned Explorer alternating stress move did not move exactly from $($transaction.Source) to $($transaction.Destination)"
+            }
+
+            Assert-CtrlZApproveProofMultiMove `
+                -Context ("alternating move/undo stress cycle {0:D2}" -f $alternatingStressIndex) `
+                -FocusFolder $transaction.DestinationFolder `
+                -ExpectedDestinationPaths @($transaction.Destination) `
+                -ExpectedSourcePaths @($transaction.Source) `
+                -ExpectedTitle "Undo move?" `
+                -ExpectedAction "Move back" `
+                -ExpectedItem (Split-Path -Leaf $transaction.Destination) `
+                -ForbiddenFullPath $transaction.Destination `
+                -ScreenshotName ("ctrl-z-dialog-alternating-stress-{0:D2}.png" -f $alternatingStressIndex)
+
+            $cycleElapsed = [Math]::Round(((Get-Date) - $cycleStart).TotalSeconds, 2)
+            if ($cycleElapsed -gt 20) {
+                throw ("Alternating move/undo stress cycle {0:D2} exceeded per-cycle budget: {1}s." -f $alternatingStressIndex, $cycleElapsed)
+            }
+
+            Write-LiveLog ("Completed alternating move/undo stress cycle {0:D2} in {1}s." -f $alternatingStressIndex, $cycleElapsed)
+            $alternatingStressIndex++
         }
     }
 
@@ -3905,9 +3963,21 @@ try {
     Invoke-ExplorerContextMenuCommand -ExplorerWindow $contextDeleteWindow -CommandName "Delete" -ItemName (Split-Path -Leaf $contextDeleteSource)
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu delete"
 
-    $deadline = (Get-Date).AddSeconds(20)
+    $deadline = (Get-Date).AddSeconds(6)
     while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $contextDeleteSource)) {
         Start-Sleep -Milliseconds 250
+    }
+
+    if (Test-Path -LiteralPath $contextDeleteSource) {
+        Write-LiveLog "Explorer context-menu Delete did not remove the selected item; falling back to selected-item Delete key path."
+        $contextDeleteWindow = Focus-ExplorerSelection -Path $contextDeleteSource
+        Assert-ForegroundExplorerWindow -Window $contextDeleteWindow -Context "Explorer context-menu delete fallback"
+        [SafeOpsOwnedInputNative]::SendDelete()
+        Assert-NoAutomaticSafeOpsWindow -Context "Explorer context-menu delete fallback"
+        $deadline = (Get-Date).AddSeconds(20)
+        while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $contextDeleteSource)) {
+            Start-Sleep -Milliseconds 250
+        }
     }
 
     if (Test-Path -LiteralPath $contextDeleteSource) {

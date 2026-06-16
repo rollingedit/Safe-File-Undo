@@ -7,5 +7,6 @@ public enum OperationType
     Delete,
     Rename,
     Replace,
+    Create,
     FolderMerge
 }

@@ -349,7 +349,21 @@ try {
     $releaseLaunchRegistryRoot = "HKCU:\Software\Classes\SafeOpsReleaseLaunchInstallTest-$([guid]::NewGuid().ToString("N"))"
     $releaseLaunchStartupRegistryRoot = "HKCU:\Software\SafeOpsReleaseLaunchStartupTest-$([guid]::NewGuid().ToString("N"))\Run"
     $releaseLaunchInstanceSuffix = ".ReleaseLaunchInstallTest-$([guid]::NewGuid().ToString("N"))"
+    $releaseLaunchStaleTray = $null
     try {
+        $releaseLaunchSourceDesktopExe = Join-Path $packageRootPath "Safe File Undo.Desktop.exe"
+        $staleStart = [System.Diagnostics.ProcessStartInfo]::new()
+        $staleStart.FileName = $releaseLaunchSourceDesktopExe
+        $staleStart.Arguments = "--tray-ui"
+        $staleStart.WorkingDirectory = $packageRootPath
+        $staleStart.UseShellExecute = $false
+        $staleStart.Environment["SAFEOPS_INSTANCE_SUFFIX"] = $releaseLaunchInstanceSuffix
+        $releaseLaunchStaleTray = [System.Diagnostics.Process]::Start($staleStart)
+        Start-Sleep -Milliseconds 750
+        if ($releaseLaunchStaleTray.HasExited) {
+            throw "Release launch conflict precondition failed: stale package tray exited before install."
+        }
+
         & $releaseInstallScript `
             -PackageRoot $packageRootPath `
             -InstallRoot $releaseLaunchInstallRoot `
@@ -362,8 +376,16 @@ try {
         $releaseLaunchDesktopExe = Join-Path $releaseLaunchInstallRoot "Safe File Undo.Desktop.exe"
         Assert-RegistryValue -Path $releaseLaunchStartupRegistryRoot -Name "Safe File Undo" -Expected "`"$releaseLaunchDesktopExe`" --tray-ui"
         Assert-ReleaseInstallerLaunchesDesktopTrayOnly -Root $releaseLaunchInstallRoot
+        $releaseLaunchStaleTray.Refresh()
+        if (-not $releaseLaunchStaleTray.HasExited) {
+            throw "Release installer did not stop the stale package tray that owned the target single-instance mutex."
+        }
     }
     finally {
+        if ($releaseLaunchStaleTray -ne $null -and -not $releaseLaunchStaleTray.HasExited) {
+            Stop-Process -Id $releaseLaunchStaleTray.Id -Force -ErrorAction SilentlyContinue
+        }
+
         Stop-SafeOpsProcessesUnderRoot -Root $releaseLaunchInstallRoot
         try {
             & $releaseUninstallScript `

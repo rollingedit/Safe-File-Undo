@@ -241,6 +241,59 @@ if ($Launch) {
         throw "Windows Sandbox is already running: $processList. Close the existing Sandbox session or rerun with -AllowExistingSandbox if you intentionally want to reuse the active Sandbox environment."
     }
 
-    Start-Process -FilePath $sandboxExe -ArgumentList "`"$wsbPath`""
-    Write-Host "Windows Sandbox launched. Check the result log after the Sandbox run finishes."
+    $startedSandbox = Start-Process -FilePath $sandboxExe -ArgumentList "`"$wsbPath`"" -PassThru
+    Write-Host "Windows Sandbox launched. Waiting for completion..."
+
+    $deadline = (Get-Date).AddMinutes(75)
+    $lastPrintedLine = $null
+    $finalResult = $null
+    while ((Get-Date) -lt $deadline) {
+        if (Test-Path -LiteralPath $resultPath) {
+            $content = @(Get-Content -LiteralPath $resultPath -ErrorAction SilentlyContinue)
+            if ($content.Count -gt 0) {
+                $lastLine = $content[-1]
+                if ($lastLine -ne $lastPrintedLine) {
+                    Write-Host $lastLine
+                    $lastPrintedLine = $lastLine
+                }
+
+                $failure = @($content | Where-Object { $_ -match '^FAIL:' } | Select-Object -First 1)
+                if ($failure.Count -gt 0) {
+                    $finalResult = $failure[0]
+                    break
+                }
+
+                if ($lastLine -eq "PASS") {
+                    $finalResult = "PASS"
+                    break
+                }
+            }
+        }
+
+        Start-Sleep -Seconds 2
+    }
+
+    if ($finalResult -eq $null) {
+        $finalResult = "TIMEOUT"
+    }
+
+    if (-not $AllowExistingSandbox) {
+        Get-Process WindowsSandbox,WindowsSandboxClient -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+        Write-Host "Windows Sandbox closed."
+    }
+    elseif (-not $startedSandbox.HasExited) {
+        Write-Host "Windows Sandbox left running because -AllowExistingSandbox was used."
+    }
+
+    if ($finalResult -eq "PASS") {
+        Write-Host "Windows Sandbox validation passed."
+        return
+    }
+
+    if ($finalResult -eq "TIMEOUT") {
+        throw "Windows Sandbox validation timed out. Result log: $resultPath"
+    }
+
+    throw "Windows Sandbox validation failed: $finalResult"
 }

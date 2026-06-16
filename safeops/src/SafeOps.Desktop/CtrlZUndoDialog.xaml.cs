@@ -126,6 +126,24 @@ public partial class CtrlZUndoDialog : Window
         return NativeCtrlZUndoDialog.SelfTestMultiItemLayout(preview);
     }
 
+    internal static bool SelfTestNativeThemeContract()
+    {
+        var preview = new OwnedUndoPreview(
+            Guid.NewGuid(),
+            "Copy",
+            "Copy file",
+            "Remove copied file.",
+            "Undo copy?",
+            "Remove copied file",
+            "file.txt",
+            null,
+            @"C:\Users\PC\Desktop\file.txt",
+            "file.txt",
+            [new AffectedItemPreview("file.txt", @"C:\Users\PC\Desktop\file.txt", "File")]);
+
+        return NativeCtrlZUndoDialog.SelfTestThemeContract(preview);
+    }
+
     private void RejectButton_Click(object sender, RoutedEventArgs e)
     {
         DialogResult = false;
@@ -441,7 +459,7 @@ public partial class CtrlZUndoDialog : Window
                 _detailsLink = new Forms.LinkLabel
                 {
                     AutoSize = true,
-                    Text = _collapsedDetailsText,
+                    Text = BuildDetailsLinkText(expanded: false),
                     AccessibleName = _collapsedDetailsText,
                     LinkBehavior = Forms.LinkBehavior.HoverUnderline,
                     LinkColor = Drawing.SystemColors.ControlText,
@@ -500,6 +518,7 @@ public partial class CtrlZUndoDialog : Window
 
             AcceptButton = approve;
             CancelButton = reject;
+            ApplyNativeTheme();
         }
 
         private void AddSummaryRows(Forms.TableLayoutPanel root, OwnedUndoPreview preview)
@@ -577,13 +596,26 @@ public partial class CtrlZUndoDialog : Window
 
             return dialog.Width == DialogWidth &&
                 detailsLink is not null &&
-                detailsLink.Text == "Show 3 files" &&
+                detailsLink.Text == "> Show 3 files" &&
                 detailsLink.Left <= 10 &&
                 buttons.Length == 2 &&
                 buttons[0].Text == "Reject" &&
                 buttons[1].Text == "Approve" &&
                 buttons.All(button => button.Width == 74) &&
                 hasBoldLabels;
+        }
+
+        internal static bool SelfTestThemeContract(OwnedUndoPreview preview)
+        {
+            using var dialog = new NativeCtrlZUndoDialog(preview);
+            if (!IsWindowsAppDarkTheme())
+            {
+                return dialog.BackColor == Drawing.SystemColors.Control;
+            }
+
+            return dialog.BackColor == Drawing.Color.FromArgb(32, 32, 32) &&
+                dialog.ForeColor == Drawing.Color.FromArgb(245, 245, 245) &&
+                EnumerateControls(dialog).OfType<Forms.Label>().All(label => label.ForeColor == dialog.ForeColor);
         }
 
         private static IEnumerable<Forms.Control> EnumerateControls(Forms.Control root)
@@ -666,7 +698,71 @@ public partial class CtrlZUndoDialog : Window
 
             _detailsVisible = !_detailsVisible;
             _detailsBox.Visible = _detailsVisible;
-            _detailsLink.Text = _detailsVisible ? "Hide files" : _collapsedDetailsText;
+            _detailsLink.Text = BuildDetailsLinkText(_detailsVisible);
+        }
+
+        private string BuildDetailsLinkText(bool expanded)
+        {
+            return expanded ? "v Hide files" : $"> {_collapsedDetailsText}";
+        }
+
+        private void ApplyNativeTheme()
+        {
+            if (!IsWindowsAppDarkTheme())
+            {
+                return;
+            }
+
+            Drawing.Color background = Drawing.Color.FromArgb(32, 32, 32);
+            Drawing.Color foreground = Drawing.Color.FromArgb(245, 245, 245);
+            Drawing.Color secondary = Drawing.Color.FromArgb(222, 222, 222);
+            Drawing.Color buttonBackground = Drawing.Color.FromArgb(48, 48, 48);
+            Drawing.Color buttonBorder = Drawing.Color.FromArgb(120, 120, 120);
+
+            BackColor = background;
+            ForeColor = foreground;
+            ApplyNativeThemeToControls(this, background, foreground, secondary, buttonBackground, buttonBorder);
+            HandleCreated += (_, _) => TrySetDarkTitleBar(Handle);
+        }
+
+        private static void ApplyNativeThemeToControls(
+            Forms.Control root,
+            Drawing.Color background,
+            Drawing.Color foreground,
+            Drawing.Color secondary,
+            Drawing.Color buttonBackground,
+            Drawing.Color buttonBorder)
+        {
+            foreach (Forms.Control control in root.Controls)
+            {
+                switch (control)
+                {
+                    case Forms.Button button:
+                        button.BackColor = buttonBackground;
+                        button.ForeColor = foreground;
+                        button.FlatStyle = Forms.FlatStyle.Flat;
+                        button.FlatAppearance.BorderColor = buttonBorder;
+                        break;
+                    case Forms.LinkLabel link:
+                        link.BackColor = background;
+                        link.ForeColor = secondary;
+                        link.LinkColor = secondary;
+                        link.ActiveLinkColor = foreground;
+                        link.VisitedLinkColor = secondary;
+                        break;
+                    case Forms.TextBox textBox:
+                        textBox.BackColor = Drawing.Color.FromArgb(24, 24, 24);
+                        textBox.ForeColor = secondary;
+                        textBox.BorderStyle = Forms.BorderStyle.FixedSingle;
+                        break;
+                    default:
+                        control.BackColor = background;
+                        control.ForeColor = foreground;
+                        break;
+                }
+
+                ApplyNativeThemeToControls(control, background, foreground, secondary, buttonBackground, buttonBorder);
+            }
         }
     }
 

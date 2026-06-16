@@ -243,6 +243,11 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            if (!CtrlZUndoDialog.SelfTestNativeThemeContract())
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
             TraceSelfTest("single and dialog contracts passed");
 
             string batchRoot = Path.Combine(root, "Batch");
@@ -377,6 +382,125 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
             TraceSelfTest("batch delete undo redo passed");
+
+            string singleDeleteRoot = Path.Combine(root, "SingleDelete");
+            Directory.CreateDirectory(singleDeleteRoot);
+            string singleDeleteOriginal = Path.Combine(singleDeleteRoot, "deleted-single.txt");
+            string singleDeletePayload = Path.Combine(singleDeleteRoot, "payload-single.txt");
+            File.WriteAllText(singleDeletePayload, "single delete");
+            Guid singleDeleteTransactionId = setupWorkspace.RecordObservedDeleteFromPayload(singleDeleteOriginal, singleDeletePayload);
+            BrokerResult singleDeleteUndoResult = setupWorkspace.RunBroker(["--undo", singleDeleteTransactionId.ToString("D")]);
+            if (singleDeleteUndoResult.ExitCode != 0 ||
+                !File.Exists(singleDeleteOriginal) ||
+                File.ReadAllText(singleDeleteOriginal) != "single delete")
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+            TraceSelfTest("single observed delete undo passed");
+
+            using (SafeOpsWorkspace orderingWorkspace = SafeOpsWorkspace.Open(Path.Combine(root, "ActiveOrdering")))
+            {
+                string orderingRoot = Path.Combine(root, "ActiveOrderingData");
+                Directory.CreateDirectory(orderingRoot);
+                string staleDeleteOriginal = Path.Combine(orderingRoot, "older-delete.txt");
+                string staleDeletePayload = Path.Combine(orderingRoot, "older-delete-payload.txt");
+                string orderingRenameOriginal = Path.Combine(orderingRoot, "rename-original.txt");
+                string orderingRenameDestination = Path.Combine(orderingRoot, "rename-destination.txt");
+                File.WriteAllText(staleDeletePayload, "older delete");
+                File.WriteAllText(orderingRenameDestination, "newer rename");
+
+                DateTimeOffset observedBase = DateTimeOffset.UtcNow;
+                orderingWorkspace.RecordObservedDeleteBatchFromPayloads(
+                    [new ObservedDeletePayload(staleDeleteOriginal, staleDeletePayload)],
+                    observedBase);
+                Guid orderingRenameTransactionId = orderingWorkspace.RecordObservedRenameBatch(
+                    [new ObservedPathPair(orderingRenameOriginal, orderingRenameDestination)],
+                    observedBase.AddMilliseconds(100));
+                OwnedUndoPreview orderingPreview = orderingWorkspace.FindMostRecentAvailableUndoPreview()
+                    ?? throw new InvalidOperationException("Safe File Undo active ordering smoke did not find an undo transaction.");
+                if (orderingPreview.TransactionId != orderingRenameTransactionId ||
+                    orderingPreview.Title != "Undo rename?")
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+            }
+            TraceSelfTest("active ordering passed");
+
+            if (!ExplorerNativeOperationWatcher.IsExplorerGeneratedCopyNameForSelfTest("report.txt", "report - Copy.txt") ||
+                !ExplorerNativeOperationWatcher.IsExplorerGeneratedCopyNameForSelfTest("report.txt", "report - Copy (2).txt") ||
+                !ExplorerNativeOperationWatcher.IsExplorerGeneratedCopyNameForSelfTest("report.txt", "report (1).txt") ||
+                ExplorerNativeOperationWatcher.IsExplorerGeneratedCopyNameForSelfTest("report.txt", "other (1).txt"))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+            TraceSelfTest("generated copy name matching passed");
+
+            if (ExplorerNativeOperationWatcher.ShouldFlushPendingClipboardBatchForSelfTest(
+                    force: false,
+                    idleTime: TimeSpan.FromMilliseconds(100)) ||
+                !ExplorerNativeOperationWatcher.ShouldFlushPendingClipboardBatchForSelfTest(
+                    force: true,
+                    idleTime: TimeSpan.Zero) ||
+                !ExplorerNativeOperationWatcher.ShouldFlushPendingClipboardBatchForSelfTest(
+                    force: false,
+                    idleTime: TimeSpan.FromSeconds(1)))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+            TraceSelfTest("clipboard batch flush guard passed");
+
+            using (SafeOpsWorkspace createWorkspace = SafeOpsWorkspace.Open(Path.Combine(root, "ObservedCreate")))
+            {
+                string createRoot = Path.Combine(root, "ObservedCreateData");
+                Directory.CreateDirectory(createRoot);
+                string createdPath = Path.Combine(createRoot, "new-file.txt");
+                File.WriteAllText(createdPath, "created bytes");
+                Guid createTransactionId = createWorkspace.RecordObservedCreate(createdPath);
+                OwnedUndoPreview createPreview = createWorkspace.FindMostRecentAvailableUndoPreview()
+                    ?? throw new InvalidOperationException("Safe File Undo create smoke did not find an undo transaction.");
+                if (createPreview.TransactionId != createTransactionId ||
+                    createPreview.Title != "Undo create?" ||
+                    createPreview.Action != "Remove created item")
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+
+                BrokerResult createUndoResult = createWorkspace.RunBroker(["--undo", createTransactionId.ToString("D")]);
+                OwnedUndoPreview createRedoPreview = createWorkspace.FindMostRecentAvailableRedoPreview()
+                    ?? throw new InvalidOperationException("Safe File Undo create smoke did not find a redo transaction.");
+                if (createUndoResult.ExitCode != 0 ||
+                    File.Exists(createdPath) ||
+                    createRedoPreview.Title != "Redo create?")
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+
+                BrokerResult createRedoResult = createWorkspace.RunRedo(createTransactionId);
+                OwnedUndoPreview createRedonePreview = createWorkspace.FindMostRecentAvailableUndoPreview()
+                    ?? throw new InvalidOperationException("Safe File Undo create smoke did not find a redone undo transaction.");
+                if (createRedoResult.ExitCode != 0 ||
+                    !File.Exists(createdPath) ||
+                    File.ReadAllText(createdPath) != "created bytes" ||
+                    createRedonePreview.Title != "Undo create?")
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+
+                createWorkspace.RemoveActiveUndo(createRedonePreview.TransactionId);
+                if (createWorkspace.FindMostRecentAvailableUndoPreview()?.TransactionId == createRedonePreview.TransactionId)
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+            }
+            TraceSelfTest("observed create undo redo passed");
 
             setupWorkspace.ResetActiveUndoSession();
             if (setupWorkspace.FindMostRecentAvailableUndoPreview() is null)

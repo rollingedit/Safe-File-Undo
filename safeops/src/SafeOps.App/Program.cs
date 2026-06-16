@@ -1100,9 +1100,12 @@ if (args is ["--self-test-cli-undo-delete"])
     }
 
     TransactionRecord undone = RunUndo(root, completed.Id);
+    IReadOnlyList<TransactionStepRecord> undoSteps = new SqliteTransactionStepRepository(new SafeOpsDatabase(Path.Combine(root, StorageConstants.DatabaseFileName)))
+        .List(completed.Id);
     if (undone.Status != TransactionStatus.Undone ||
         undone.UndoStatus != UndoStatus.Undone ||
-        File.ReadAllText(source) != "persistent undo bytes")
+        File.ReadAllText(source) != "persistent undo bytes" ||
+        !undoSteps.Any(step => step.StepType == "UndoDelete" && step.Status == "Completed"))
     {
         throw new InvalidOperationException("CLI undo smoke did not restore the deleted file.");
     }
@@ -2053,6 +2056,7 @@ static TransactionRecord RunUndo(string root, Guid transactionId)
     return transaction.OperationType switch
     {
         OperationType.Delete => RunDeleteUndo(root, transaction, transactions, steps, payloads),
+        OperationType.Create => RunCreateUndo(transaction, transactions, steps, payloads, items),
         OperationType.Move => RunMoveUndo(transaction, transactions, steps, items),
         OperationType.Copy => RunCopyUndo(root, transaction, transactions, steps, payloads, items),
         OperationType.Replace => RunReplaceUndo(root, transaction, transactions, steps, payloads, items),
@@ -2073,7 +2077,7 @@ static TransactionRecord RunDeleteUndo(
         .Where(step => step.StepType == "MoveToPayload" && step.Status == "Completed")
         .ToArray();
     IReadOnlyList<PayloadRecord> transactionPayloads = payloads.ListByTransaction(transaction.Id);
-    if (deleteSteps.Count > 1 || transactionPayloads.Count > 1)
+    if (deleteSteps.Count > 0 || transactionPayloads.Count > 1)
     {
         return RunDeleteBatchUndo(transaction, transactions, steps, payloads, deleteSteps, transactionPayloads);
     }
@@ -2118,6 +2122,65 @@ static TransactionRecord RunMoveUndo(
     SafeMovePlan plan = ReconstructMovePlan(transaction, items);
     var runner = new SafeMoveOperationRunner(new SafeMoveService(), transactions, steps, items);
     return runner.Undo(plan);
+}
+
+static TransactionRecord RunCreateUndo(
+    TransactionRecord transaction,
+    SqliteTransactionRepository transactions,
+    SqliteTransactionStepRepository steps,
+    SqlitePayloadRepository payloads,
+    SqliteTransactionItemRepository items)
+{
+    IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
+    IReadOnlyList<PayloadRecord> transactionPayloads = payloads.ListByTransaction(transaction.Id);
+    EnsureUndoAvailableForBatch(transaction, transactionPayloads);
+    TransactionItemRecord[] createItems = storedItems
+        .Where(item => string.Equals(item.Status, "Completed", StringComparison.Ordinal))
+        .ToArray();
+    if (createItems.Length == 0)
+    {
+        throw new InvalidOperationException($"Create transaction is missing exact undo items: {transaction.Id:D}");
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.UndoPlanning, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+
+    int order = steps.List(transaction.Id).Count + 1;
+    var undoSteps = new List<(TransactionItemRecord Item, Guid StepId)>();
+    foreach (TransactionItemRecord item in createItems.Reverse())
+    {
+        if (string.IsNullOrWhiteSpace(item.CurrentPath))
+        {
+            throw new InvalidOperationException($"Create transaction is missing exact undo paths: {transaction.Id:D}");
+        }
+
+        Guid stepId = Guid.NewGuid();
+        steps.Add(new TransactionStepRecord(stepId, transaction.Id, order++, "UndoCreate", "Pending", item.CurrentPath, null, null));
+        undoSteps.Add((item, stepId));
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undoing, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+
+    foreach ((TransactionItemRecord item, Guid stepId) in undoSteps)
+    {
+        steps.UpdateStatus(stepId, "Started");
+        try
+        {
+            EnsureCurrentItemMatchesRecordedSnapshot(item);
+            DeletePathForBatchUndo(item.CurrentPath!);
+            steps.UpdateStatus(stepId, "Completed");
+        }
+        catch
+        {
+            MarkBatchUndoFailed(transactions, steps, transaction, stepId);
+            throw;
+        }
+    }
+
+    transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, DateTimeOffset.UtcNow);
+    transactions.Upsert(transaction);
+    return transaction;
 }
 
 static TransactionRecord RunRenameUndo(

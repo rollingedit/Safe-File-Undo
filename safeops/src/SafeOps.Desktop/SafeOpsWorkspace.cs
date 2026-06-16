@@ -101,19 +101,19 @@ public sealed class SafeOpsWorkspace : IDisposable
         return RecordObservedRenameBatch([new ObservedPathPair(sourcePath, destinationPath)]);
     }
 
-    public Guid RecordObservedCopyBatch(IReadOnlyList<ObservedPathPair> pairs)
+    public Guid RecordObservedCopyBatch(IReadOnlyList<ObservedPathPair> pairs, DateTimeOffset? observedAtUtc = null)
     {
-        return RecordObservedBatch(OperationType.Copy, "Copy", pairs);
+        return RecordObservedBatch(OperationType.Copy, "Copy", pairs, observedAtUtc);
     }
 
-    public Guid RecordObservedMoveBatch(IReadOnlyList<ObservedPathPair> pairs)
+    public Guid RecordObservedMoveBatch(IReadOnlyList<ObservedPathPair> pairs, DateTimeOffset? observedAtUtc = null)
     {
-        return RecordObservedBatch(OperationType.Move, "Move", pairs);
+        return RecordObservedBatch(OperationType.Move, "Move", pairs, observedAtUtc);
     }
 
-    public Guid RecordObservedRenameBatch(IReadOnlyList<ObservedPathPair> pairs)
+    public Guid RecordObservedRenameBatch(IReadOnlyList<ObservedPathPair> pairs, DateTimeOffset? observedAtUtc = null)
     {
-        return RecordObservedBatch(OperationType.Rename, "Rename", pairs);
+        return RecordObservedBatch(OperationType.Rename, "Rename", pairs, observedAtUtc);
     }
 
     public Guid RecordObservedDeleteFromPayload(string originalPath, string observedPayloadPath)
@@ -121,7 +121,105 @@ public sealed class SafeOpsWorkspace : IDisposable
         return RecordObservedDeleteBatchFromPayloads([new ObservedDeletePayload(originalPath, observedPayloadPath)]);
     }
 
-    public Guid RecordObservedDeleteBatchFromPayloads(IReadOnlyList<ObservedDeletePayload> deletes)
+    public Guid RecordObservedCreate(string createdPath)
+    {
+        return RecordObservedCreateBatch([createdPath]);
+    }
+
+    public Guid RecordObservedCreateBatch(IReadOnlyList<string> createdPaths, DateTimeOffset? observedAtUtc = null)
+    {
+        string[] normalizedPaths = createdPaths
+            .Select(Path.GetFullPath)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        if (normalizedPaths.Length == 0)
+        {
+            throw new InvalidOperationException("Observed create requires at least one path.");
+        }
+
+        foreach (string path in normalizedPaths)
+        {
+            if (!File.Exists(path) && !Directory.Exists(path))
+            {
+                throw new InvalidOperationException("Observed create requires existing created paths.");
+            }
+        }
+
+        DateTimeOffset now = NormalizeObservedUtc(observedAtUtc);
+        Guid transactionId = Guid.NewGuid();
+        string summary = normalizedPaths.Length == 1
+            ? $$"""{"text":"Create {{EscapeJson(normalizedPaths[0])}}"}"""
+            : $$"""{"text":"Create {{normalizedPaths.Length}} items"}""";
+        var transaction = new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.Create,
+            SafeOps.Core.TransactionStatus.Completed,
+            SafeOps.Core.UndoStatus.Available,
+            summary);
+        _transactions.Upsert(transaction);
+
+        int order = 1;
+        foreach (string createdPath in normalizedPaths)
+        {
+            string payloadPath = new PayloadStoreManager(PayloadRoot)
+                .SelectStore(createdPath)
+                .CreatePayloadPath(transactionId, createdPath);
+            Directory.CreateDirectory(Path.GetDirectoryName(payloadPath)!);
+            CopyPathForRedo(createdPath, payloadPath);
+
+            bool isDirectory = Directory.Exists(createdPath);
+            FileInfo? fileInfo = isDirectory ? null : new FileInfo(createdPath);
+            long bytes = GetPathBytes(createdPath);
+            _steps.Add(new TransactionStepRecord(
+                Guid.NewGuid(),
+                transactionId,
+                order++,
+                "Create",
+                "Completed",
+                null,
+                createdPath,
+                payloadPath));
+            _payloads.Upsert(new PayloadRecord(
+                Guid.NewGuid(),
+                transactionId,
+                payloadPath,
+                bytes,
+                now,
+                now.Add(RetentionSettings.Default.PayloadRetention),
+                false,
+                "Active"));
+            _items.Add(new TransactionItemRecord(
+                Guid.NewGuid(),
+                transactionId,
+                isDirectory ? "Directory" : "File",
+                null,
+                createdPath,
+                null,
+                createdPath,
+                payloadPath,
+                true,
+                false,
+                null,
+                fileInfo?.Length,
+                null,
+                null,
+                fileInfo is null ? null : new DateTimeOffset(fileInfo.LastWriteTimeUtc, TimeSpan.Zero),
+                null,
+                null,
+                null,
+                null,
+                null,
+                "Completed",
+                null));
+        }
+
+        RegisterActiveUndo(transactionId, now);
+        return transactionId;
+    }
+
+    public Guid RecordObservedDeleteBatchFromPayloads(IReadOnlyList<ObservedDeletePayload> deletes, DateTimeOffset? observedAtUtc = null)
     {
         ObservedDeletePayload[] normalizedDeletes = deletes
             .Select(delete => new ObservedDeletePayload(Path.GetFullPath(delete.OriginalPath), Path.GetFullPath(delete.PayloadPath)))
@@ -140,7 +238,7 @@ public sealed class SafeOpsWorkspace : IDisposable
             }
         }
 
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        DateTimeOffset now = NormalizeObservedUtc(observedAtUtc);
         Guid transactionId = Guid.NewGuid();
         var transaction = new TransactionRecord(
             transactionId,
@@ -392,7 +490,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         return transactionId;
     }
 
-    private Guid RecordObservedBatch(OperationType operationType, string stepType, IReadOnlyList<ObservedPathPair> pairs)
+    private Guid RecordObservedBatch(OperationType operationType, string stepType, IReadOnlyList<ObservedPathPair> pairs, DateTimeOffset? observedAtUtc = null)
     {
         ObservedPathPair[] normalizedPairs = pairs
             .Select(pair => new ObservedPathPair(Path.GetFullPath(pair.SourcePath), Path.GetFullPath(pair.DestinationPath)))
@@ -423,7 +521,7 @@ public sealed class SafeOpsWorkspace : IDisposable
             }
         }
 
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        DateTimeOffset now = NormalizeObservedUtc(observedAtUtc);
         Guid transactionId = Guid.NewGuid();
         string summary = normalizedPairs.Length == 1
             ? $$"""{"text":"{{stepType}} {{EscapeJson(normalizedPairs[0].SourcePath)}} to {{EscapeJson(normalizedPairs[0].DestinationPath)}}"}"""
@@ -715,7 +813,7 @@ public sealed class SafeOpsWorkspace : IDisposable
             .Where(step => string.Equals(step.Status, "Completed", StringComparison.Ordinal))
             .OrderBy(step => step.StepOrder)
             .ToArray();
-        if (steps.Count <= 1)
+        if (steps.Count <= 1 && transaction.OperationType != OperationType.Create)
         {
             return false;
         }
@@ -724,6 +822,9 @@ public sealed class SafeOpsWorkspace : IDisposable
         {
             case OperationType.Copy:
                 redoTransactionId = RedoCopyBatch(steps);
+                return true;
+            case OperationType.Create:
+                redoTransactionId = RedoCreateBatch(steps);
                 return true;
             case OperationType.Move:
                 redoTransactionId = RedoMoveLikeBatch(OperationType.Move, steps);
@@ -758,6 +859,28 @@ public sealed class SafeOpsWorkspace : IDisposable
         }
 
         return RecordObservedCopyBatch(pairs);
+    }
+
+    private Guid RedoCreateBatch(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord[] createSteps = steps
+            .Where(step => string.Equals(step.StepType, "Create", StringComparison.Ordinal))
+            .ToArray();
+        if (createSteps.Length == 0)
+        {
+            throw new InvalidOperationException("Redo create batch is missing create steps.");
+        }
+
+        var createdPaths = new List<string>();
+        foreach (TransactionStepRecord step in createSteps)
+        {
+            string payloadPath = step.PayloadPath ?? throw new InvalidOperationException("Redo create batch is missing payload paths.");
+            string createdPath = step.ToPath ?? throw new InvalidOperationException("Redo create batch is missing created paths.");
+            CopyPathForRedo(payloadPath, createdPath);
+            createdPaths.Add(createdPath);
+        }
+
+        return RecordObservedCreateBatch(createdPaths);
     }
 
     private Guid RedoMoveLikeBatch(OperationType operationType, IReadOnlyList<TransactionStepRecord> steps)
@@ -828,6 +951,19 @@ public sealed class SafeOpsWorkspace : IDisposable
         RegisterActiveUndo(transactionId, transaction.CreatedAtUtc);
     }
 
+    public void RemoveActiveUndo(Guid transactionId)
+    {
+        using SqliteConnection connection = _database.OpenConnection();
+        using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = """
+            DELETE FROM active_undo_entries
+            WHERE session_id = $sessionId AND transaction_id = $transactionId;
+            """;
+        command.Parameters.AddWithValue("$sessionId", NativeExplorerSessionId);
+        command.Parameters.AddWithValue("$transactionId", transactionId.ToString("D"));
+        command.ExecuteNonQuery();
+    }
+
     internal IReadOnlyList<Guid> ListActiveUndoTransactionIdsForSelfTest(int limit) => ListActiveUndoTransactionIds(limit);
 
     private void RegisterActiveUndo(Guid transactionId, DateTimeOffset createdAtUtc)
@@ -863,13 +999,13 @@ public sealed class SafeOpsWorkspace : IDisposable
             SELECT transaction_id
             FROM active_undo_entries
             WHERE session_id = $sessionId
-            ORDER BY sequence DESC;
+            ORDER BY created_at_utc DESC, sequence DESC;
             """
             : """
             SELECT transaction_id
             FROM active_undo_entries
             WHERE session_id = $sessionId
-            ORDER BY sequence DESC
+            ORDER BY created_at_utc DESC, sequence DESC
             LIMIT $limit;
             """;
         command.Parameters.AddWithValue("$sessionId", NativeExplorerSessionId);
@@ -900,6 +1036,11 @@ public sealed class SafeOpsWorkspace : IDisposable
         command.Parameters.AddWithValue("$sessionId", NativeExplorerSessionId);
         object? value = command.ExecuteScalar();
         return value is long sequence ? sequence : Convert.ToInt64(value, CultureInfo.InvariantCulture);
+    }
+
+    private static DateTimeOffset NormalizeObservedUtc(DateTimeOffset? observedAtUtc)
+    {
+        return (observedAtUtc ?? DateTimeOffset.UtcNow).ToUniversalTime();
     }
 
     public string GetTransactionDetail(Guid id)
@@ -983,6 +1124,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         UndoPromptText? prompt = transaction.OperationType switch
         {
             OperationType.Delete => BuildDeleteUndoPrompt(completedSteps),
+            OperationType.Create => BuildCreateUndoPrompt(completedSteps),
             OperationType.Move => BuildSinglePathUndoPrompt(
                 completedSteps,
                 "Move",
@@ -1050,6 +1192,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         UndoPromptText? prompt = transaction.OperationType switch
         {
             OperationType.Delete => BuildRedoDeletePrompt(completedSteps),
+            OperationType.Create => BuildRedoCreatePrompt(completedSteps),
             OperationType.Move => BuildSinglePathUndoPrompt(
                 completedSteps,
                 "Move",
@@ -1144,6 +1287,7 @@ public sealed class SafeOpsWorkspace : IDisposable
         return operationType switch
         {
             OperationType.Delete => item.OriginalPath ?? item.SourcePath ?? item.CurrentPath,
+            OperationType.Create => item.DestinationPath ?? item.CurrentPath,
             OperationType.Copy => item.DestinationPath ?? item.CurrentPath ?? item.SourcePath,
             OperationType.Replace => item.DestinationPath ?? item.CurrentPath ?? item.SourcePath,
             OperationType.Move => item.CurrentPath ?? item.DestinationPath ?? item.SourcePath,
@@ -1326,6 +1470,68 @@ public sealed class SafeOpsWorkspace : IDisposable
             fromPath,
             null,
             $"Delete \"{Path.GetFileName(fromPath)}\" again.");
+    }
+
+    private static UndoPromptText? BuildCreateUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord[] createSteps = steps
+            .Where(candidate => string.Equals(candidate.StepType, "Create", StringComparison.Ordinal))
+            .ToArray();
+        if (createSteps.Length == 0 || createSteps.Any(step => string.IsNullOrWhiteSpace(step.ToPath)))
+        {
+            return null;
+        }
+
+        if (createSteps.Length > 1)
+        {
+            return new UndoPromptText(
+                "Undo create?",
+                "Remove created items",
+                $"{createSteps.Length} items",
+                null,
+                CommonParent(createSteps.Select(step => step.ToPath!).ToArray()),
+                $"Remove {createSteps.Length} created items.");
+        }
+
+        string createdPath = createSteps[0].ToPath!;
+        return new UndoPromptText(
+            "Undo create?",
+            "Remove created item",
+            Path.GetFileName(createdPath) ?? createdPath,
+            null,
+            createdPath,
+            $"Remove created item \"{Path.GetFileName(createdPath)}\" at \"{createdPath}\".");
+    }
+
+    private static UndoPromptText? BuildRedoCreatePrompt(IReadOnlyList<TransactionStepRecord> steps)
+    {
+        TransactionStepRecord[] createSteps = steps
+            .Where(candidate => string.Equals(candidate.StepType, "Create", StringComparison.Ordinal))
+            .ToArray();
+        if (createSteps.Length == 0 || createSteps.Any(step => string.IsNullOrWhiteSpace(step.ToPath)))
+        {
+            return null;
+        }
+
+        if (createSteps.Length > 1)
+        {
+            return new UndoPromptText(
+                "Redo create?",
+                "Create items again",
+                $"{createSteps.Length} items",
+                null,
+                CommonParent(createSteps.Select(step => step.ToPath!).ToArray()),
+                $"Create {createSteps.Length} items again.");
+        }
+
+        string createdPath = createSteps[0].ToPath!;
+        return new UndoPromptText(
+            "Redo create?",
+            "Create again",
+            Path.GetFileName(createdPath) ?? createdPath,
+            null,
+            createdPath,
+            $"Create \"{Path.GetFileName(createdPath)}\" again.");
     }
 
     private static UndoPromptText? BuildCopyUndoPrompt(IReadOnlyList<TransactionStepRecord> steps)

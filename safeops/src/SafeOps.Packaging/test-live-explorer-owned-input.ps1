@@ -180,6 +180,12 @@ public static class SafeOpsOwnedInputNative
         keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
     }
 
+    public static void SendEscape()
+    {
+        keybd_event(0x1B, 0, 0, UIntPtr.Zero);
+        keybd_event(0x1B, 0, 0x0002, UIntPtr.Zero);
+    }
+
     public static void SendCtrlC()
     {
         keybd_event(0x11, 0, 0, UIntPtr.Zero);
@@ -228,6 +234,16 @@ public static class SafeOpsOwnedInputNative
         keybd_event(0x10, 0, 0, UIntPtr.Zero);
         keybd_event(0x5A, 0, 0, UIntPtr.Zero);
         keybd_event(0x5A, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x10, 0, 0x0002, UIntPtr.Zero);
+        keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
+    }
+
+    public static void SendCtrlShiftN()
+    {
+        keybd_event(0x11, 0, 0, UIntPtr.Zero);
+        keybd_event(0x10, 0, 0, UIntPtr.Zero);
+        keybd_event(0x4E, 0, 0, UIntPtr.Zero);
+        keybd_event(0x4E, 0, 0x0002, UIntPtr.Zero);
         keybd_event(0x10, 0, 0x0002, UIntPtr.Zero);
         keybd_event(0x11, 0, 0x0002, UIntPtr.Zero);
     }
@@ -555,6 +571,26 @@ function Assert-NoAutomaticSafeOpsWindow {
         $window = Wait-ForNamedWindow -Name $title -TimeoutSeconds 1
         if ($window -ne $null) {
             throw "$Context opened unexpected window '$title'. Normal Explorer operations must stay silent."
+        }
+    }
+}
+
+function Assert-NoNativeExplorerInterruptedAction {
+    param([string]$Context)
+
+    $root = [System.Windows.Automation.AutomationElement]::RootElement
+    $windows = $root.FindAll(
+        [System.Windows.Automation.TreeScope]::Children,
+        [System.Windows.Automation.Condition]::TrueCondition)
+    foreach ($window in $windows) {
+        $title = $window.Current.Name
+        if ($title -eq "Replace or Skip Files" -or $title -match '^[1-9]\d* Interrupted Actions?$') {
+            Write-LiveLog "$Context opened native Explorer interrupted action '$title'; closing it."
+            [SafeOpsOwnedInputNative]::SetForegroundWindow([IntPtr]$window.Current.NativeWindowHandle)
+            Start-Sleep -Milliseconds 100
+            [SafeOpsOwnedInputNative]::SendEscape()
+            Start-Sleep -Milliseconds 500
+            throw "$Context opened native Explorer interrupted action '$title'. The proof must own or avoid native Explorer modal prompts."
         }
     }
 }
@@ -1422,7 +1458,7 @@ function Save-ElementScreenshot {
     )
 
     $lastError = $null
-    for ($attempt = 1; $attempt -le 3; $attempt++) {
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
         $rect = $Element.Current.BoundingRectangle
         if ($rect.IsEmpty -or $rect.Width -le 0 -or $rect.Height -le 0) {
             $lastError = "empty rectangle: $($Element.Current.Name)"
@@ -1446,11 +1482,18 @@ function Save-ElementScreenshot {
         $bitmap = $null
         $graphics = $null
         try {
+            Start-Sleep -Milliseconds 150
             $bitmap = [System.Drawing.Bitmap]::new($width, $height)
             $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
             $graphics.CopyFromScreen($left, $top, 0, 0, [System.Drawing.Size]::new($width, $height))
             $bitmap.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png)
-            return
+
+            if (Test-ScreenshotHasDialogContent -Path $Path) {
+                return
+            }
+
+            $lastError = "captured dialog before prompt content rendered"
+            Start-Sleep -Milliseconds 250
         }
         catch {
             $lastError = $_.Exception.Message
@@ -1467,7 +1510,39 @@ function Save-ElementScreenshot {
         }
     }
 
-    Write-LiveLog "Screenshot capture skipped for '$($Element.Current.Name)' after retries: $lastError"
+    throw "Screenshot capture failed for '$($Element.Current.Name)' after retries: $lastError"
+}
+
+function Test-ScreenshotHasDialogContent {
+    param([string]$Path)
+
+    $bitmap = $null
+    try {
+        $bitmap = [System.Drawing.Bitmap]::FromFile($Path)
+        $darkPixels = 0
+        $samples = 0
+        for ($y = 0; $y -lt $bitmap.Height; $y += 2) {
+            for ($x = 0; $x -lt $bitmap.Width; $x += 2) {
+                $pixel = $bitmap.GetPixel($x, $y)
+                if ($pixel.R -lt 120 -and $pixel.G -lt 120 -and $pixel.B -lt 120) {
+                    $darkPixels++
+                }
+
+                $samples++
+            }
+        }
+
+        return ($samples -gt 0 -and $darkPixels -ge 150)
+    }
+    catch {
+        Write-LiveLog "Screenshot content check failed for '$Path': $($_.Exception.Message)"
+        return $false
+    }
+    finally {
+        if ($bitmap -ne $null) {
+            $bitmap.Dispose()
+        }
+    }
 }
 
 function Invoke-CtrlZReject {
@@ -1948,6 +2023,127 @@ function Assert-CtrlShiftZRedoProof {
 
     if (-not (Test-Path -LiteralPath $ExpectedSourcePath)) {
         throw "Redo removed the source path for $Context. Source must remain: $ExpectedSourcePath"
+    }
+}
+
+function Assert-CtrlZApproveCreateProof {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string]$ExpectedCreatedPath,
+        [string]$ExpectedItem,
+        [string]$ScreenshotName
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Z Approve after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    if (-not (Test-Path -LiteralPath $ExpectedCreatedPath)) {
+        throw "Ctrl+Z create approve precondition failed for ${Context}: expected created path to exist: $ExpectedCreatedPath"
+    }
+
+    [SafeOpsOwnedInputNative]::SendCtrlZ()
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($ctrlZDialog -eq $null) {
+        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog for create Approve after $Context."
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedCreatedPath)) {
+        throw "Explorer native Ctrl+Z mutated created item before Safe File Undo approval for $Context."
+    }
+
+    $ctrlZScreenshotPath = Join-Path $testRoot $ScreenshotName
+    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
+    Write-LiveLog "Captured Ctrl+Z create approve prompt screenshot: $ctrlZScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $ctrlZDialog `
+        -ExpectedTitle "Undo create?" `
+        -ExpectedAction "Remove created item" `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ExpectedCreatedPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZApprove -Dialog $ctrlZDialog
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and (Test-Path -LiteralPath $ExpectedCreatedPath)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (Test-Path -LiteralPath $ExpectedCreatedPath) {
+        throw "Approve did not run the exact Safe File Undo create undo for $Context. Created path still exists: $ExpectedCreatedPath"
+    }
+}
+
+function Assert-CtrlShiftZRedoCreateProof {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string]$ExpectedCreatedPath,
+        [string]$ExpectedItem,
+        [string]$RejectScreenshotName,
+        [string]$ApproveScreenshotName
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Shift+Z Reject after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    if (Test-Path -LiteralPath $ExpectedCreatedPath) {
+        throw "Ctrl+Shift+Z create redo precondition failed for ${Context}: expected created path to be absent: $ExpectedCreatedPath"
+    }
+
+    [SafeOpsOwnedInputNative]::SendCtrlShiftZ()
+    $redoDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($redoDialog -eq $null) {
+        throw "Explorer Ctrl+Shift+Z did not show the Safe File Undo create redo dialog after $Context."
+    }
+
+    $rejectScreenshotPath = Join-Path $testRoot $RejectScreenshotName
+    Save-ElementScreenshot -Element $redoDialog -Path $rejectScreenshotPath
+    Write-LiveLog "Captured Ctrl+Shift+Z create reject prompt screenshot: $rejectScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $redoDialog `
+        -ExpectedTitle "Redo create?" `
+        -ExpectedAction "Create again" `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ExpectedCreatedPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZReject -Dialog $redoDialog
+    Start-Sleep -Milliseconds 500
+    if (Test-Path -LiteralPath $ExpectedCreatedPath) {
+        throw "Reject changed files after Safe File Undo Ctrl+Shift+Z create prompt for $Context."
+    }
+
+    Write-LiveLog "Proving Explorer Ctrl+Shift+Z Approve after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    [SafeOpsOwnedInputNative]::SendCtrlShiftZ()
+    $redoDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z"
+    if ($redoDialog -eq $null) {
+        throw "Explorer Ctrl+Shift+Z did not show the Safe File Undo create redo dialog for Approve after $Context."
+    }
+
+    $approveScreenshotPath = Join-Path $testRoot $ApproveScreenshotName
+    Save-ElementScreenshot -Element $redoDialog -Path $approveScreenshotPath
+    Write-LiveLog "Captured Ctrl+Shift+Z create approve prompt screenshot: $approveScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $redoDialog `
+        -ExpectedTitle "Redo create?" `
+        -ExpectedAction "Create again" `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ExpectedCreatedPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZApprove -Dialog $redoDialog
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $ExpectedCreatedPath)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $ExpectedCreatedPath)) {
+        throw "Approve did not run the exact Safe File Undo create redo for $Context. Created path is missing: $ExpectedCreatedPath"
     }
 }
 
@@ -3098,6 +3294,9 @@ $dragSourceRoot = Join-Path $testRoot "DragSource"
 $dragDestinationRoot = Join-Path $testRoot "DragDestination"
 $copySource = Join-Path $sourceRoot "copy-source.txt"
 $copyDestination = Join-Path $destinationRoot "copy-source.txt"
+$copyCollisionDestination = Join-Path $destinationRoot "copy-source - Copy.txt"
+$createRoot = Join-Path $testRoot "Create"
+$createdFolder = Join-Path $createRoot "New folder"
 $multiCopySourceRoot = Join-Path $testRoot "MultiCopySource"
 $multiCopyDestinationRoot = Join-Path $testRoot "MultiCopyDestination"
 $multiCopySourceA = Join-Path $multiCopySourceRoot "multi-copy-a.txt"
@@ -3197,6 +3396,7 @@ try {
         $contextDestinationRoot,
         $dragSourceRoot,
         $dragDestinationRoot,
+        $createRoot,
         $multiCopySourceRoot,
         $multiCopyDestinationRoot,
         $multiMoveSourceRoot,
@@ -3364,6 +3564,91 @@ try {
         -ExpectedItem (Split-Path -Leaf $copyDestination) `
         -ForbiddenFullPath $copyDestination `
         -ScreenshotName "ctrl-z-dialog-copy.png"
+
+    Write-LiveLog "Proving Explorer Ctrl+C then Ctrl+V generated copy-name ownership."
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $copyDestination -CommandName "Copy"
+    Start-Sleep -Milliseconds 750
+
+    $copyCollisionBefore = @{}
+    foreach ($existingCopy in Get-ChildItem -LiteralPath $destinationRoot -Filter "copy-source*.txt" -File -ErrorAction SilentlyContinue) {
+        $copyCollisionBefore[$existingCopy.FullName] = $true
+    }
+
+    $copyCollisionPath = $null
+    for ($pasteAttempt = 1; $pasteAttempt -le 3 -and -not $copyCollisionPath; $pasteAttempt++) {
+        Focus-ExplorerFolder -Folder $destinationRoot | Out-Null
+        Assert-NoNativeExplorerInterruptedAction -Context "Before Explorer Ctrl+V generated copy-name copy"
+        Write-LiveLog "Sending Ctrl+V generated copy-name paste attempt $pasteAttempt."
+        [SafeOpsOwnedInputNative]::SendCtrlV()
+        Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+V generated copy-name copy"
+        Assert-NoNativeExplorerInterruptedAction -Context "Explorer Ctrl+V generated copy-name copy"
+
+        $deadline = (Get-Date).AddSeconds(10)
+        while ((Get-Date) -lt $deadline -and -not $copyCollisionPath) {
+            Assert-NoNativeExplorerInterruptedAction -Context "Explorer Ctrl+V generated copy-name copy"
+            foreach ($createdCopy in Get-ChildItem -LiteralPath $destinationRoot -Filter "copy-source*.txt" -File -ErrorAction SilentlyContinue) {
+                if (-not $copyCollisionBefore.ContainsKey($createdCopy.FullName)) {
+                    $copyCollisionPath = $createdCopy.FullName
+                    break
+                }
+            }
+
+            if (-not $copyCollisionPath) {
+                Start-Sleep -Milliseconds 250
+            }
+        }
+    }
+
+    if (-not $copyCollisionPath) {
+        $presentCopies = @(
+            Get-ChildItem -LiteralPath $destinationRoot -Filter "copy-source*.txt" -File -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty FullName
+        )
+        throw "Safe File Undo-owned Explorer generated copy-name paste did not create a new copied file. Expected a new copy-source*.txt file under $destinationRoot. Present: $($presentCopies -join '; ')"
+    }
+
+    Write-LiveLog "Explorer generated copy-name destination: $copyCollisionPath"
+
+    Assert-CtrlZRejectProof `
+        -Context "real Explorer Ctrl+C/Ctrl+V generated copy-name copy" `
+        -FocusFolder $destinationRoot `
+        -ExpectedExistingPath $copyCollisionPath `
+        -ExpectedTitle "Undo copy?" `
+        -ExpectedAction "Remove copied file" `
+        -ExpectedItem (Split-Path -Leaf $copyCollisionPath) `
+        -ForbiddenFullPath $copyCollisionPath `
+        -ScreenshotName "ctrl-z-dialog-copy-generated-name.png"
+
+    Write-LiveLog "Proving Explorer Ctrl+Shift+N create ownership."
+    Focus-ExplorerFolder -Folder $createRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlShiftN()
+    Start-Sleep -Milliseconds 750
+    [SafeOpsOwnedInputNative]::SendEnter()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer Ctrl+Shift+N create"
+
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $createdFolder)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $createdFolder)) {
+        throw "Safe File Undo-owned Explorer Ctrl+Shift+N did not create folder: $createdFolder"
+    }
+
+    Assert-CtrlZApproveCreateProof `
+        -Context "real Explorer Ctrl+Shift+N create" `
+        -FocusFolder $createRoot `
+        -ExpectedCreatedPath $createdFolder `
+        -ExpectedItem (Split-Path -Leaf $createdFolder) `
+        -ScreenshotName "ctrl-z-dialog-create-approve.png"
+
+    Assert-CtrlShiftZRedoCreateProof `
+        -Context "real Explorer Ctrl+Shift+N create undo" `
+        -FocusFolder $createRoot `
+        -ExpectedCreatedPath $createdFolder `
+        -ExpectedItem (Split-Path -Leaf $createdFolder) `
+        -RejectScreenshotName "ctrl-shift-z-dialog-create-reject.png" `
+        -ApproveScreenshotName "ctrl-shift-z-dialog-create-approve.png"
 
     Write-LiveLog "Proving Explorer multi-file Ctrl+C then Ctrl+V copy ownership."
     Invoke-ExplorerKeyboardCopyAllInFolderAndVerify -Folder $multiCopySourceRoot -ExpectedClipboardPaths @($multiCopySourceA, $multiCopySourceB)

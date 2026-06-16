@@ -208,6 +208,22 @@ function Stop-InstalledSafeOpsProcesses {
     }
 }
 
+function Stop-SafeOpsTrayProcesses {
+    $processes = @(Get-Process "Safe File Undo.App","Safe File Undo.Desktop",SafeOps.App,SafeOps.Desktop -ErrorAction SilentlyContinue)
+
+    foreach ($process in $processes) {
+        Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+    }
+
+    foreach ($process in $processes) {
+        try {
+            [void]$process.WaitForExit(5000)
+        }
+        catch {
+        }
+    }
+}
+
 function Remove-SafeOpsPathWithRetry {
     param(
         [Parameter(Mandatory)]
@@ -519,6 +535,8 @@ $receipt = [ordered]@{
 $receipt | ConvertTo-Json | Set-Content -Path (Join-Path $InstallRoot "INSTALL_RECEIPT.json")
 
 if (-not $NoLaunch) {
+    Stop-SafeOpsTrayProcesses
+
     $previousInstanceSuffix = [Environment]::GetEnvironmentVariable("SAFEOPS_INSTANCE_SUFFIX", "Process")
     if (-not [string]::IsNullOrWhiteSpace($InstanceSuffix)) {
         [Environment]::SetEnvironmentVariable("SAFEOPS_INSTANCE_SUFFIX", $InstanceSuffix, "Process")

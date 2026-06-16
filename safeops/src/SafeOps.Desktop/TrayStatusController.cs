@@ -138,6 +138,7 @@ public sealed class TrayStatusController : IDisposable
                 if (result.ExitCode != 0)
                 {
                     TraceCtrlZ("ctrl-z-undo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
+                    _workspace.RemoveActiveUndo(preview.TransactionId);
                     _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Z";
                     _notifyIcon.BalloonTipText = "Undo failed. No file changes were confirmed.";
                     _notifyIcon.ShowBalloonTip(4000);
@@ -175,6 +176,7 @@ public sealed class TrayStatusController : IDisposable
                     if (result.ExitCode != 0)
                     {
                         TraceCtrlZ("ctrl-shift-z-redo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
+                        _workspace.RemoveActiveUndo(preview.TransactionId);
                         _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Shift+Z";
                         _notifyIcon.BalloonTipText = "Redo failed. No file changes were confirmed.";
                         _notifyIcon.ShowBalloonTip(4000);

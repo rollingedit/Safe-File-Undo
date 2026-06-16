@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -18,6 +19,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private static readonly TimeSpan OverwriteSnapshotScanBudget = TimeSpan.FromMilliseconds(75);
     private const int MaxOverwriteSnapshotPaths = 1;
     private const int MaxOverwriteSnapshotCandidates = 32;
+    private const int WmClipboardUpdate = 0x031D;
     private static readonly TimeSpan PendingClipboardBatchDelay = TimeSpan.FromMilliseconds(650);
     private static readonly TimeSpan PendingRenameBatchDelay = TimeSpan.FromMilliseconds(450);
     private static readonly TimeSpan PendingDeleteBatchDelay = TimeSpan.FromMilliseconds(650);
@@ -32,7 +34,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private readonly Dictionary<string, PendingPathPairBatch> _pendingRenameBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PendingDeleteBatch> _pendingDeleteBatches = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, PreOverwriteSnapshot> _preOverwriteSnapshots = new(StringComparer.OrdinalIgnoreCase);
-    private readonly DispatcherTimer _clipboardTimer;
+    private readonly DispatcherTimer _watchRootTimer;
+    private readonly ClipboardNotificationWindow _clipboardWindow;
     private ClipboardSnapshot _clipboardSnapshot = ClipboardSnapshot.Empty;
     private string _lastSnapshotKey = string.Empty;
     private int _selfOperationSuppressionDepth;
@@ -49,12 +52,14 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             AddWatcherRoot(root);
         }
 
-        _clipboardTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
+        _watchRootTimer = new DispatcherTimer(DispatcherPriority.Background, _dispatcher)
         {
-            Interval = TimeSpan.FromMilliseconds(250)
+            Interval = TimeSpan.FromSeconds(1)
         };
-        _clipboardTimer.Tick += (_, _) => RefreshClipboardSnapshot();
-        _clipboardTimer.Start();
+        _watchRootTimer.Tick += (_, _) => RefreshExplorerWindowWatchRoots();
+        _watchRootTimer.Start();
+        _clipboardWindow = new ClipboardNotificationWindow(this);
+        RefreshExplorerWindowWatchRoots();
         RefreshClipboardSnapshot();
     }
 
@@ -76,7 +81,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             watcher.Dispose();
         }
 
-        _clipboardTimer.Stop();
+        _watchRootTimer.Stop();
+        _clipboardWindow.Dispose();
         _watchers.Clear();
         _disposed = true;
     }
@@ -144,19 +150,14 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             string fullRoot = Path.GetFullPath(root).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
             if (!Directory.Exists(fullRoot) ||
                 IsIgnoredNoisePath(fullRoot) ||
-                _watcherRoots.Any(existing => IsSameOrParent(existing, fullRoot)))
+                _watcherRoots.Contains(fullRoot))
             {
                 return;
             }
 
-            foreach (string child in _watcherRoots.Where(existing => IsSameOrParent(fullRoot, existing)).ToArray())
-            {
-                RemoveWatcherRoot(child);
-            }
-
             var watcher = new FileSystemWatcher(fullRoot)
             {
-                IncludeSubdirectories = true,
+                IncludeSubdirectories = false,
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.Size | NotifyFilters.LastWrite,
                 InternalBufferSize = 64 * 1024,
                 EnableRaisingEvents = true
@@ -278,6 +279,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     {
         try
         {
+            RefreshClipboardSnapshotIfNeededForFileEvent();
             if (_disposed ||
                 IsSelfOperationSuppressed() ||
                 (!File.Exists(destinationPath) && !Directory.Exists(destinationPath)) ||
@@ -289,6 +291,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             string? source = FindClipboardSourceForDestination(destinationPath, _clipboardSnapshot);
             if (string.IsNullOrWhiteSpace(source))
             {
+                if (TryRecordObservedCreate(destinationPath))
+                {
+                    return;
+                }
+
                 Trace($"native clipboard operation ignored reason=no-clipboard-source destination={destinationPath}");
                 return;
             }
@@ -298,6 +305,36 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         catch (Exception ex) when (IsRecoverableWatcherException(ex))
         {
             Trace($"native observed clipboard operation unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void RefreshClipboardSnapshotIfNeededForFileEvent()
+    {
+        if (_clipboardSnapshot.Paths.Length == 0 ||
+            DateTimeOffset.UtcNow - _clipboardSnapshot.CapturedAtUtc > ClipboardSnapshotTtl)
+        {
+            RefreshClipboardSnapshot();
+        }
+    }
+
+    private bool TryRecordObservedCreate(string createdPath)
+    {
+        try
+        {
+            if (!ExplorerCtrlZBridge.IsFileExplorerFileSystemWindowFocused(allowTextInputFocus: true) ||
+                !TryMarkRecorded(Path.GetFullPath(createdPath)))
+            {
+                return false;
+            }
+
+            Guid transactionId = _workspace.RecordObservedCreate(createdPath);
+            Trace($"native observed create transaction={transactionId:D} path={createdPath}");
+            return true;
+        }
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
+        {
+            Trace($"native observed create unavailable {ex.GetType().Name}: {ex.Message}");
+            return false;
         }
     }
 
@@ -405,7 +442,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         try
         {
             RefreshExplorerWindowWatchRoots();
-            ClipboardSnapshot snapshot = ReadClipboardSnapshot();
+            ClipboardSnapshot snapshot = ReadClipboardSnapshotWithRetry();
             if (snapshot.Paths.Length > 0 ||
                 DateTimeOffset.UtcNow - _clipboardSnapshot.CapturedAtUtc > ClipboardSnapshotTtl)
             {
@@ -425,6 +462,16 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         {
             Trace($"native clipboard snapshot unavailable {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private void OnClipboardChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _dispatcher.BeginInvoke(new Action(RefreshClipboardSnapshot), DispatcherPriority.Background);
     }
 
     private void ReconcileClipboardSnapshotInFocusedExplorerFolder()
@@ -629,6 +676,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         StringCollection dropList = WpfClipboard.GetFileDropList();
         string[] paths = dropList.Cast<string>()
+            .Where(path => !string.IsNullOrWhiteSpace(path))
             .Select(Path.GetFullPath)
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
@@ -638,6 +686,25 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         return new ClipboardSnapshot(paths, ReadPreferredDropEffectMove(), DateTimeOffset.UtcNow);
+    }
+
+    private static ClipboardSnapshot ReadClipboardSnapshotWithRetry()
+    {
+        Exception? lastException = null;
+        for (int attempt = 0; attempt < 4; attempt++)
+        {
+            try
+            {
+                return ReadClipboardSnapshot();
+            }
+            catch (Exception ex) when (ex is ExternalException or InvalidOperationException or ThreadStateException)
+            {
+                lastException = ex;
+                Thread.Sleep(35);
+            }
+        }
+
+        throw lastException ?? new InvalidOperationException("Clipboard snapshot could not be read.");
     }
 
     private static bool ReadPreferredDropEffectMove()
@@ -678,16 +745,132 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         string destinationName = Path.GetFileName(destinationPath);
         foreach (string source in clipboard.Paths)
         {
-            if (string.Equals(source, destinationPath, StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(Path.GetFileName(source), destinationName, StringComparison.OrdinalIgnoreCase))
+            if (string.Equals(source, destinationPath, StringComparison.OrdinalIgnoreCase))
             {
                 continue;
             }
 
-            return source;
+            string sourceName = Path.GetFileName(source);
+            if (string.Equals(sourceName, destinationName, StringComparison.OrdinalIgnoreCase) ||
+                IsExplorerGeneratedCopyName(sourceName, destinationName))
+            {
+                return source;
+            }
+        }
+
+        string? inferredSource = TryInferClipboardSourceForSiblingDestination(destinationPath, clipboard);
+        if (!string.IsNullOrWhiteSpace(inferredSource))
+        {
+            return inferredSource;
         }
 
         return null;
+    }
+
+    private static string? TryInferClipboardSourceForSiblingDestination(string destinationPath, ClipboardSnapshot clipboard)
+    {
+        string? sourceParent = null;
+        foreach (string source in clipboard.Paths)
+        {
+            string? parent = Path.GetDirectoryName(source);
+            if (string.IsNullOrWhiteSpace(parent))
+            {
+                return null;
+            }
+
+            if (sourceParent is null)
+            {
+                sourceParent = parent;
+                continue;
+            }
+
+            if (!string.Equals(sourceParent, parent, StringComparison.OrdinalIgnoreCase))
+            {
+                return null;
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(sourceParent))
+        {
+            return null;
+        }
+
+        string destinationName = Path.GetFileName(destinationPath);
+        if (string.IsNullOrWhiteSpace(destinationName))
+        {
+            return null;
+        }
+
+        string inferredSource = Path.Combine(sourceParent, destinationName);
+        if (string.Equals(inferredSource, destinationPath, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (clipboard.Move || File.Exists(inferredSource) || Directory.Exists(inferredSource))
+        {
+            return inferredSource;
+        }
+
+        return null;
+    }
+
+    internal static bool IsExplorerGeneratedCopyNameForSelfTest(string sourceName, string destinationName)
+    {
+        return IsExplorerGeneratedCopyName(sourceName, destinationName);
+    }
+
+    private static bool IsExplorerGeneratedCopyName(string sourceName, string destinationName)
+    {
+        if (string.IsNullOrWhiteSpace(sourceName) || string.IsNullOrWhiteSpace(destinationName))
+        {
+            return false;
+        }
+
+        string sourceExtension = Path.GetExtension(sourceName);
+        string destinationExtension = Path.GetExtension(destinationName);
+        if (!string.Equals(sourceExtension, destinationExtension, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        string sourceStem = Path.GetFileNameWithoutExtension(sourceName);
+        string destinationStem = Path.GetFileNameWithoutExtension(destinationName);
+        if (string.IsNullOrWhiteSpace(sourceStem) || string.IsNullOrWhiteSpace(destinationStem))
+        {
+            return false;
+        }
+
+        if (destinationStem.Equals(sourceStem + " - Copy", StringComparison.OrdinalIgnoreCase) ||
+            destinationStem.StartsWith(sourceStem + " - Copy (", StringComparison.OrdinalIgnoreCase) ||
+            destinationStem.StartsWith(sourceStem + " (", StringComparison.OrdinalIgnoreCase))
+        {
+            return HasNumericCopySuffix(sourceStem, destinationStem) ||
+                destinationStem.Equals(sourceStem + " - Copy", StringComparison.OrdinalIgnoreCase);
+        }
+
+        return false;
+    }
+
+    private static bool HasNumericCopySuffix(string sourceStem, string destinationStem)
+    {
+        string[] prefixes = [sourceStem + " - Copy (", sourceStem + " ("];
+        foreach (string prefix in prefixes)
+        {
+            if (!destinationStem.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
+                !destinationStem.EndsWith(")", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            string numberText = destinationStem[prefix.Length..^1];
+            if (int.TryParse(numberText, NumberStyles.None, CultureInfo.InvariantCulture, out int number) && number > 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private void QueueClipboardBatch(string sourcePath, string destinationPath, ClipboardSnapshot snapshot)
@@ -711,15 +894,12 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         {
             batch = new PendingClipboardBatch(snapshot, destinationParent, DateTimeOffset.UtcNow);
             _pendingClipboardBatches[batchKey] = batch;
+            BeginDelayedRecord(() => FlushPendingClipboardBatch(batchKey, batch), (int)PendingClipboardBatchDelay.TotalMilliseconds, "clipboard-batch");
         }
 
         batch.Pairs[destination] = source;
         batch.LastUpdatedUtc = DateTimeOffset.UtcNow;
         Trace($"native clipboard batch queued key={batchKey} source={source} destination={destination} count={batch.Pairs.Count}/{snapshot.Paths.Length}");
-        if (batch.Pairs.Count >= Math.Max(1, snapshot.Paths.Length))
-        {
-            FlushPendingClipboardBatch(batchKey, batch);
-        }
     }
 
     private void FlushPendingClipboardBatches(bool force)
@@ -727,13 +907,21 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         DateTimeOffset now = DateTimeOffset.UtcNow;
         foreach ((string key, PendingClipboardBatch batch) in _pendingClipboardBatches.ToArray())
         {
-            if (force ||
-                now - batch.LastUpdatedUtc >= PendingClipboardBatchDelay ||
-                batch.Pairs.Count >= Math.Max(1, batch.Snapshot.Paths.Length))
+            if (ShouldFlushPendingClipboardBatch(force, now - batch.LastUpdatedUtc))
             {
                 FlushPendingClipboardBatch(key, batch);
             }
         }
+    }
+
+    internal static bool ShouldFlushPendingClipboardBatchForSelfTest(bool force, TimeSpan idleTime)
+    {
+        return ShouldFlushPendingClipboardBatch(force, idleTime);
+    }
+
+    private static bool ShouldFlushPendingClipboardBatch(bool force, TimeSpan idleTime)
+    {
+        return force || idleTime >= PendingClipboardBatchDelay;
     }
 
     private void FlushPendingClipboardBatch(string key, PendingClipboardBatch batch)
@@ -754,6 +942,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         {
             IReadOnlyList<ObservedPathPair> pairs = batch.Pairs
                 .Select(pair => new ObservedPathPair(pair.Value, pair.Key))
+                .Where(pair => !string.Equals(pair.SourcePath, pair.DestinationPath, StringComparison.OrdinalIgnoreCase))
                 .Where(pair => File.Exists(pair.DestinationPath) || Directory.Exists(pair.DestinationPath))
                 .ToArray();
             if (pairs.Count == 0)
@@ -763,8 +952,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
             bool isMove = batch.Snapshot.Move || pairs.Any(pair => !File.Exists(pair.SourcePath) && !Directory.Exists(pair.SourcePath));
             Guid transactionId = isMove
-                ? _workspace.RecordObservedMoveBatch(pairs)
-                : _workspace.RecordObservedCopyBatch(pairs);
+                ? _workspace.RecordObservedMoveBatch(pairs, batch.LastUpdatedUtc)
+                : _workspace.RecordObservedCopyBatch(pairs, batch.LastUpdatedUtc);
             MarkClipboardBatchConsumed(batch.Snapshot, batch.DestinationParent);
             Trace(isMove
                 ? $"native observed move batch transaction={transactionId:D} count={pairs.Count}"
@@ -848,7 +1037,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 return;
             }
 
-            Guid transactionId = _workspace.RecordObservedMoveBatch(pairs);
+            Guid transactionId = _workspace.RecordObservedMoveBatch(pairs, batch.LastUpdatedUtc);
             MarkMatchingMoveClipboardBatchConsumed(key, batch);
             Trace($"native observed move batch transaction={transactionId:D} count={pairs.Count}");
         }
@@ -875,6 +1064,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
             string destination = Path.Combine(batch.DestinationParent, itemName);
             if (!batch.Pairs.ContainsKey(destination) &&
+                !string.Equals(source, destination, StringComparison.OrdinalIgnoreCase) &&
                 (File.Exists(destination) || Directory.Exists(destination)))
             {
                 batch.Pairs[destination] = source;
@@ -1020,7 +1210,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 return;
             }
 
-            Guid transactionId = _workspace.RecordObservedRenameBatch(pairs);
+            Guid transactionId = _workspace.RecordObservedRenameBatch(pairs, batch.LastUpdatedUtc);
             Trace($"native observed rename batch transaction={transactionId:D} count={pairs.Count}");
         }
         catch (Exception ex) when (IsRecoverableWatcherException(ex))
@@ -1081,7 +1271,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 return;
             }
 
-            Guid transactionId = _workspace.RecordObservedDeleteBatchFromPayloads(deletes);
+            Guid transactionId = _workspace.RecordObservedDeleteBatchFromPayloads(deletes, batch.LastUpdatedUtc);
             foreach (RecycleBinPayload payload in batch.Deletes.Values)
             {
                 TryDeleteFile(payload.InfoPath);
@@ -1301,7 +1491,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         DateTime cutoff = DateTime.UtcNow.AddMinutes(-5);
-        foreach (string infoPath in Directory.EnumerateFiles(recycleRoot, "$I*", SearchOption.AllDirectories)
+        foreach (string infoPath in EnumerateRecycleBinInfoFiles(recycleRoot)
                      .OrderByDescending(File.GetLastWriteTimeUtc))
         {
             try
@@ -1338,6 +1528,39 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
 
         return payloads;
+    }
+
+    private static IEnumerable<string> EnumerateRecycleBinInfoFiles(string recycleRoot)
+    {
+        IEnumerable<string> directories;
+        try
+        {
+            directories = Directory.EnumerateDirectories(recycleRoot).Prepend(recycleRoot).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            Trace($"native recycle root unavailable {ex.GetType().Name}: {ex.Message}");
+            yield break;
+        }
+
+        foreach (string directory in directories)
+        {
+            string[] infoFiles;
+            try
+            {
+                infoFiles = Directory.EnumerateFiles(directory, "$I*", SearchOption.TopDirectoryOnly).ToArray();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                Trace($"native recycle directory skipped {ex.GetType().Name}: {ex.Message}");
+                continue;
+            }
+
+            foreach (string infoFile in infoFiles)
+            {
+                yield return infoFile;
+            }
+        }
     }
 
     private static string? TryReadRecycleBinOriginalPath(string infoPath)
@@ -1657,6 +1880,41 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         public static ClipboardSnapshot Empty { get; } = new([], false, DateTimeOffset.MinValue);
     }
 
+    private sealed class ClipboardNotificationWindow : System.Windows.Forms.NativeWindow, IDisposable
+    {
+        private readonly ExplorerNativeOperationWatcher _owner;
+        private bool _registered;
+
+        public ClipboardNotificationWindow(ExplorerNativeOperationWatcher owner)
+        {
+            _owner = owner;
+            CreateHandle(new System.Windows.Forms.CreateParams());
+            _registered = AddClipboardFormatListener(Handle);
+            Trace(_registered ? "native clipboard listener registered" : "native clipboard listener unavailable");
+        }
+
+        public void Dispose()
+        {
+            if (_registered)
+            {
+                RemoveClipboardFormatListener(Handle);
+                _registered = false;
+            }
+
+            DestroyHandle();
+        }
+
+        protected override void WndProc(ref System.Windows.Forms.Message message)
+        {
+            if (message.Msg == WmClipboardUpdate)
+            {
+                _owner.OnClipboardChanged();
+            }
+
+            base.WndProc(ref message);
+        }
+    }
+
     private sealed record RecycleBinPayload(string InfoPath, string ResourcePath, string OriginalPath, DateTime InfoLastWriteUtc);
 
     private sealed record PreOverwriteSnapshot(string SourcePath, string PayloadPath, DateTimeOffset CapturedAtUtc);
@@ -1711,4 +1969,10 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             _disposed = true;
         }
     }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool AddClipboardFormatListener(IntPtr hwnd);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool RemoveClipboardFormatListener(IntPtr hwnd);
 }

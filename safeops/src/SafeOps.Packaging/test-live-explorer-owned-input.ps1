@@ -471,6 +471,48 @@ function Get-OpenExplorerFolderSummary {
     }
 }
 
+function Get-TestExplorerWindowForReuse {
+    param([string]$Root)
+
+    if ([string]::IsNullOrWhiteSpace($Root) -or -not (Test-Path -LiteralPath $Root -PathType Container)) {
+        return $null
+    }
+
+    try {
+        $rootFullPath = [System.IO.Path]::GetFullPath($Root).TrimEnd('\')
+        $shell = New-Object -ComObject Shell.Application
+        foreach ($window in @($shell.Windows())) {
+            try {
+                $folder = [System.IO.Path]::GetFullPath([string]$window.Document.Folder.Self.Path).TrimEnd('\')
+                if ($folder.Equals($rootFullPath, [System.StringComparison]::OrdinalIgnoreCase) -or
+                    $folder.StartsWith($rootFullPath + '\', [System.StringComparison]::OrdinalIgnoreCase)) {
+                    return $window
+                }
+            }
+            catch {
+            }
+        }
+    }
+    catch {
+    }
+
+    return $null
+}
+
+function Get-RemainingStepSeconds {
+    param(
+        [datetime]$Deadline,
+        [int]$DefaultSeconds = 1
+    )
+
+    $remaining = [int][Math]::Ceiling(($Deadline - (Get-Date)).TotalSeconds)
+    if ($remaining -lt 1) {
+        return $DefaultSeconds
+    }
+
+    return $remaining
+}
+
 function Wait-ForExplorerSelection {
     param(
         [string]$Path,
@@ -2752,43 +2794,56 @@ function Invoke-ExplorerKeyboardDeleteAndVerify {
 }
 
 function Focus-ExplorerFolder {
-    param([string]$Folder)
+    param(
+        [string]$Folder,
+        [int]$MaxSeconds = 15
+    )
 
+    $stepStart = Get-Date
+    $stepDeadline = $stepStart.AddSeconds($MaxSeconds)
     $fullFolder = [System.IO.Path]::GetFullPath($Folder)
     if (-not (Test-Path -LiteralPath $fullFolder -PathType Container)) {
         throw "Cannot focus missing Explorer folder: $fullFolder"
     }
 
-    $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 2
+    $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds ([Math]::Min(2, (Get-RemainingStepSeconds -Deadline $stepDeadline)))
     if ($window -eq [IntPtr]::Zero) {
-        Write-LiveLog "Opening Explorer folder '$fullFolder' with /n launch."
-        Start-Process explorer.exe -ArgumentList "/n,`"$fullFolder`""
-        $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+        $reusableWindow = Get-TestExplorerWindowForReuse -Root $testRoot
+        if ($null -ne $reusableWindow -and (Get-Date) -lt $stepDeadline) {
+            try {
+                Write-LiveLog "Navigating reusable Explorer window to '$fullFolder'."
+                $reusableWindow.Navigate($fullFolder)
+                $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds (Get-RemainingStepSeconds -Deadline $stepDeadline)
+            }
+            catch {
+                Write-LiveLog "Reusable Explorer navigation failed for '$fullFolder': $($_.Exception.Message)"
+            }
+        }
     }
 
-    if ($window -eq [IntPtr]::Zero) {
+    if ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $stepDeadline) {
         Write-LiveLog "Opening Explorer folder '$fullFolder' with direct folder launch."
         Start-Process explorer.exe -ArgumentList "`"$fullFolder`""
-        $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+        $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds (Get-RemainingStepSeconds -Deadline $stepDeadline)
     }
 
-    if ($window -eq [IntPtr]::Zero) {
+    if ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $stepDeadline) {
         try {
             Write-LiveLog "Opening Explorer folder '$fullFolder' with Shell.Application.Open fallback."
             $shell = New-Object -ComObject Shell.Application
             $shell.Open($fullFolder)
-            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds (Get-RemainingStepSeconds -Deadline $stepDeadline)
         }
         catch {
             Write-LiveLog "Shell.Application.Open fallback failed for '$fullFolder': $($_.Exception.Message)"
         }
     }
 
-    if ($window -eq [IntPtr]::Zero) {
+    if ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $stepDeadline) {
         try {
             Write-LiveLog "Opening Explorer folder '$fullFolder' with shell execute fallback."
             Start-Process -FilePath $fullFolder
-            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 12
+            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds (Get-RemainingStepSeconds -Deadline $stepDeadline)
         }
         catch {
             Write-LiveLog "Shell execute fallback failed for '$fullFolder': $($_.Exception.Message)"
@@ -2796,17 +2851,30 @@ function Focus-ExplorerFolder {
     }
 
     if ($window -eq [IntPtr]::Zero) {
-        throw "Could not find live File Explorer window for $fullFolder. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
+        $elapsed = [Math]::Round(((Get-Date) - $stepStart).TotalSeconds, 2)
+        throw "Could not find live File Explorer window for $fullFolder within ${MaxSeconds}s; elapsed ${elapsed}s. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
     }
 
     $lastFocusError = $null
     for ($focusAttempt = 1; $focusAttempt -le 4; $focusAttempt++) {
         if ($focusAttempt -gt 1) {
             Write-LiveLog "Re-resolving Explorer window for '$fullFolder' after focus attempt $($focusAttempt - 1) failed: $lastFocusError"
-            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 5
-            if ($window -eq [IntPtr]::Zero) {
-                Start-Process explorer.exe -ArgumentList "/n,`"$fullFolder`""
-                $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 8
+            if ((Get-Date) -ge $stepDeadline) {
+                break
+            }
+
+            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds ([Math]::Min(3, (Get-RemainingStepSeconds -Deadline $stepDeadline)))
+            if ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $stepDeadline) {
+                $reusableWindow = Get-TestExplorerWindowForReuse -Root $testRoot
+                if ($null -ne $reusableWindow) {
+                    try {
+                        $reusableWindow.Navigate($fullFolder)
+                    }
+                    catch {
+                    }
+                }
+
+                $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds (Get-RemainingStepSeconds -Deadline $stepDeadline)
             }
         }
 
@@ -2842,7 +2910,8 @@ function Focus-ExplorerFolder {
         }
     }
 
-    throw "Could not focus Explorer window for $fullFolder. Last error: $lastFocusError. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
+    $elapsed = [Math]::Round(((Get-Date) - $stepStart).TotalSeconds, 2)
+    throw "Could not focus Explorer window for $fullFolder within ${MaxSeconds}s; elapsed ${elapsed}s. Last error: $lastFocusError. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
 }
 
 function Invoke-SafeOpsHistory {
@@ -3528,14 +3597,17 @@ try {
 
     if (-not $ManualFailureStressOnly) {
         Write-LiveLog "Proving 20 consecutive Ctrl+Z Approve stress operations do not stale/no-op."
+        $approveStressSetupIndex = 0
         foreach ($transaction in $approveStressTransactions) {
+            $stressSetupStart = Get-Date
+            Write-LiveLog ("Preparing consecutive approve stress move {0:D2}: source -> destination." -f $approveStressSetupIndex)
             Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $transaction.SourceFolder -ExpectedClipboardPaths $transaction.Sources
             Start-Sleep -Milliseconds 500
-            Focus-ExplorerFolder -Folder $transaction.DestinationFolder | Out-Null
+            Focus-ExplorerFolder -Folder $transaction.DestinationFolder -MaxSeconds 10 | Out-Null
             [SafeOpsOwnedInputNative]::SendCtrlV()
             Assert-NoAutomaticSafeOpsWindow -Context "Explorer consecutive approve stress Ctrl+X then Ctrl+V"
 
-            $deadline = (Get-Date).AddSeconds(30)
+            $deadline = (Get-Date).AddSeconds(20)
             while ((Get-Date) -lt $deadline -and (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
                 Start-Sleep -Milliseconds 250
             }
@@ -3544,6 +3616,14 @@ try {
                 @($transaction.Sources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
                 throw "Safe File Undo-owned Explorer approve stress move did not move exactly from $($transaction.SourceFolder) to $($transaction.DestinationFolder)"
             }
+
+            $stressSetupElapsed = [Math]::Round(((Get-Date) - $stressSetupStart).TotalSeconds, 2)
+            if ($stressSetupElapsed -gt 15) {
+                throw ("Consecutive approve stress setup move {0:D2} exceeded per-step budget: {1}s." -f $approveStressSetupIndex, $stressSetupElapsed)
+            }
+
+            Write-LiveLog ("Prepared consecutive approve stress move {0:D2} in {1}s." -f $approveStressSetupIndex, $stressSetupElapsed)
+            $approveStressSetupIndex++
         }
 
         $approveStressIndex = 0

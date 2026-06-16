@@ -38,6 +38,24 @@ function Invoke-Native {
     }
 }
 
+function Assert-CleanTrackedSourceTree {
+    Push-Location $repoRoot
+    try {
+        $status = @(& git status --porcelain --untracked-files=no)
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not read git status before release packaging."
+        }
+
+        if ($status.Count -gt 0) {
+            $details = ($status | Select-Object -First 20) -join [Environment]::NewLine
+            throw "Refusing to build release artifacts from uncommitted tracked changes. Commit the public source/test milestone first, then rebuild the installer. Dirty tracked files:$([Environment]::NewLine)$details"
+        }
+    }
+    finally {
+        Pop-Location
+    }
+}
+
 function Copy-RequiredItem {
     param(
         [Parameter(Mandatory)]
@@ -58,6 +76,7 @@ function Copy-RequiredItem {
 
 Push-Location $repoRoot
 try {
+    Assert-CleanTrackedSourceTree
     Invoke-Native { powershell -ExecutionPolicy Bypass -File $packageScript -Configuration $Configuration -Runtime $Runtime -OutputRoot $OutputRoot }
 
     if (Test-Path -LiteralPath $bundleStagingRoot) {

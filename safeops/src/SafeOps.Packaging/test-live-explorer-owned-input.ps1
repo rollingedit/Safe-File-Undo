@@ -2806,7 +2806,8 @@ function Invoke-ExplorerKeyboardDeleteAndVerify {
 function Focus-ExplorerFolder {
     param(
         [string]$Folder,
-        [int]$MaxSeconds = 15
+        [int]$MaxSeconds = 15,
+        [switch]$NoReuse
     )
 
     $stepStart = Get-Date
@@ -2818,7 +2819,7 @@ function Focus-ExplorerFolder {
 
     $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds ([Math]::Min(2, (Get-RemainingStepSeconds -Deadline $stepDeadline)))
     if ($window -eq [IntPtr]::Zero) {
-        $reusableWindow = Get-TestExplorerWindowForReuse -Root $testRoot
+        $reusableWindow = if ($NoReuse) { $null } else { Get-TestExplorerWindowForReuse -Root $testRoot }
         if ($null -ne $reusableWindow -and (Get-Date) -lt $stepDeadline) {
             try {
                 Write-LiveLog "Navigating reusable Explorer window to '$fullFolder'."
@@ -2875,7 +2876,7 @@ function Focus-ExplorerFolder {
 
             $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds ([Math]::Min(3, (Get-RemainingStepSeconds -Deadline $stepDeadline)))
             if ($window -eq [IntPtr]::Zero -and (Get-Date) -lt $stepDeadline) {
-                $reusableWindow = Get-TestExplorerWindowForReuse -Root $testRoot
+                $reusableWindow = if ($NoReuse) { $null } else { Get-TestExplorerWindowForReuse -Root $testRoot }
                 if ($null -ne $reusableWindow) {
                     try {
                         $reusableWindow.Navigate($fullFolder)
@@ -4081,7 +4082,7 @@ try {
     Set-WindowRectangle -Window $dragSourceWindow -X 30 -Y 90 -Width 580 -Height 560
     Set-WindowsByTitleRectangle -Title "DragSource - File Explorer" -X 30 -Y 90 -Width 580 -Height 560
 
-    $dragDestinationWindow = Focus-ExplorerFolder -Folder $dragDestinationRoot
+    $dragDestinationWindow = Focus-ExplorerFolder -Folder $dragDestinationRoot -NoReuse
     Set-WindowRectangle -Window $dragDestinationWindow -X 650 -Y 90 -Width 430 -Height 560
     Set-WindowsByTitleRectangle -Title "DragDestination - File Explorer" -X 650 -Y 90 -Width 430 -Height 560
 

@@ -1160,6 +1160,29 @@ function Get-DialogButtonNames {
     return $values
 }
 
+function Test-DialogLabelValue {
+    param(
+        [string]$DialogText,
+        [string]$Label,
+        [string]$ExpectedValue
+    )
+
+    if ($DialogText -match [regex]::Escape("${Label}: $ExpectedValue")) {
+        return $true
+    }
+
+    $lines = @($DialogText -split "`r?`n" | ForEach-Object { $_.Trim() } | Where-Object { $_.Length -gt 0 })
+    for ($index = 0; $index -lt $lines.Count; $index++) {
+        if ($lines[$index] -eq "${Label}:" -and
+            $index + 1 -lt $lines.Count -and
+            $lines[$index + 1] -eq $ExpectedValue) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
 function Get-CtrlZRenderedLatencySince {
     param(
         [datetime]$Start,
@@ -1330,12 +1353,12 @@ function Assert-CtrlZDialogContract {
         throw "Safe File Undo Ctrl+Z dialog title/content did not identify '$ExpectedTitle'. Dialog text: $dialogText"
     }
 
-    if ($dialogText -notmatch [regex]::Escape("Action: $ExpectedAction")) {
+    if (-not (Test-DialogLabelValue -DialogText $dialogText -Label "Action" -ExpectedValue $ExpectedAction)) {
         throw "Safe File Undo Ctrl+Z dialog did not show exact action '$ExpectedAction'. Dialog text: $dialogText"
     }
 
-    if ($dialogText -notmatch [regex]::Escape("Item: $ExpectedItem") -and
-        $dialogText -notmatch [regex]::Escape("Items: $ExpectedItem")) {
+    if (-not (Test-DialogLabelValue -DialogText $dialogText -Label "Item" -ExpectedValue $ExpectedItem) -and
+        -not (Test-DialogLabelValue -DialogText $dialogText -Label "Items" -ExpectedValue $ExpectedItem)) {
         throw "Safe File Undo Ctrl+Z dialog did not show exact item '$ExpectedItem'. Dialog text: $dialogText"
     }
 
@@ -3228,7 +3251,10 @@ try {
     $stressMoveDestinationsB = Join-LeafPaths -Folder $stressMoveDestinationRootB -SourcePaths $stressMoveSourcesB
     $stressMoveSourcesThirty = New-LargeBinaryFiles -Folder $stressMoveSourceRootThirty -Prefix "stress-move-thirty" -Count 30 -MegabytesPerFile 1
     $stressMoveDestinationsThirty = Join-LeafPaths -Folder $stressMoveDestinationRootThirty -SourcePaths $stressMoveSourcesThirty
-    $stressMoveSourcesMixedThreeHundred = New-MixedBinaryFiles -Folder $stressMoveSourceRootMixedThreeHundred -Prefix "stress-move-mixed" -Count 300 -MegabytesPerFile 1 -Extensions @(".wav", ".txt", ".dll", ".bin", ".mp4", ".dat")
+    $stressMoveSourcesMixedThreeHundred = New-MixedBinaryFiles -Folder $stressMoveSourceRootMixedThreeHundred -Prefix "stress-move-mixed" -Count 299 -MegabytesPerFile 1 -Extensions @(".wav", ".txt", ".dll", ".bin", ".mp4", ".dat")
+    $sixGiBMixedMoveSource = Join-Path $stressMoveSourceRootMixedThreeHundred "stress-move-mixed-six-gib.mp4"
+    New-SparseLargeFile -Path $sixGiBMixedMoveSource -Bytes (6L * 1024 * 1024 * 1024)
+    $stressMoveSourcesMixedThreeHundred = @($stressMoveSourcesMixedThreeHundred + $sixGiBMixedMoveSource)
     $stressMoveDestinationsMixedThreeHundred = Join-LeafPaths -Folder $stressMoveDestinationRootMixedThreeHundred -SourcePaths $stressMoveSourcesMixedThreeHundred
     $stressCopySources = New-LargeBinaryFiles -Folder $stressCopySourceRoot -Prefix "stress-copy" -Count 29 -MegabytesPerFile 1
     $stressCopyDestinations = Join-LeafPaths -Folder $stressCopyDestinationRoot -SourcePaths $stressCopySources
@@ -3239,33 +3265,47 @@ try {
     New-SparseLargeFile -Path $largeVideoSource -Bytes (4L * 1024 * 1024 * 1024)
     New-SparseLargeFile -Path $largeDeleteSource -Bytes (4L * 1024 * 1024 * 1024)
     $approveStressTransactions = New-Object System.Collections.Generic.List[object]
+    $approveStressCounts = @(1, 2, 3, 5, 8, 13, 21, 30, 4, 9, 16, 24, 6, 11, 19, 27, 7, 14, 22, 29, 10, 17, 25, 12, 18, 26, 15, 20, 28, 30)
+    $approveStressExtensions = @(
+        @(".txt", ".bin", ".wav"),
+        @(".dll", ".dat", ".mp4", ".txt"),
+        @(".flac", ".tmp", ".json", ".bin"),
+        @(".py", ".ps1", ".md", ".wav", ".dat")
+    )
     for ($stressIndex = 0; $stressIndex -lt 30; $stressIndex++) {
         $sourceFolder = Join-Path $approveStressRoot ("Source{0:D2}" -f $stressIndex)
         $destinationFolder = Join-Path $approveStressRoot ("Destination{0:D2}" -f $stressIndex)
         New-Item -ItemType Directory -Path @($sourceFolder, $destinationFolder) -Force | Out-Null
-        $sources = New-MixedBinaryFiles -Folder $sourceFolder -Prefix ("approve-move-{0:D2}" -f $stressIndex) -Count 30 -MegabytesPerFile 1 -Extensions @(".wav", ".txt", ".dll", ".bin", ".mp4", ".dat")
-        $destinations = Join-LeafPaths -Folder $destinationFolder -SourcePaths $sources
+        $count = $approveStressCounts[$stressIndex]
+        $extensions = $approveStressExtensions[$stressIndex % $approveStressExtensions.Count]
+        $sources = @(New-MixedBinaryFiles -Folder $sourceFolder -Prefix ("approve-move-{0:D2}-{1:D2}" -f $stressIndex, $count) -Count $count -MegabytesPerFile 1 -Extensions $extensions)
+        $destinations = @(Join-LeafPaths -Folder $destinationFolder -SourcePaths $sources)
         $approveStressTransactions.Add([pscustomobject]@{
             SourceFolder = $sourceFolder
             DestinationFolder = $destinationFolder
             Sources = $sources
             Destinations = $destinations
+            ExpectedAction = if ($count -eq 1) { "Move back" } else { "Move $count items back" }
+            ExpectedItem = if ($count -eq 1) { Split-Path -Leaf $destinations[0] } else { "$count files" }
         })
     }
 
     $alternatingStressTransactions = New-Object System.Collections.Generic.List[object]
+    $alternatingStressCounts = @(1, 2, 1, 3, 1, 5, 2, 1, 4, 1, 6, 3, 1, 7, 2, 1, 8, 4, 1, 9, 3, 1, 10, 5, 1, 11, 2, 1, 12, 6)
     for ($stressIndex = 0; $stressIndex -lt 30; $stressIndex++) {
         $sourceFolder = Join-Path $alternatingStressRoot ("Source{0:D2}" -f $stressIndex)
         $destinationFolder = Join-Path $alternatingStressRoot ("Destination{0:D2}" -f $stressIndex)
         New-Item -ItemType Directory -Path @($sourceFolder, $destinationFolder) -Force | Out-Null
-        $source = Join-Path $sourceFolder ("alternating-move-{0:D2}.txt" -f $stressIndex)
-        Set-Content -LiteralPath $source -Value ("Safe File Undo alternating move/undo validation {0:D2}" -f $stressIndex)
-        $destination = Join-Path $destinationFolder (Split-Path -Leaf $source)
+        $count = $alternatingStressCounts[$stressIndex]
+        $sources = @(New-MixedBinaryFiles -Folder $sourceFolder -Prefix ("alternating-move-{0:D2}-{1:D2}" -f $stressIndex, $count) -Count $count -MegabytesPerFile 1 -Extensions @(".txt", ".bin", ".wav", ".dat", ".dll"))
+        $destinations = @(Join-LeafPaths -Folder $destinationFolder -SourcePaths $sources)
         $alternatingStressTransactions.Add([pscustomobject]@{
             SourceFolder = $sourceFolder
             DestinationFolder = $destinationFolder
-            Source = $source
-            Destination = $destination
+            Sources = $sources
+            Destinations = $destinations
+            ExpectedAction = if ($count -eq 1) { "Move back" } else { "Move $count items back" }
+            ExpectedItem = if ($count -eq 1) { Split-Path -Leaf $destinations[0] } else { "$count files" }
         })
     }
     Set-Content -LiteralPath $approveCopySource -Value "Safe File Undo live owned input approve copy validation"
@@ -3664,8 +3704,8 @@ try {
                 -ExpectedDestinationPaths $transaction.Destinations `
                 -ExpectedSourcePaths $transaction.Sources `
                 -ExpectedTitle "Undo move?" `
-                -ExpectedAction "Move 30 items back" `
-                -ExpectedItem "30 files" `
+                -ExpectedAction $transaction.ExpectedAction `
+                -ExpectedItem $transaction.ExpectedItem `
                 -ForbiddenFullPath $transaction.DestinationFolder `
                 -ScreenshotName ("ctrl-z-dialog-approve-stress-{0:D2}.png" -f $approveStressIndex)
             $approveStressIndex++
@@ -3676,30 +3716,36 @@ try {
         foreach ($transaction in $alternatingStressTransactions) {
             $cycleStart = Get-Date
             Write-LiveLog ("Preparing alternating move/undo stress cycle {0:D2}." -f $alternatingStressIndex)
-            Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $transaction.Source -CommandName "Cut"
+            if ($transaction.Sources.Count -eq 1) {
+                Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $transaction.Sources[0] -CommandName "Cut"
+            }
+            else {
+                Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $transaction.SourceFolder -ExpectedClipboardPaths $transaction.Sources
+            }
             Start-Sleep -Milliseconds 500
             Focus-ExplorerFolder -Folder $transaction.DestinationFolder -MaxSeconds 10 | Out-Null
             [SafeOpsOwnedInputNative]::SendCtrlV()
             Assert-NoAutomaticSafeOpsWindow -Context "Explorer alternating move/undo Ctrl+X then Ctrl+V"
 
             $deadline = (Get-Date).AddSeconds(15)
-            while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $transaction.Destination)) {
+            while ((Get-Date) -lt $deadline -and (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0)) {
                 Start-Sleep -Milliseconds 250
             }
 
-            if (-not (Test-Path -LiteralPath $transaction.Destination) -or (Test-Path -LiteralPath $transaction.Source)) {
-                throw "Safe File Undo-owned Explorer alternating stress move did not move exactly from $($transaction.Source) to $($transaction.Destination)"
+            if (@($transaction.Destinations | Where-Object { -not (Test-Path -LiteralPath $_) }).Count -gt 0 -or
+                @($transaction.Sources | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0) {
+                throw "Safe File Undo-owned Explorer alternating stress move did not move exactly from $($transaction.SourceFolder) to $($transaction.DestinationFolder)"
             }
 
             Assert-CtrlZApproveProofMultiMove `
                 -Context ("alternating move/undo stress cycle {0:D2}" -f $alternatingStressIndex) `
                 -FocusFolder $transaction.DestinationFolder `
-                -ExpectedDestinationPaths @($transaction.Destination) `
-                -ExpectedSourcePaths @($transaction.Source) `
+                -ExpectedDestinationPaths $transaction.Destinations `
+                -ExpectedSourcePaths $transaction.Sources `
                 -ExpectedTitle "Undo move?" `
-                -ExpectedAction "Move back" `
-                -ExpectedItem (Split-Path -Leaf $transaction.Destination) `
-                -ForbiddenFullPath $transaction.Destination `
+                -ExpectedAction $transaction.ExpectedAction `
+                -ExpectedItem $transaction.ExpectedItem `
+                -ForbiddenFullPath $transaction.DestinationFolder `
                 -ScreenshotName ("ctrl-z-dialog-alternating-stress-{0:D2}.png" -f $alternatingStressIndex)
 
             $cycleElapsed = [Math]::Round(((Get-Date) - $cycleStart).TotalSeconds, 2)

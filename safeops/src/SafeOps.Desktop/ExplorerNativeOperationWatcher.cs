@@ -95,6 +95,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         FlushPendingMoveBatches(force: true);
         FlushPendingRenameBatches(force: true);
         FlushPendingDeleteBatches(force: true);
+        RecoverFocusedRecycleBinDeletesForActiveExplorerUndo();
     }
 
     public IDisposable SuppressSelfOperationTracking()
@@ -1094,6 +1095,69 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         }
     }
 
+    private void RecoverFocusedRecycleBinDeletesForActiveExplorerUndo()
+    {
+        if (_disposed || IsSelfOperationSuppressed())
+        {
+            return;
+        }
+
+        try
+        {
+            if (!ExplorerCtrlZBridge.IsExplorerUndoSignalActive())
+            {
+                return;
+            }
+
+            string? focusedFolder = TryGetFocusedExplorerFolderPath();
+            if (string.IsNullOrWhiteSpace(focusedFolder) ||
+                IsWorkspacePath(focusedFolder) ||
+                IsIgnoredNoisePath(focusedFolder))
+            {
+                return;
+            }
+
+            AddWatcherRoot(focusedFolder);
+            RecycleBinPayload[] candidates = EnumerateRecentRecycleBinPayloadsForOriginalParent(focusedFolder)
+                .Where(payload => File.Exists(payload.ResourcePath) || Directory.Exists(payload.ResourcePath))
+                .OrderByDescending(payload => payload.InfoLastWriteUtc)
+                .ToArray();
+            if (candidates.Length == 0)
+            {
+                Trace($"native recycle recovery skipped reason=no-candidates folder={focusedFolder}");
+                return;
+            }
+
+            DateTime latest = candidates[0].InfoLastWriteUtc;
+            RecycleBinPayload[] latestBatch = candidates
+                .Where(payload => latest - payload.InfoLastWriteUtc <= TimeSpan.FromSeconds(2))
+                .OrderBy(payload => payload.OriginalPath, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            int queued = 0;
+            foreach (RecycleBinPayload payload in latestBatch)
+            {
+                if (!TryMarkRecorded(payload.OriginalPath))
+                {
+                    continue;
+                }
+
+                QueueDeleteBatch(payload.OriginalPath, payload);
+                queued++;
+            }
+
+            if (queued > 0)
+            {
+                FlushPendingDeleteBatches(force: true);
+                Trace($"native recycle recovery queued count={queued} folder={focusedFolder}");
+            }
+        }
+        catch (Exception ex) when (IsRecoverableWatcherException(ex))
+        {
+            Trace($"native recycle recovery unavailable {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
     private bool TryMarkRecorded(string path)
     {
         PruneRecordedDestinations();
@@ -1201,16 +1265,39 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private static RecycleBinPayload? TryFindRecycleBinPayload(string deletedPath)
     {
         string fullDeletedPath = Path.GetFullPath(deletedPath);
-        string? pathRoot = Path.GetPathRoot(fullDeletedPath);
+        return EnumerateRecentRecycleBinPayloadsForRoot(fullDeletedPath)
+            .FirstOrDefault(payload => string.Equals(payload.OriginalPath, fullDeletedPath, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static IEnumerable<RecycleBinPayload> EnumerateRecentRecycleBinPayloadsForOriginalParent(string originalParent)
+    {
+        string fullParent = Path.GetFullPath(originalParent).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return EnumerateRecentRecycleBinPayloadsForRoot(fullParent)
+            .Where(payload =>
+            {
+                string? parent = Path.GetDirectoryName(payload.OriginalPath);
+                return !string.IsNullOrWhiteSpace(parent) &&
+                    string.Equals(
+                        Path.GetFullPath(parent).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                        fullParent,
+                        StringComparison.OrdinalIgnoreCase);
+            });
+    }
+
+    private static IEnumerable<RecycleBinPayload> EnumerateRecentRecycleBinPayloadsForRoot(string path)
+    {
+        var payloads = new List<RecycleBinPayload>();
+        string fullPath = Path.GetFullPath(path);
+        string? pathRoot = Path.GetPathRoot(fullPath);
         if (string.IsNullOrWhiteSpace(pathRoot))
         {
-            return null;
+            return payloads;
         }
 
         string recycleRoot = Path.Combine(pathRoot, "$Recycle.Bin");
         if (!Directory.Exists(recycleRoot))
         {
-            return null;
+            return payloads;
         }
 
         DateTime cutoff = DateTime.UtcNow.AddMinutes(-5);
@@ -1225,7 +1312,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 }
 
                 string? originalPath = TryReadRecycleBinOriginalPath(infoPath);
-                if (!string.Equals(originalPath, fullDeletedPath, StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrWhiteSpace(originalPath))
                 {
                     continue;
                 }
@@ -1241,7 +1328,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                     "$R" + fileName[2..]);
                 if (File.Exists(resourcePath) || Directory.Exists(resourcePath))
                 {
-                    return new RecycleBinPayload(infoPath, resourcePath);
+                    payloads.Add(new RecycleBinPayload(infoPath, resourcePath, Path.GetFullPath(originalPath), File.GetLastWriteTimeUtc(infoPath)));
                 }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
@@ -1250,7 +1337,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             }
         }
 
-        return null;
+        return payloads;
     }
 
     private static string? TryReadRecycleBinOriginalPath(string infoPath)
@@ -1570,7 +1657,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         public static ClipboardSnapshot Empty { get; } = new([], false, DateTimeOffset.MinValue);
     }
 
-    private sealed record RecycleBinPayload(string InfoPath, string ResourcePath);
+    private sealed record RecycleBinPayload(string InfoPath, string ResourcePath, string OriginalPath, DateTime InfoLastWriteUtc);
 
     private sealed record PreOverwriteSnapshot(string SourcePath, string PayloadPath, DateTimeOffset CapturedAtUtc);
 

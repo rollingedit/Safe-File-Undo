@@ -238,6 +238,11 @@ public partial class App : System.Windows.Application
                 Shutdown(1);
                 return Task.CompletedTask;
             }
+            if (!CtrlZUndoDialog.SelfTestNativeMultiItemLayout())
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
             TraceSelfTest("single and dialog contracts passed");
 
             string batchRoot = Path.Combine(root, "Batch");

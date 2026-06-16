@@ -104,6 +104,28 @@ public partial class CtrlZUndoDialog : Window
         }
     }
 
+    internal static bool SelfTestNativeMultiItemLayout()
+    {
+        var preview = new OwnedUndoPreview(
+            Guid.NewGuid(),
+            "Move",
+            "Move grouped files",
+            "Move back grouped files.",
+            "Undo move?",
+            "Move 3 items back",
+            "first.txt",
+            @"C:\Users\PC\Desktop\Source",
+            @"C:\Users\PC\Desktop\Destination",
+            "internal details must not render",
+            [
+                new AffectedItemPreview("first.txt", @"C:\Users\PC\Desktop\Destination", "File"),
+                new AffectedItemPreview("second.txt", @"C:\Users\PC\Desktop\Destination", "File"),
+                new AffectedItemPreview("third.txt", @"C:\Users\PC\Desktop\Other", "File")
+            ]);
+
+        return NativeCtrlZUndoDialog.SelfTestMultiItemLayout(preview);
+    }
+
     private void RejectButton_Click(object sender, RoutedEventArgs e)
     {
         DialogResult = false;
@@ -371,8 +393,9 @@ public partial class CtrlZUndoDialog : Window
     private sealed class NativeCtrlZUndoDialog : Forms.Form
     {
         private const int DialogWidth = 280;
-        private readonly Forms.Button? _detailsButton;
+        private readonly Forms.LinkLabel? _detailsLink;
         private readonly Forms.TextBox? _detailsBox;
+        private readonly string? _collapsedDetailsText;
         private bool _detailsVisible;
 
         private NativeCtrlZUndoDialog(OwnedUndoPreview preview)
@@ -410,28 +433,24 @@ public partial class CtrlZUndoDialog : Window
             title.Height = GetTextHeight(title.Text, title.Font, title.Width);
             root.Controls.Add(title);
 
-            string visibleText = BuildVisibleText(preview);
-            var message = new Forms.Label
-            {
-                AutoSize = false,
-                Width = DialogWidth - 34,
-                Text = visibleText,
-                Margin = new Forms.Padding(0, 0, 0, 5)
-            };
-            message.Height = GetTextHeight(message.Text, message.Font, message.Width);
-            root.Controls.Add(message);
+            AddSummaryRows(root, preview);
 
             if (preview.AffectedItems.Count > 1)
             {
-                _detailsButton = new Forms.Button
+                _collapsedDetailsText = BuildDetailsHeader(preview);
+                _detailsLink = new Forms.LinkLabel
                 {
                     AutoSize = true,
-                    Text = BuildDetailsHeader(preview),
-                    AccessibleName = BuildDetailsHeader(preview),
+                    Text = _collapsedDetailsText,
+                    AccessibleName = _collapsedDetailsText,
+                    LinkBehavior = Forms.LinkBehavior.HoverUnderline,
+                    LinkColor = Drawing.SystemColors.ControlText,
+                    ActiveLinkColor = Drawing.SystemColors.ControlText,
+                    VisitedLinkColor = Drawing.SystemColors.ControlText,
                     Margin = new Forms.Padding(0, 0, 0, 5)
                 };
-                _detailsButton.Click += (_, _) => ToggleDetails();
-                root.Controls.Add(_detailsButton);
+                _detailsLink.Click += (_, _) => ToggleDetails();
+                root.Controls.Add(_detailsLink);
 
                 _detailsBox = new Forms.TextBox
                 {
@@ -450,23 +469,12 @@ public partial class CtrlZUndoDialog : Window
 
             var buttons = new Forms.FlowLayoutPanel
             {
-                FlowDirection = Forms.FlowDirection.RightToLeft,
+                FlowDirection = Forms.FlowDirection.LeftToRight,
                 AutoSize = true,
-                Width = DialogWidth - 34,
+                Anchor = Forms.AnchorStyles.None,
                 Margin = new Forms.Padding(0, 2, 0, 0)
             };
             root.Controls.Add(buttons);
-
-            var approve = new Forms.Button
-            {
-                Text = "Approve",
-                AccessibleName = "Approve Safe File Undo Ctrl+Z undo",
-                DialogResult = Forms.DialogResult.OK,
-                Width = 74,
-                Height = 24,
-                Margin = new Forms.Padding(5, 0, 0, 0)
-            };
-            buttons.Controls.Add(approve);
 
             var reject = new Forms.Button
             {
@@ -479,8 +487,115 @@ public partial class CtrlZUndoDialog : Window
             };
             buttons.Controls.Add(reject);
 
+            var approve = new Forms.Button
+            {
+                Text = "Approve",
+                AccessibleName = "Approve Safe File Undo Ctrl+Z undo",
+                DialogResult = Forms.DialogResult.OK,
+                Width = 74,
+                Height = 24,
+                Margin = new Forms.Padding(8, 0, 0, 0)
+            };
+            buttons.Controls.Add(approve);
+
             AcceptButton = approve;
             CancelButton = reject;
+        }
+
+        private void AddSummaryRows(Forms.TableLayoutPanel root, OwnedUndoPreview preview)
+        {
+            var summary = new Forms.TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = Forms.AutoSizeMode.GrowAndShrink,
+                ColumnCount = 2,
+                Width = DialogWidth - 34,
+                Margin = new Forms.Padding(0, 0, 0, 5)
+            };
+            summary.ColumnStyles.Add(new Forms.ColumnStyle(Forms.SizeType.Absolute, 43));
+            summary.ColumnStyles.Add(new Forms.ColumnStyle(Forms.SizeType.Percent, 100));
+            root.Controls.Add(summary);
+
+            AddSummaryRow(summary, "Action:", preview.Action);
+            AddSummaryRow(
+                summary,
+                preview.AffectedItems.Count > 1 ? "Items:" : "Item:",
+                preview.AffectedItems.Count > 1 ? BuildItemCountText(preview.AffectedItems) : preview.Item);
+            if (!string.IsNullOrWhiteSpace(preview.FromPath))
+            {
+                AddSummaryRow(summary, "From:", ShortenPath(preview.FromPath));
+            }
+
+            if (!string.IsNullOrWhiteSpace(preview.ToPath))
+            {
+                AddSummaryRow(summary, "To:", ShortenPath(preview.ToPath));
+            }
+        }
+
+        private void AddSummaryRow(Forms.TableLayoutPanel summary, string label, string value)
+        {
+            int row = summary.RowCount++;
+            summary.RowStyles.Add(new Forms.RowStyle(Forms.SizeType.AutoSize));
+
+            var labelControl = new Forms.Label
+            {
+                AutoSize = true,
+                Text = label,
+                Font = new Drawing.Font(Font, Drawing.FontStyle.Bold),
+                Margin = new Forms.Padding(0, 0, 2, 1)
+            };
+            summary.Controls.Add(labelControl, 0, row);
+
+            var valueControl = new Forms.Label
+            {
+                AutoSize = false,
+                Width = DialogWidth - 77,
+                Text = value,
+                Margin = new Forms.Padding(0, 0, 0, 1)
+            };
+            valueControl.Height = GetTextHeight(valueControl.Text, valueControl.Font, valueControl.Width);
+            summary.Controls.Add(valueControl, 1, row);
+        }
+
+        internal static bool SelfTestMultiItemLayout(OwnedUndoPreview preview)
+        {
+            using var dialog = new NativeCtrlZUndoDialog(preview);
+            Forms.Control[] controls = EnumerateControls(dialog).ToArray();
+            Forms.LinkLabel? detailsLink = controls
+                .OfType<Forms.LinkLabel>()
+                .FirstOrDefault();
+            Forms.Button[] buttons = controls
+                .OfType<Forms.Button>()
+                .ToArray();
+            Forms.TableLayoutPanel? summary = controls
+                .OfType<Forms.TableLayoutPanel>()
+                .FirstOrDefault(panel => panel.ColumnCount == 2);
+            bool hasBoldLabels = summary?.Controls
+                .OfType<Forms.Label>()
+                .Where(label => label.Text is "Action:" or "Items:" or "From:" or "To:")
+                .All(label => label.Font.Bold) == true;
+
+            return dialog.Width == DialogWidth &&
+                detailsLink is not null &&
+                detailsLink.Text == "Show 3 files" &&
+                detailsLink.Left <= 10 &&
+                buttons.Length == 2 &&
+                buttons[0].Text == "Reject" &&
+                buttons[1].Text == "Approve" &&
+                buttons.All(button => button.Width == 74) &&
+                hasBoldLabels;
+        }
+
+        private static IEnumerable<Forms.Control> EnumerateControls(Forms.Control root)
+        {
+            foreach (Forms.Control child in root.Controls)
+            {
+                yield return child;
+                foreach (Forms.Control descendant in EnumerateControls(child))
+                {
+                    yield return descendant;
+                }
+            }
         }
 
         public static bool Confirm(IntPtr ownerWindow, OwnedUndoPreview preview, Action<string>? trace)
@@ -544,14 +659,14 @@ public partial class CtrlZUndoDialog : Window
 
         private void ToggleDetails()
         {
-            if (_detailsButton is null || _detailsBox is null)
+            if (_detailsLink is null || _detailsBox is null)
             {
                 return;
             }
 
             _detailsVisible = !_detailsVisible;
             _detailsBox.Visible = _detailsVisible;
-            _detailsButton.Text = _detailsVisible ? "Hide files" : _detailsButton.AccessibleName;
+            _detailsLink.Text = _detailsVisible ? "Hide files" : _collapsedDetailsText;
         }
     }
 

@@ -2409,9 +2409,34 @@ function Focus-ExplorerFilePane {
         [string]$Context
     )
 
-    $rootWindow = Get-ExplorerRootWindow -Window $Window
-    $rect = [SafeOpsOwnedInputNative+RECT]::new()
-    if (-not [SafeOpsOwnedInputNative]::GetWindowRect($rootWindow, [ref]$rect)) {
+    $rect = $null
+    $rootWindow = [IntPtr]::Zero
+    for ($attempt = 1; $attempt -le 12; $attempt++) {
+        $rootWindow = Get-ExplorerRootWindow -Window $Window
+        foreach ($candidateWindow in @($rootWindow, $Window)) {
+            if ($candidateWindow -eq [IntPtr]::Zero) {
+                continue
+            }
+
+            $candidateRect = [SafeOpsOwnedInputNative+RECT]::new()
+            if ([SafeOpsOwnedInputNative]::GetWindowRect($candidateWindow, [ref]$candidateRect)) {
+                $candidateWidth = $candidateRect.Right - $candidateRect.Left
+                $candidateHeight = $candidateRect.Bottom - $candidateRect.Top
+                if ($candidateWidth -ge 320 -and $candidateHeight -ge 240) {
+                    $rect = $candidateRect
+                    break
+                }
+            }
+        }
+
+        if ($null -ne $rect) {
+            break
+        }
+
+        Start-Sleep -Milliseconds 250
+    }
+
+    if ($null -eq $rect) {
         throw "$Context could not read Explorer window rectangle."
     }
 
@@ -2774,25 +2799,50 @@ function Focus-ExplorerFolder {
         throw "Could not find live File Explorer window for $fullFolder. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
     }
 
-    $focused = $false
-    for ($i = 0; $i -lt 8 -and -not $focused; $i++) {
-        $focused = [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)
-        if (-not $focused) {
+    $lastFocusError = $null
+    for ($focusAttempt = 1; $focusAttempt -le 4; $focusAttempt++) {
+        if ($focusAttempt -gt 1) {
+            Write-LiveLog "Re-resolving Explorer window for '$fullFolder' after focus attempt $($focusAttempt - 1) failed: $lastFocusError"
+            $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 5
+            if ($window -eq [IntPtr]::Zero) {
+                Start-Process explorer.exe -ArgumentList "/n,`"$fullFolder`""
+                $window = Wait-ForExplorerWindow -Folder $fullFolder -TimeoutSeconds 8
+            }
+        }
+
+        if ($window -eq [IntPtr]::Zero) {
+            $lastFocusError = "no live Explorer window handle"
+            continue
+        }
+
+        try {
+            $focused = $false
+            for ($i = 0; $i -lt 8 -and -not $focused; $i++) {
+                $focused = [SafeOpsOwnedInputNative]::ForceForegroundWindow($window)
+                if (-not $focused) {
+                    Start-Sleep -Milliseconds 250
+                }
+            }
+
+            if (-not $focused) {
+                throw "Could not focus Explorer window $window"
+            }
+
+            Assert-ForegroundExplorerWindow -Window $window -Context "Focus folder $fullFolder"
+            Assert-ExplorerWindowFolder -Window $window -Folder $fullFolder -Context "Focus folder $fullFolder"
+            [void][SafeOpsOwnedInputNative]::MoveWindow($window, 40, 40, 1400, 900, $true)
             Start-Sleep -Milliseconds 250
+            Focus-ExplorerFilePane -Window $window -Context "Focus folder $fullFolder"
+            Start-Sleep -Milliseconds 500
+            return $window
+        }
+        catch {
+            $lastFocusError = $_.Exception.Message
+            Start-Sleep -Milliseconds 500
         }
     }
 
-    if (-not $focused) {
-        throw "Could not focus Explorer window $window"
-    }
-
-    Assert-ForegroundExplorerWindow -Window $window -Context "Focus folder $fullFolder"
-    Assert-ExplorerWindowFolder -Window $window -Folder $fullFolder -Context "Focus folder $fullFolder"
-    [void][SafeOpsOwnedInputNative]::MoveWindow($window, 40, 40, 1400, 900, $true)
-    Start-Sleep -Milliseconds 250
-    Focus-ExplorerFilePane -Window $window -Context "Focus folder $fullFolder"
-    Start-Sleep -Milliseconds 500
-    return $window
+    throw "Could not focus Explorer window for $fullFolder. Last error: $lastFocusError. Open Explorer folders: $(Get-OpenExplorerFolderSummary)"
 }
 
 function Invoke-SafeOpsHistory {
@@ -3107,7 +3157,7 @@ try {
     New-SparseLargeFile -Path $largeVideoSource -Bytes (4L * 1024 * 1024 * 1024)
     New-SparseLargeFile -Path $largeDeleteSource -Bytes (4L * 1024 * 1024 * 1024)
     $approveStressTransactions = New-Object System.Collections.Generic.List[object]
-    for ($stressIndex = 0; $stressIndex -lt 10; $stressIndex++) {
+    for ($stressIndex = 0; $stressIndex -lt 20; $stressIndex++) {
         $sourceFolder = Join-Path $approveStressRoot ("Source{0:D2}" -f $stressIndex)
         $destinationFolder = Join-Path $approveStressRoot ("Destination{0:D2}" -f $stressIndex)
         New-Item -ItemType Directory -Path @($sourceFolder, $destinationFolder) -Force | Out-Null
@@ -3477,7 +3527,7 @@ try {
     Start-Sleep -Milliseconds 1000
 
     if (-not $ManualFailureStressOnly) {
-        Write-LiveLog "Proving consecutive Ctrl+Z Approve stress does not stale/no-op."
+        Write-LiveLog "Proving 20 consecutive Ctrl+Z Approve stress operations do not stale/no-op."
         foreach ($transaction in $approveStressTransactions) {
             Invoke-ExplorerKeyboardCutAllInFolderAndVerify -Folder $transaction.SourceFolder -ExpectedClipboardPaths $transaction.Sources
             Start-Sleep -Milliseconds 500

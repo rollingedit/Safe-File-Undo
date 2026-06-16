@@ -1465,8 +1465,9 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             {
                 path = Convert.ToString(window.Document.Folder.Self.Path);
             }
-            catch (Exception ex) when (ex is COMException or RuntimeBinderException or InvalidCastException or InvalidOperationException)
+            catch (Exception ex) when (ex is COMException or RuntimeBinderException or MissingMemberException or InvalidCastException or InvalidOperationException)
             {
+                Trace($"native shell folder skipped {ex.GetType().Name}: {ex.Message}");
             }
 
             if (string.IsNullOrWhiteSpace(path))
@@ -1561,7 +1562,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
     private static bool IsRecoverableWatcherException(Exception ex)
     {
-        return ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException or ArgumentException or NotSupportedException;
+        return ex is IOException or UnauthorizedAccessException or InvalidOperationException or ExternalException or ArgumentException or NotSupportedException or MissingMemberException;
     }
 
     private sealed record ClipboardSnapshot(string[] Paths, bool Move, DateTimeOffset CapturedAtUtc)

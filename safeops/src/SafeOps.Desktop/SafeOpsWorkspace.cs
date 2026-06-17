@@ -1901,14 +1901,17 @@ public sealed class SafeOpsWorkspace : IDisposable
         }
 
         string argumentText = string.Join(" ", arguments.Select(QuoteArgument));
-        using Process process = Process.Start(new ProcessStartInfo(broker, argumentText)
+        var startInfo = new ProcessStartInfo(broker, argumentText)
         {
             WorkingDirectory = AppContext.BaseDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true
-        }) ?? throw new InvalidOperationException("Failed to start Safe File Undo broker.");
+        };
+        startInfo.Environment[AppDataRootEnvironmentVariable] = Root;
+
+        using Process process = Process.Start(startInfo) ?? throw new InvalidOperationException("Failed to start Safe File Undo broker.");
 
         string output = process.StandardOutput.ReadToEnd();
         string error = process.StandardError.ReadToEnd();

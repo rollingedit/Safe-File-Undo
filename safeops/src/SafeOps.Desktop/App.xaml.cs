@@ -90,6 +90,7 @@ public partial class App : System.Windows.Application
 
         if (e.Args is ["--self-test-explorer-ctrl-z-ui"])
         {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
             _ = RunExplorerCtrlZUiSelfTestAsync();
             return;
         }
@@ -192,27 +193,34 @@ public partial class App : System.Windows.Application
             using SafeOpsWorkspace setupWorkspace = SafeOpsWorkspace.Open(root);
             if (setupWorkspace.FindMostRecentAvailableUndoPreview() is not null)
             {
+                TraceSelfTest("failed initial preview expected null");
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
+            TraceSelfTest("copy source to destination");
             File.Copy(source, destination);
+            TraceSelfTest("record observed copy");
             Guid transactionId = setupWorkspace.RecordObservedCopy(source, destination);
             if (!File.Exists(destination))
             {
+                TraceSelfTest("failed destination missing after copy");
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
+            TraceSelfTest("open stale lookup workspace");
             using SafeOpsWorkspace staleLookupWorkspace = SafeOpsWorkspace.Open(root);
             OwnedUndoPreview? restartedWorkspacePreview = staleLookupWorkspace.FindMostRecentAvailableUndoPreview();
             if (restartedWorkspacePreview is null ||
                 restartedWorkspacePreview.TransactionId != transactionId)
             {
+                TraceSelfTest($"failed restarted preview transaction={restartedWorkspacePreview?.TransactionId:D} expected={transactionId:D}");
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
+            TraceSelfTest("lookup preview");
             OwnedUndoPreview preview = setupWorkspace.FindMostRecentAvailableUndoPreview()
                 ?? throw new InvalidOperationException("Safe File Undo Ctrl+Z smoke did not find an owned undo transaction.");
             if (preview.TransactionId != transactionId ||
@@ -223,11 +231,14 @@ public partial class App : System.Windows.Application
                 !preview.Details.Contains(source, StringComparison.Ordinal) ||
                 !preview.Details.Contains(destination, StringComparison.Ordinal))
             {
+                TraceSelfTest($"failed preview contract transaction={preview.TransactionId:D} title={preview.Title} action={preview.Action} item={preview.Item} to={preview.ToPath}");
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
-            if (!CtrlZUndoDialog.SelfTestCompactContract(preview))
+            bool compactContract = CtrlZUndoDialog.SelfTestCompactContract(preview);
+            TraceSelfTest($"single compact contract result={compactContract}");
+            if (!compactContract)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
@@ -245,23 +256,31 @@ public partial class App : System.Windows.Application
                 Path.Combine(root, "CrossVolumeFolderSource", "cross-volume-folder"),
                 "1. Move",
                 [new AffectedItemPreview("cross-volume-folder", @"V:\SafeOpsCrossVolume", "Folder")]);
-            if (!CtrlZUndoDialog.SelfTestCompactContract(shortDrivePathPreview))
+            bool shortDriveCompact = CtrlZUndoDialog.SelfTestCompactContract(shortDrivePathPreview);
+            TraceSelfTest($"short drive compact contract result={shortDriveCompact}");
+            if (!shortDriveCompact)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
             }
 
-            if (!CtrlZUndoDialog.SelfTestMultiItemContract())
+            bool multiItemContract = CtrlZUndoDialog.SelfTestMultiItemContract();
+            TraceSelfTest($"multi item contract result={multiItemContract}");
+            if (!multiItemContract)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
             }
-            if (!CtrlZUndoDialog.SelfTestNativeMultiItemLayout())
+            bool nativeMultiLayout = CtrlZUndoDialog.SelfTestNativeMultiItemLayout(out string nativeMultiLayoutDiagnostic);
+            TraceSelfTest($"native multi layout result={nativeMultiLayout} {nativeMultiLayoutDiagnostic}");
+            if (!nativeMultiLayout)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
             }
-            if (!CtrlZUndoDialog.SelfTestNativeThemeContract())
+            bool nativeTheme = CtrlZUndoDialog.SelfTestNativeThemeContract();
+            TraceSelfTest($"native theme result={nativeTheme}");
+            if (!nativeTheme)
             {
                 Shutdown(1);
                 return Task.CompletedTask;
@@ -555,6 +574,8 @@ public partial class App : System.Windows.Application
                 }
 
                 BrokerResult duplicateCopyUndo = duplicateCopyWorkspace.RunBroker(["--undo", duplicateCopyTransactionId.ToString("D")]);
+                TraceSelfTest(
+                    $"duplicate copy undo result exit={duplicateCopyUndo.ExitCode} source={File.Exists(duplicateSource)} one={File.Exists(duplicateOne)} two={File.Exists(duplicateTwo)} stdout={duplicateCopyUndo.Output.Trim()} stderr={duplicateCopyUndo.Error.Trim()}");
                 if (duplicateCopyUndo.ExitCode != 0 ||
                     !File.Exists(duplicateSource) ||
                     File.Exists(duplicateOne) ||

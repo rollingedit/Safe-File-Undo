@@ -106,6 +106,11 @@ public partial class CtrlZUndoDialog : Window
 
     internal static bool SelfTestNativeMultiItemLayout()
     {
+        return SelfTestNativeMultiItemLayout(out _);
+    }
+
+    internal static bool SelfTestNativeMultiItemLayout(out string diagnostic)
+    {
         var preview = new OwnedUndoPreview(
             Guid.NewGuid(),
             "Move",
@@ -123,7 +128,7 @@ public partial class CtrlZUndoDialog : Window
                 new AffectedItemPreview("third.txt", @"C:\Users\PC\Desktop\Other", "File")
             ]);
 
-        return NativeCtrlZUndoDialog.SelfTestMultiItemLayout(preview);
+        return NativeCtrlZUndoDialog.SelfTestMultiItemLayout(preview, out diagnostic);
     }
 
     internal static bool SelfTestNativeThemeContract()
@@ -573,10 +578,20 @@ public partial class CtrlZUndoDialog : Window
 
         internal static bool SelfTestMultiItemLayout(OwnedUndoPreview preview)
         {
+            return SelfTestMultiItemLayout(preview, out _);
+        }
+
+        internal static bool SelfTestMultiItemLayout(OwnedUndoPreview preview, out string diagnostic)
+        {
             using var dialog = new NativeCtrlZUndoDialog(preview);
+            dialog.CreateControl();
+            dialog.PerformLayout();
             Forms.Control[] controls = EnumerateControls(dialog).ToArray();
             Forms.LinkLabel? detailsLink = controls
                 .OfType<Forms.LinkLabel>()
+                .FirstOrDefault();
+            Forms.TextBox? detailsBox = controls
+                .OfType<Forms.TextBox>()
                 .FirstOrDefault();
             Forms.Button[] buttons = controls
                 .OfType<Forms.Button>()
@@ -584,20 +599,49 @@ public partial class CtrlZUndoDialog : Window
             Forms.TableLayoutPanel? summary = controls
                 .OfType<Forms.TableLayoutPanel>()
                 .FirstOrDefault(panel => panel.ColumnCount == 2);
+            Forms.FlowLayoutPanel? buttonPanel = buttons.FirstOrDefault()?.Parent as Forms.FlowLayoutPanel;
             bool hasBoldLabels = summary?.Controls
                 .OfType<Forms.Label>()
                 .Where(label => label.Text is "Action:" or "Items:" or "From:" or "To:")
                 .All(label => label.Font.Bold) == true;
+            bool hasExpectedLabels = summary?.Controls
+                .OfType<Forms.Label>()
+                .Count(label => label.Text is "Action:" or "Items:" or "From:" or "To:") == 4;
+            bool compactWidth = dialog.Width >= DialogWidth - 16 &&
+                dialog.Width <= DialogWidth + 24 &&
+                summary?.Width <= DialogWidth &&
+                detailsLink?.Width <= DialogWidth - 34;
+            bool expandsAndCollapses = false;
+            if (detailsLink is not null && detailsBox is not null)
+            {
+                bool initiallyCollapsed = !dialog._detailsVisible && detailsLink.Text == "> Show 3 files";
+                dialog.ToggleDetails();
+                dialog.PerformLayout();
+                bool expanded = dialog._detailsVisible && detailsLink.Text == "v Hide files";
+                dialog.ToggleDetails();
+                dialog.PerformLayout();
+                bool collapsedAgain = !dialog._detailsVisible && detailsLink.Text == "> Show 3 files";
+                expandsAndCollapses = initiallyCollapsed && expanded && collapsedAgain;
+            }
 
-            return dialog.Width == DialogWidth &&
+            bool passed = compactWidth &&
                 detailsLink is not null &&
-                detailsLink.Text == "> Show 3 files" &&
                 detailsLink.Left <= 10 &&
+                detailsBox is not null &&
                 buttons.Length == 2 &&
                 buttons[0].Text == "Reject" &&
                 buttons[1].Text == "Approve" &&
                 buttons.All(button => button.Width == 74) &&
-                hasBoldLabels;
+                buttonPanel is { Anchor: Forms.AnchorStyles.None } &&
+                hasBoldLabels &&
+                hasExpectedLabels &&
+                expandsAndCollapses;
+            diagnostic =
+                $"width={dialog.Width} compact={compactWidth} " +
+                $"linkText={detailsLink?.Text ?? "<null>"} linkLeft={detailsLink?.Left.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "<null>"} " +
+                $"detailsBox={(detailsBox is not null)} buttons={buttons.Length} buttonPanelAnchor={buttonPanel?.Anchor.ToString() ?? "<null>"} " +
+                $"bold={hasBoldLabels} labels={hasExpectedLabels} expandCollapse={expandsAndCollapses}";
+            return passed;
         }
 
         internal static bool SelfTestThemeContract(OwnedUndoPreview preview)

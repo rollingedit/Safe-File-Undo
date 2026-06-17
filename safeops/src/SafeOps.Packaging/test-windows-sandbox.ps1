@@ -70,6 +70,44 @@ $resultPath = Join-Path $desktopArtifacts "Sandbox\sandbox-result.txt"
 $installRoot = Join-Path $env:LOCALAPPDATA "SafeOps\App"
 $manifest = Join-Path $env:TEMP "safe-file-undo-sandbox-explorer.txt"
 
+function Write-ResultLine {
+    param(
+        [Parameter(Mandatory)]
+        [string]$Line,
+        [switch]$Reset
+    )
+
+    for ($attempt = 1; $attempt -le 20; $attempt++) {
+        try {
+            $mode = if ($Reset) { [System.IO.FileMode]::Create } else { [System.IO.FileMode]::OpenOrCreate }
+            $stream = [System.IO.File]::Open($resultPath, $mode, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::ReadWrite)
+            try {
+                if (-not $Reset) {
+                    [void]$stream.Seek(0, [System.IO.SeekOrigin]::End)
+                }
+
+                $writer = [System.IO.StreamWriter]::new($stream)
+                try {
+                    $writer.WriteLine($Line)
+                    $writer.Flush()
+                    return
+                }
+                finally {
+                    $writer.Dispose()
+                }
+            }
+            finally {
+                $stream.Dispose()
+            }
+        }
+        catch [System.IO.IOException] {
+            Start-Sleep -Milliseconds (100 * $attempt)
+        }
+    }
+
+    throw "Could not write sandbox result after retries: $Line"
+}
+
 function Invoke-SafeOps {
     param(
         [Parameter(Mandatory)]
@@ -79,7 +117,7 @@ function Invoke-SafeOps {
 
     $exe = Join-Path $installRoot "Safe File Undo.exe"
     $label = $Arguments -join ' '
-    "START $label" | Add-Content -Path $resultPath
+    Write-ResultLine "START $label"
     $process = Start-Process -FilePath $exe -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
         try {
@@ -95,12 +133,12 @@ function Invoke-SafeOps {
         throw "Safe File Undo command failed with exit code $($process.ExitCode): $label"
     }
 
-    "PASS $label" | Add-Content -Path $resultPath
+    Write-ResultLine "PASS $label"
 }
 
 try {
     New-Item -ItemType Directory -Path (Split-Path -Parent $resultPath) -Force | Out-Null
-    "Safe File Undo Windows Sandbox verification started: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path $resultPath
+    Write-ResultLine "Safe File Undo Windows Sandbox verification started: $([DateTimeOffset]::Now.ToString('O'))" -Reset
     $installParameters = @{
         PackageRoot = $packageRoot
         InstallRoot = $installRoot
@@ -114,7 +152,7 @@ try {
     }
 
     & (Join-Path $packageRoot "tools\install.ps1") @installParameters
-    "Installed" | Add-Content -Path $resultPath
+    Write-ResultLine "Installed"
 
     Invoke-SafeOps -Arguments @("--self-test-launch")
     Invoke-SafeOps -Arguments @("--self-test-single-instance")
@@ -127,7 +165,7 @@ try {
         }
         New-Item -ItemType Directory -Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT -Force | Out-Null
 
-        "START owned-input-live" | Add-Content -Path $resultPath
+        Write-ResultLine "START owned-input-live"
         "entered live-owned-input launcher: $([DateTimeOffset]::Now.ToString('O'))" | Set-Content -Path (Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")
         $liveScript = Join-Path $desktopArtifacts "Sandbox\test-live-explorer-owned-input.ps1"
         $liveStdout = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "live-owned-input.stdout.log"
@@ -167,7 +205,7 @@ if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
             if ($progressSignature -ne $liveLastProgressSignature) {
                 $liveLastProgressSignature = $progressSignature
                 $liveLastProgressUtc = [DateTime]::UtcNow
-                "PROGRESS owned-input-live $([DateTimeOffset]::Now.ToString('O'))" | Add-Content -Path $resultPath
+                Write-ResultLine "PROGRESS owned-input-live $([DateTimeOffset]::Now.ToString('O'))"
             }
 
             if ((Get-Date) -gt $liveDeadline) {
@@ -208,7 +246,7 @@ if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
             throw "Live owned-input Explorer validation failed with exit code $($liveProcess.ExitCode)."
         }
 
-        "OwnedInputLivePASS" | Add-Content -Path $resultPath
+        Write-ResultLine "OwnedInputLivePASS"
     }
 
     Invoke-SafeOps -Arguments @("--ui", "--self-test-explorer-ctrl-z-ui")
@@ -225,10 +263,10 @@ if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
         throw "Uninstall left install root behind inside Windows Sandbox: $installRoot"
     }
 
-    "PASS" | Add-Content -Path $resultPath
+    Write-ResultLine "PASS"
 }
 catch {
-    "FAIL: $($_.Exception.Message)" | Add-Content -Path $resultPath
+    Write-ResultLine "FAIL: $($_.Exception.Message)"
     throw
 }
 '@

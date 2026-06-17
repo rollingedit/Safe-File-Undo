@@ -963,13 +963,25 @@ exit
     $vds = Get-Service -Name vds -ErrorAction SilentlyContinue
     if ($vds -ne $null) {
         Write-LiveLog "Virtual Disk Service state before VHD proof: $($vds.Status)"
+        if ($vds.Status -ne "Running") {
+            try {
+                Start-Service -Name vds -ErrorAction Stop
+                $vds.WaitForStatus("Running", [TimeSpan]::FromSeconds(10))
+                Write-LiveLog "Virtual Disk Service started for VHD proof."
+            }
+            catch {
+                Write-LiveLog "Virtual Disk Service could not be started for VHD proof: $($_.Exception.Message)"
+            }
+        }
     }
     else {
         Write-LiveLog "Virtual Disk Service was not present before VHD proof."
     }
 
     $diskpartResult = Invoke-LiveProcessWithTimeout -FilePath "diskpart.exe" -ArgumentList @("/s", $diskpartScript) -TimeoutSeconds 45 -Context "DiskPart VHD-backed cross-volume setup"
-    if ($diskpartResult.ExitCode -ne $null -and $diskpartResult.ExitCode -ne 0) {
+    $diskpartText = $diskpartResult.Output -join ' | '
+    if (($diskpartResult.ExitCode -ne $null -and $diskpartResult.ExitCode -ne 0) -or
+        $diskpartText -match "Virtual Disk Service error|DiskPart has encountered an error|failed to initialize") {
         Write-LiveLog "DiskPart could not create a VHD-backed drive in this Sandbox. Falling back to subst drive-letter proof. Exit=$($diskpartResult.ExitCode) Output=$($diskpartResult.Output -join ' | ')"
         $substTarget = Join-Path $Root "SubstDriveRoot"
         New-Item -ItemType Directory -Path $substTarget -Force | Out-Null

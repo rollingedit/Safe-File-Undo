@@ -1,57 +1,190 @@
 # Safe File Undo
 
-Safe File Undo is a Windows File Explorer undo-safety layer.
+Safe File Undo adds a confirmation step to destructive File Explorer undo actions. Keep using Explorer normally. When `Ctrl+Z` would change files, Safe File Undo shows what is about to happen and lets you approve or reject it.
 
-The product goal is strict:
+File Explorer has a powerful native undo stack, but it is easy to trigger accidentally. A single `Ctrl+Z` can remove copied files, move folders back across locations, undo a rename, or restore deleted items without showing a clear "this is what will happen" checkpoint first.
 
-- The user installs one EXE.
-- Safe File Undo runs silently in the tray/background.
-- The user keeps using File Explorer normally.
-- Safe File Undo must know normal Explorer file operations before `Ctrl+Z` can undo them, with exact action, source, destination, and affected item.
-- Normal copy, cut, paste, move, delete, replace, and rename do not open Safe File Undo windows or confirmation prompts.
-- Normal Explorer operations must not be hard-blocked or swallowed by Safe File Undo. A missed operation is a release blocker, not a user-facing OK popup or a silent lost action.
-- File Explorer filesystem `Ctrl+Z` is the only automatic decision UI.
-- Explorer filesystem `Ctrl+Z` is owned by Safe File Undo. It uses Safe File Undo's exact tracked stack for operation truth and a non-mutating Explorer undo-availability signal only for activation/no-op decisions. Exact tracked undo shows a compact `Approve` / `Reject` prompt; empty tracked stack plus inactive Explorer undo signal silently does nothing; active Explorer undo signal with no exact tracked operation is a tracking miss/release blocker. It never falls through to native Explorer file undo.
-- Safe File Undo must not affect `Ctrl+Z` in other apps, text fields, dialogs, terminals, browsers, editors, or non-filesystem Explorer UI.
-- Safe File Undo must never derive undo details from Explorer's private native undo stack or silently fall back to native Explorer file undo.
+Safe File Undo exists for that moment.
 
-Current release status: automated gates passed after the normal-operation blocking fix. User manual audit and push still require explicit approval.
+It watches normal File Explorer file operations in the background, remembers the exact operation, and owns Explorer filesystem `Ctrl+Z` / `Ctrl+Shift+Z` with a compact confirmation prompt:
 
-## Non-Negotiable UX
+```text
+Safe File Undo Ctrl+Z
 
-The final app must behave like this:
+Undo move?
+Action  Move back
+Item    Project Folder
+From    ...\Archive
+To      ...\Desktop
 
-1. Install is one EXE and shows clear progress/state.
-2. Post-install startup opens no console, no terminal tab, no main window, no history window, and no health popup.
-3. Normal Explorer operations are tracked silently and must never be blocked by an OK popup, swallowed input, main window, history window, or confirmation prompt.
-4. Explorer filesystem `Ctrl+Z` is always Safe File Undo-owned.
-5. The Ctrl+Z prompt is compact, centered over the active Explorer window, and shows:
-   - `Undo copy?`, `Undo move?`, `Undo rename?`, `Restore deleted item?`, or `Undo replace?`
-   - a short action line
-   - the precise file/folder name
-   - short tail source/destination/restore paths when relevant
-6. Full paths, transaction ids, payload paths, and step logs stay under collapsed Details/Show more.
-7. Buttons are `Approve` and `Reject`.
-8. UI must not be clipped. Text must fit at Windows desktop scaling used in validation.
-9. If the tracked Safe File Undo stack has no file operation to undo and Explorer's undo signal is inactive, `Ctrl+Z` does nothing silently. If Explorer's undo signal is active but Safe File Undo has no exact tracked operation, that is noncompliant and must be fixed before release. It does not run native Explorer file undo.
+[Reject] [Approve]
+```
 
-## Development Status
+Normal copy, cut, paste, delete, rename, drag/drop, context menu, command bar, and keyboard workflows stay normal. Safe File Undo does not interrupt them. It only steps in when File Explorer undo or redo would mutate files.
 
-Public docs and source have been corrected after manual audit found old blocking behavior in installed builds. The rebuilt installer passed focused package gates and consolidated Windows Sandbox live Explorer validation after the fix.
+## Contents
 
-Remaining release blockers:
+- [How To Use](#how-to-use)
+- [What It Does](#what-it-does)
+- [Why It Exists](#why-it-exists)
+- [Supported Explorer Operations](#supported-explorer-operations)
+- [How Ctrl+Z Works](#how-ctrlz-works)
+- [Safety Model](#safety-model)
+- [Validation](#validation)
+- [Privacy](#privacy)
+- [Requirements](#requirements)
+- [Limits](#limits)
+- [Development](#development)
+- [License](#license)
 
-- User manual audit of the rebuilt one-EXE installer and installed File Explorer behavior.
-- Push only after explicit approval.
+## How To Use
 
-## Build
+1. Go to the latest GitHub release.
+2. Download `Safe File Undo Setup.exe`.
+3. Run the setup.
+4. Keep using File Explorer normally.
+5. Press `Ctrl+Z` in File Explorer when you want to undo a file operation.
+6. Review the Safe File Undo prompt.
+7. Choose `Approve` to run the undo or `Reject` to leave files unchanged.
 
-Requires .NET SDK `10.0.301` or a compatible .NET 10 feature-band SDK. Build scripts can resolve the user-local SDK through `SAFEOPS_DOTNET_EXE` or `%LOCALAPPDATA%\Microsoft\dotnet10\dotnet.exe`.
+After install, Safe File Undo runs quietly in the background/tray. It does not open a main window when you copy, move, rename, or delete files.
 
-Use the repository build wrapper to build the solution and run tests from the workspace root.
+## What It Does
 
-Do not run scripts that modify Explorer, shell extension registration, startup, registry, Sandbox, or VM state unless the user explicitly approves that exact validation step.
+- Shows an `Approve` / `Reject` confirmation before supported Explorer `Ctrl+Z` file changes.
+- Shows the operation type, affected item count, key file/folder names, and short source/destination paths.
+- Supports single-item and multi-item operations.
+- Supports generated copy names such as `file - Copy.txt`, `file - Copy (2).txt`, and `file (1).txt`.
+- Supports folder operations, including large folder moves.
+- Supports `Ctrl+Shift+Z` redo for Safe File Undo-owned undo actions.
+- Runs as a quiet tray/background app after install.
+- Keeps normal Explorer workflows uninterrupted.
+- Keeps operation details local on your machine.
+
+## Why It Exists
+
+File Explorer undo is useful, but it is not explicit enough for high-value folders.
+
+Common examples:
+
+- You copy a batch of files, then `Ctrl+Z` removes the copied files.
+- You cut and paste a folder into another location, then `Ctrl+Z` moves it back.
+- You delete several files, then `Ctrl+Z` restores them.
+- You rename a batch, then `Ctrl+Z` rolls the names back.
+
+Those are real filesystem mutations. Safe File Undo treats them like operations worth confirming.
+
+The goal is not to replace File Explorer. The goal is to make Explorer's file undo path understandable before it changes anything.
+
+## Supported Explorer Operations
+
+Safe File Undo is designed around normal Windows File Explorer file operations:
+
+- Copy and paste.
+- Cut and paste / move.
+- Drag/drop move.
+- Delete to Recycle Bin.
+- Rename.
+- Multi-file and multi-folder batches.
+- Generated duplicate-copy names.
+- Folder copy, move, delete, and rename.
+- Safe File Undo-owned redo with `Ctrl+Shift+Z`.
+
+It is intentionally scoped to File Explorer filesystem undo/redo. It does not take over `Ctrl+Z` in editors, browsers, terminals, text fields, dialogs, or other apps.
+
+## How Ctrl+Z Works
+
+Safe File Undo tracks Explorer operations as they happen and stores enough information to describe the next exact undo action.
+
+When you press `Ctrl+Z` in File Explorer:
+
+1. Safe File Undo checks whether File Explorer is the active filesystem window.
+2. It looks for the exact tracked undo action.
+3. If it has one, it shows the compact confirmation prompt.
+4. If you reject, no file changes are made.
+5. If you approve, Safe File Undo performs the undo and verifies the expected filesystem result.
+
+The prompt is deliberately small. For large batches, it shows a summary first and lets you expand the affected item list.
+
+## Safety Model
+
+Safe File Undo is built around exactness:
+
+- It should show a prompt only when it knows the exact operation.
+- It should not ask users to approve an unknown action.
+- It should not report success unless the expected files/folders actually reached the expected state.
+- It should not interrupt normal Explorer copy, cut, paste, delete, rename, or drag/drop actions.
+
+For delete and replace-style operations, Safe File Undo uses local controlled restore storage when needed. Storage is bounded and local; it is not uploaded.
+
+## Validation
+
+Safe File Undo is held to a stricter standard than "the shortcut usually works."
+
+The release build is validated against real File Explorer behavior, not only mocked filesystem calls. The test harness installs the packaged app, drives Explorer through normal user paths, verifies the visible Safe File Undo prompt, clicks both `Reject` and `Approve`, and checks the resulting filesystem state.
+
+Validation covers:
+
+- Single-file and multi-file copy, move, delete, rename, and redo flows.
+- Folder operations, including large folder moves.
+- Drag/drop moves, command-bar actions, context-menu-style Explorer operations, and keyboard workflows.
+- Generated duplicate-copy names such as `Copy`, `Copy (2)`, and numbered Explorer variants.
+- Repeated stress batches, large sparse files, mixed file sets, and rapid undo/redo cycles.
+- Cross-location moves, including separate local drive roots where available.
+- Installer repair/reinstall behavior so stale installed files are replaced by the current build.
+- Visual prompt confirmation so tests cannot pass only because a background log says they did.
+
+The core release constraint is simple: if Safe File Undo supports an Explorer undo/redo action, it must show the exact operation before changing files, and `Reject` must leave the filesystem unchanged. Silent failure, stale prompts, partial batch undo, and unknown-operation prompts are treated as release blockers.
 
 ## Privacy
 
-Safe File Undo is local-only by design: no telemetry, no account, no cloud uploads of file paths, filenames, logs, or file contents.
+Safe File Undo is local-only by design.
+
+- No account.
+- No telemetry.
+- No cloud service.
+- No upload of filenames, paths, logs, or file contents.
+- Local diagnostic logs do not contain file contents.
+
+## Requirements
+
+- Windows 10 or Windows 11.
+- File Explorer.
+- Local files and folders on local Windows filesystems such as NTFS/ReFS.
+
+The release installer is self-contained. Normal users should not need to install .NET, an MSIX package, a ZIP bundle, or command-line tools manually.
+
+## Limits
+
+Safe File Undo is for local File Explorer filesystem operations.
+
+Not currently supported:
+
+- Network shares.
+- MTP/PTP devices such as many phones and cameras.
+- ZIP folders and virtual shell folders.
+- Offline cloud placeholders that are not available locally.
+- Reparse points, symbolic links, and junctions where link identity would matter.
+- Non-Explorer apps that create, move, rename, or delete files.
+
+If Explorer itself has lost its native undo/redo state, Safe File Undo cannot guarantee that a matching Explorer undo action still exists.
+
+## Development
+
+The codebase is a Windows desktop application built with .NET and a small native Windows integration layer.
+
+Developer entry points:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File safeops/tools/build/verify.ps1
+```
+
+Package release artifacts are built under `artifacts/`. The consumer-facing release artifact is:
+
+```text
+Safe File Undo Setup.exe
+```
+
+## License
+
+See [LICENSE](LICENSE).

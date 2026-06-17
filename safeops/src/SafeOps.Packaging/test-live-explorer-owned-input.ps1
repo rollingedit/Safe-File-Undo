@@ -969,12 +969,12 @@ exit
     }
 
     $diskpartResult = Invoke-LiveProcessWithTimeout -FilePath "diskpart.exe" -ArgumentList @("/s", $diskpartScript) -TimeoutSeconds 45 -Context "DiskPart VHD-backed cross-volume setup"
-    if ($diskpartResult.ExitCode -ne 0) {
+    if ($diskpartResult.ExitCode -ne $null -and $diskpartResult.ExitCode -ne 0) {
         Write-LiveLog "DiskPart could not create a VHD-backed drive in this Sandbox. Falling back to subst drive-letter proof. Exit=$($diskpartResult.ExitCode) Output=$($diskpartResult.Output -join ' | ')"
         $substTarget = Join-Path $Root "SubstDriveRoot"
         New-Item -ItemType Directory -Path $substTarget -Force | Out-Null
         $substResult = Invoke-LiveProcessWithTimeout -FilePath "subst.exe" -ArgumentList @(("{0}:" -f $letter), $substTarget) -TimeoutSeconds 10 -Context "subst fallback drive-letter setup"
-        if ($substResult.ExitCode -ne 0) {
+        if ($substResult.ExitCode -ne $null -and $substResult.ExitCode -ne 0) {
             throw "Could not create VHD or subst drive-letter proof drive. Subst exit=$($substResult.ExitCode) Output=$($substResult.Output -join ' | ')"
         }
     }

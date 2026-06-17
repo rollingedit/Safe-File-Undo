@@ -80,13 +80,13 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         _showOwnedRedo = showOwnedRedo;
         _prepareOwnedState = prepareOwnedState;
         _window = new HotKeyWindow(this);
-        _undoRegistered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
+        _undoRegistered = TryRegisterHotKeyWithRetry(HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ, "Ctrl+Z");
         if (!_undoRegistered)
         {
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not register Explorer Ctrl+Z interception.");
         }
 
-        _redoRegistered = RegisterHotKey(_window.Handle, RedoHotKeyId, ModControl | ModShift | ModNoRepeat, VirtualKeyZ);
+        _redoRegistered = TryRegisterHotKeyWithRetry(RedoHotKeyId, ModControl | ModShift | ModNoRepeat, VirtualKeyZ, "Ctrl+Shift+Z");
         if (!_redoRegistered)
         {
             Unregister();
@@ -347,24 +347,29 @@ public sealed class ExplorerCtrlZBridge : IDisposable
 
     private bool TryRestoreHotKey(int id, uint modifiers, uint virtualKey, string label)
     {
+        return TryRegisterHotKeyWithRetry(id, modifiers, virtualKey, label);
+    }
+
+    private bool TryRegisterHotKeyWithRetry(int id, uint modifiers, uint virtualKey, string label)
+    {
         for (int attempt = 1; attempt <= 5; attempt++)
         {
             if (RegisterHotKey(_window.Handle, id, modifiers, virtualKey))
             {
                 if (attempt > 1)
                 {
-                    Trace($"restore-hotkey label={label} attempt={attempt} result=success");
+                    Trace($"register-hotkey label={label} attempt={attempt} result=success");
                 }
 
                 return true;
             }
 
             int error = Marshal.GetLastWin32Error();
-            Trace($"restore-hotkey label={label} attempt={attempt} result=failed error={error}");
+            Trace($"register-hotkey label={label} attempt={attempt} result=failed error={error}");
             Thread.Sleep(25 * attempt);
         }
 
-        Trace($"restore-hotkey label={label} result=unregistered");
+        Trace($"register-hotkey label={label} result=unregistered");
         return false;
     }
 

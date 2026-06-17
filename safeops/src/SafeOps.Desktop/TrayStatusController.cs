@@ -18,6 +18,7 @@ public sealed class TrayStatusController : IDisposable
     private readonly DispatcherTimer _bridgeWatchdogTimer;
     private ExplorerCtrlZBridge? _ctrlZBridge;
     private ExplorerNativeOperationWatcher? _nativeOperationWatcher;
+    private bool _protectionRequested;
     private bool _disposed;
 
     public TrayStatusController(
@@ -87,6 +88,7 @@ public sealed class TrayStatusController : IDisposable
             return;
         }
 
+        _protectionRequested = enabled;
         if (enabled)
         {
             if (_allowNativeOperationWatcher && _nativeOperationWatcher is null)
@@ -96,7 +98,7 @@ public sealed class TrayStatusController : IDisposable
 
             if (_allowCtrlZBridge && _ctrlZBridge is null)
             {
-                _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo, ShowOwnedRedo, () => _nativeOperationWatcher?.FlushPendingOperations());
+                TryStartCtrlZBridge();
             }
         }
         else
@@ -107,8 +109,8 @@ public sealed class TrayStatusController : IDisposable
             _ctrlZBridge = null;
         }
 
-        _enabledMenuItem.Checked = IsProtectionEnabled;
-        TraceCtrlZ($"tray-enabled={IsProtectionEnabled}");
+        _enabledMenuItem.Checked = _protectionRequested;
+        TraceCtrlZ($"tray-enabled requested={_protectionRequested} active={IsProtectionEnabled} bridge={_ctrlZBridge?.IsRegistered == true} watcher={_nativeOperationWatcher is not null}");
     }
 
     public void Dispose()
@@ -219,14 +221,14 @@ public sealed class TrayStatusController : IDisposable
 
     private void RepairCtrlZBridgeIfNeeded()
     {
-        if (_disposed || !_allowCtrlZBridge || !_enabledMenuItem.Checked)
+        if (_disposed || !_allowCtrlZBridge || !_protectionRequested)
         {
             return;
         }
 
         if (_ctrlZBridge is null)
         {
-            SetProtectionEnabled(true);
+            TryStartCtrlZBridge();
             return;
         }
 
@@ -246,8 +248,29 @@ public sealed class TrayStatusController : IDisposable
         }
 
         _ctrlZBridge = null;
-        SetProtectionEnabled(true);
+        TryStartCtrlZBridge();
         TraceCtrlZ($"ctrl-z-bridge-watchdog-repair-complete registered={_ctrlZBridge?.IsRegistered == true}");
+    }
+
+    private bool TryStartCtrlZBridge()
+    {
+        if (_disposed || !_allowCtrlZBridge || _ctrlZBridge is not null)
+        {
+            return _ctrlZBridge?.IsRegistered == true;
+        }
+
+        try
+        {
+            _ctrlZBridge = new ExplorerCtrlZBridge(_workspace, ShowOwnedUndo, ShowOwnedRedo, () => _nativeOperationWatcher?.FlushPendingOperations());
+            TraceCtrlZ("ctrl-z-bridge-started");
+            return true;
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
+        {
+            TraceCtrlZ($"ctrl-z-bridge-start-failed {ex.GetType().Name}: {ex.Message}");
+            _ctrlZBridge = null;
+            return false;
+        }
     }
 
     private void Exit()

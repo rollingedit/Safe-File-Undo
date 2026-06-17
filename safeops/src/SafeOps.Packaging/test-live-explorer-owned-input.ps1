@@ -1790,6 +1790,77 @@ function Assert-CtrlZApproveProof {
     }
 }
 
+function Assert-CtrlZApproveProofMultiCopy {
+    param(
+        [string]$Context,
+        [string]$FocusFolder,
+        [string[]]$ExpectedCopiedPaths,
+        [string[]]$ExpectedPreservedPaths,
+        [string]$ExpectedTitle,
+        [string]$ExpectedAction,
+        [string]$ExpectedItem,
+        [string]$ForbiddenFullPath,
+        [string]$ScreenshotName,
+        [double]$MaxPromptSeconds = 5.0
+    )
+
+    Write-LiveLog "Proving Explorer Ctrl+Z Approve after $Context."
+    $ownerWindow = Focus-ExplorerFolder -Folder $FocusFolder
+    foreach ($path in $ExpectedCopiedPaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Ctrl+Z approve precondition failed for ${Context}: expected copied path to exist: $path"
+        }
+    }
+
+    foreach ($path in $ExpectedPreservedPaths) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Ctrl+Z approve precondition failed for ${Context}: expected preserved path to exist: $path"
+        }
+    }
+
+    $promptStart = Get-Date
+    $foregroundBeforeCtrlZ = [SafeOpsOwnedInputNative]::GetForegroundWindow()
+    Write-LiveLog "Sending Ctrl+Z for $Context with foreground window '$((Get-WindowText -Window $foregroundBeforeCtrlZ))'."
+    [SafeOpsOwnedInputNative]::SendCtrlZ()
+    $ctrlZDialog = Wait-ForNamedWindow -Name "Safe File Undo Ctrl+Z" -TimeoutSeconds ([Math]::Max(10, [Math]::Ceiling($MaxPromptSeconds)))
+    $promptLatency = ((Get-Date) - $promptStart).TotalSeconds
+    if ($ctrlZDialog -eq $null) {
+        throw "Explorer Ctrl+Z did not show the Safe File Undo Ctrl+Z dialog for Approve after $Context."
+    }
+
+    Assert-CtrlZPromptLatency -Context $Context -PromptStart $promptStart -ObservedLatency $promptLatency -MaxPromptSeconds $MaxPromptSeconds -PromptKind "approve prompt"
+    foreach ($path in @($ExpectedCopiedPaths + $ExpectedPreservedPaths)) {
+        if (-not (Test-Path -LiteralPath $path)) {
+            throw "Explorer native Ctrl+Z mutated files before Safe File Undo approval for $Context. Missing path: $path"
+        }
+    }
+
+    $ctrlZScreenshotPath = Join-Path $testRoot $ScreenshotName
+    Save-ElementScreenshot -Element $ctrlZDialog -Path $ctrlZScreenshotPath
+    Write-LiveLog "Captured Ctrl+Z approve prompt screenshot: $ctrlZScreenshotPath"
+
+    Assert-CtrlZDialogContract `
+        -Dialog $ctrlZDialog `
+        -ExpectedTitle $ExpectedTitle `
+        -ExpectedAction $ExpectedAction `
+        -ExpectedItem $ExpectedItem `
+        -ForbiddenFullPath $ForbiddenFullPath `
+        -ExpectedOwnerWindow $ownerWindow
+
+    Invoke-CtrlZApprove -Dialog $ctrlZDialog
+
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and (@($ExpectedCopiedPaths | Where-Object { Test-Path -LiteralPath $_ }).Count -gt 0)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    $remainingCopies = @($ExpectedCopiedPaths | Where-Object { Test-Path -LiteralPath $_ })
+    $missingPreserved = @($ExpectedPreservedPaths | Where-Object { -not (Test-Path -LiteralPath $_) })
+    if ($remainingCopies.Count -gt 0 -or $missingPreserved.Count -gt 0) {
+        throw "Approve did not run the exact Safe File Undo multi-copy undo for $Context. Remaining copies: $($remainingCopies -join ', ') Missing preserved paths: $($missingPreserved -join ', ')"
+    }
+}
+
 function Assert-CtrlZApproveProofMultiMove {
     param(
         [string]$Context,
@@ -3303,6 +3374,12 @@ $multiCopySourceA = Join-Path $multiCopySourceRoot "multi-copy-a.txt"
 $multiCopySourceB = Join-Path $multiCopySourceRoot "multi-copy-b.txt"
 $multiCopyDestinationA = Join-Path $multiCopyDestinationRoot "multi-copy-a.txt"
 $multiCopyDestinationB = Join-Path $multiCopyDestinationRoot "multi-copy-b.txt"
+$multiGeneratedCopySourceRoot = Join-Path $testRoot "MultiGeneratedCopySource"
+$multiGeneratedCopyDestinationRoot = Join-Path $testRoot "MultiGeneratedCopyDestination"
+$multiGeneratedCopySourceA = Join-Path $multiGeneratedCopySourceRoot "multi-generated-a.txt"
+$multiGeneratedCopySourceB = Join-Path $multiGeneratedCopySourceRoot "multi-generated-b.txt"
+$multiGeneratedCopyExistingA = Join-Path $multiGeneratedCopyDestinationRoot "multi-generated-a.txt"
+$multiGeneratedCopyExistingB = Join-Path $multiGeneratedCopyDestinationRoot "multi-generated-b.txt"
 $multiMoveSourceRoot = Join-Path $testRoot "MultiMoveSource"
 $multiMoveDestinationRoot = Join-Path $testRoot "MultiMoveDestination"
 $multiMoveSourceA = Join-Path $multiMoveSourceRoot "multi-move-a.txt"
@@ -3399,6 +3476,8 @@ try {
         $createRoot,
         $multiCopySourceRoot,
         $multiCopyDestinationRoot,
+        $multiGeneratedCopySourceRoot,
+        $multiGeneratedCopyDestinationRoot,
         $multiMoveSourceRoot,
         $multiMoveDestinationRoot,
         $multiDeleteRoot,
@@ -3431,6 +3510,10 @@ try {
     Set-Content -LiteralPath $copySource -Value "Safe File Undo live owned input copy validation"
     Set-Content -LiteralPath $multiCopySourceA -Value "Safe File Undo live owned input multi copy validation A"
     Set-Content -LiteralPath $multiCopySourceB -Value "Safe File Undo live owned input multi copy validation B"
+    Set-Content -LiteralPath $multiGeneratedCopySourceA -Value "Safe File Undo live owned input multi generated copy validation A"
+    Set-Content -LiteralPath $multiGeneratedCopySourceB -Value "Safe File Undo live owned input multi generated copy validation B"
+    Set-Content -LiteralPath $multiGeneratedCopyExistingA -Value "pre-existing multi generated destination A"
+    Set-Content -LiteralPath $multiGeneratedCopyExistingB -Value "pre-existing multi generated destination B"
     Set-Content -LiteralPath $multiMoveSourceA -Value "Safe File Undo live owned input multi move validation A"
     Set-Content -LiteralPath $multiMoveSourceB -Value "Safe File Undo live owned input multi move validation B"
     Set-Content -LiteralPath $multiDeleteSourceA -Value "Safe File Undo live owned input multi delete validation A"
@@ -3618,6 +3701,54 @@ try {
         -ExpectedItem (Split-Path -Leaf $copyCollisionPath) `
         -ForbiddenFullPath $copyCollisionPath `
         -ScreenshotName "ctrl-z-dialog-copy-generated-name.png"
+
+    Write-LiveLog "Proving Explorer multi-file Ctrl+C then Ctrl+V generated copy-name ownership with Approve."
+    Invoke-ExplorerKeyboardCopyAllInFolderAndVerify -Folder $multiGeneratedCopySourceRoot -ExpectedClipboardPaths @($multiGeneratedCopySourceA, $multiGeneratedCopySourceB)
+    Start-Sleep -Milliseconds 750
+
+    $multiGeneratedBefore = @{}
+    foreach ($existingGeneratedCopy in Get-ChildItem -LiteralPath $multiGeneratedCopyDestinationRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue) {
+        $multiGeneratedBefore[$existingGeneratedCopy.FullName] = $true
+    }
+
+    Focus-ExplorerFolder -Folder $multiGeneratedCopyDestinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer multi-file Ctrl+V generated copy-name copy"
+    Assert-NoNativeExplorerInterruptedAction -Context "Explorer multi-file Ctrl+V generated copy-name copy"
+
+    $multiGeneratedCreated = @()
+    $deadline = (Get-Date).AddSeconds(30)
+    while ((Get-Date) -lt $deadline -and $multiGeneratedCreated.Count -lt 2) {
+        Assert-NoNativeExplorerInterruptedAction -Context "Explorer multi-file Ctrl+V generated copy-name copy"
+        $multiGeneratedCreated = @(
+            Get-ChildItem -LiteralPath $multiGeneratedCopyDestinationRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue |
+                Where-Object { -not $multiGeneratedBefore.ContainsKey($_.FullName) } |
+                Select-Object -ExpandProperty FullName
+        )
+
+        if ($multiGeneratedCreated.Count -lt 2) {
+            Start-Sleep -Milliseconds 250
+        }
+    }
+
+    if ($multiGeneratedCreated.Count -ne 2) {
+        $presentGeneratedCopies = @(
+            Get-ChildItem -LiteralPath $multiGeneratedCopyDestinationRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue |
+                Select-Object -ExpandProperty FullName
+        )
+        throw "Safe File Undo-owned Explorer multi generated copy-name paste did not create exactly 2 new copied files. Created: $($multiGeneratedCreated -join '; ') Present: $($presentGeneratedCopies -join '; ')"
+    }
+
+    Assert-CtrlZApproveProofMultiCopy `
+        -Context "real Explorer multi-file Ctrl+C/Ctrl+V generated copy-name copy" `
+        -FocusFolder $multiGeneratedCopyDestinationRoot `
+        -ExpectedCopiedPaths $multiGeneratedCreated `
+        -ExpectedPreservedPaths @($multiGeneratedCopySourceA, $multiGeneratedCopySourceB, $multiGeneratedCopyExistingA, $multiGeneratedCopyExistingB) `
+        -ExpectedTitle "Undo copy?" `
+        -ExpectedAction "Remove copied items" `
+        -ExpectedItem "2 files" `
+        -ForbiddenFullPath $multiGeneratedCopyDestinationRoot `
+        -ScreenshotName "ctrl-z-dialog-copy-generated-name-multi-approve.png"
 
     Write-LiveLog "Proving Explorer Ctrl+Shift+N create ownership."
     Focus-ExplorerFolder -Folder $createRoot | Out-Null

@@ -197,7 +197,8 @@ if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
         $livePassMarker = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "owned-input-live.pass"
         if (-not (Test-Path -LiteralPath $livePassMarker)) {
             if ($liveProcess.ExitCode -ne 0) {
-                throw "Live owned-input Explorer validation failed with exit code $($liveProcess.ExitCode)."
+                $stderrTail = if (Test-Path -LiteralPath $liveStderr) { ((Get-Content -LiteralPath $liveStderr -Tail 20 -ErrorAction SilentlyContinue) -join " | ") } else { "" }
+                throw "Live owned-input Explorer validation failed with exit code $($liveProcess.ExitCode). $stderrTail"
             }
 
             throw "Live owned-input Explorer validation did not write a fresh pass marker."
@@ -237,7 +238,7 @@ $falseLiteral = '$' + 'false'
 $runner = $runner.Replace("__ALLOW_UNSIGNED__", $(if ($AllowUnsigned.IsPresent) { $trueLiteral } else { $falseLiteral }))
 $runner = $runner.Replace("__REGISTER_SPARSE_PACKAGE__", $(if ($RegisterSparsePackage.IsPresent) { $trueLiteral } else { $falseLiteral }))
 $runner = $runner.Replace("__RUN_OWNED_INPUT_LIVE__", $(if ($RunOwnedInputLive.IsPresent) { $trueLiteral } else { $falseLiteral }))
-$runner = $runner.Replace("__MANUAL_FAILURE_STRESS_ENV__", $(if ($ManualFailureStressOnly.IsPresent) { '$env:SAFEOPS_MANUAL_FAILURE_STRESS_ONLY = "1"' } else { "" }))
+$runner = $runner.Replace("__MANUAL_FAILURE_STRESS_ENV__", $(if ($ManualFailureStressOnly.IsPresent) { '`$env:SAFEOPS_MANUAL_FAILURE_STRESS_ONLY = "1"' } else { "" }))
 Set-Content -Path $runnerPath -Value $runner
 
 $escapedArtifacts = [System.Security.SecurityElement]::Escape($artifactsRoot.Path)

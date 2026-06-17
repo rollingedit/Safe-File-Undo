@@ -2052,18 +2052,21 @@ static TransactionRecord RunUndo(string root, Guid transactionId)
     (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, SqlitePayloadRepository payloads, SqliteTransactionItemRepository items) = CreateRepositories(root);
     TransactionRecord transaction = transactions.Get(transactionId)
         ?? throw new InvalidOperationException($"Transaction was not found: {transactionId:D}");
+    TraceBroker(root, $"undo-start transaction={transaction.Id:D} operation={transaction.OperationType} status={transaction.Status} undo={transaction.UndoStatus}");
 
-    return transaction.OperationType switch
+    TransactionRecord result = transaction.OperationType switch
     {
         OperationType.Delete => RunDeleteUndo(root, transaction, transactions, steps, payloads),
         OperationType.Create => RunCreateUndo(transaction, transactions, steps, payloads, items),
-        OperationType.Move => RunMoveUndo(transaction, transactions, steps, items),
+        OperationType.Move => RunMoveUndo(root, transaction, transactions, steps, items),
         OperationType.Copy => RunCopyUndo(root, transaction, transactions, steps, payloads, items),
         OperationType.Replace => RunReplaceUndo(root, transaction, transactions, steps, payloads, items),
-        OperationType.Rename => RunRenameUndo(transaction, transactions, steps, items),
+        OperationType.Rename => RunRenameUndo(root, transaction, transactions, steps, items),
         OperationType.FolderMerge => RunFolderMergeUndo(root, transaction, transactions, steps, payloads, items),
         _ => throw new NotSupportedException($"Undo by transaction id is not available for {transaction.OperationType}.")
     };
+    TraceBroker(root, $"undo-complete transaction={result.Id:D} operation={result.OperationType} status={result.Status} undo={result.UndoStatus}");
+    return result;
 }
 
 static TransactionRecord RunDeleteUndo(
@@ -2079,7 +2082,7 @@ static TransactionRecord RunDeleteUndo(
     IReadOnlyList<PayloadRecord> transactionPayloads = payloads.ListByTransaction(transaction.Id);
     if (deleteSteps.Count > 0 || transactionPayloads.Count > 1)
     {
-        return RunDeleteBatchUndo(transaction, transactions, steps, payloads, deleteSteps, transactionPayloads);
+        return RunDeleteBatchUndo(root, transaction, transactions, steps, payloads, deleteSteps, transactionPayloads);
     }
 
     TransactionStepRecord moveStep = steps.List(transaction.Id)
@@ -2108,6 +2111,7 @@ static TransactionRecord RunDeleteUndo(
 }
 
 static TransactionRecord RunMoveUndo(
+    string root,
     TransactionRecord transaction,
     SqliteTransactionRepository transactions,
     SqliteTransactionStepRepository steps,
@@ -2116,7 +2120,7 @@ static TransactionRecord RunMoveUndo(
     IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
     if (CanRunObservedBatchUndo(transaction, storedItems))
     {
-        return RunMoveBatchUndo(transaction, transactions, steps, storedItems);
+        return RunMoveBatchUndo(root, transaction, transactions, steps, storedItems);
     }
 
     SafeMovePlan plan = ReconstructMovePlan(transaction, items);
@@ -2184,6 +2188,7 @@ static TransactionRecord RunCreateUndo(
 }
 
 static TransactionRecord RunRenameUndo(
+    string root,
     TransactionRecord transaction,
     SqliteTransactionRepository transactions,
     SqliteTransactionStepRepository steps,
@@ -2192,7 +2197,7 @@ static TransactionRecord RunRenameUndo(
     IReadOnlyList<TransactionItemRecord> storedItems = items.List(transaction.Id);
     if (CanRunObservedBatchUndo(transaction, storedItems))
     {
-        return RunMoveBatchUndo(transaction, transactions, steps, storedItems);
+        return RunMoveBatchUndo(root, transaction, transactions, steps, storedItems);
     }
 
     SafeMovePlan plan = ReconstructMovePlan(transaction, items);
@@ -2245,6 +2250,7 @@ static bool CanRunObservedBatchUndo(TransactionRecord transaction, IReadOnlyList
 }
 
 static TransactionRecord RunMoveBatchUndo(
+    string root,
     TransactionRecord transaction,
     SqliteTransactionRepository transactions,
     SqliteTransactionStepRepository steps,
@@ -2276,12 +2282,16 @@ static TransactionRecord RunMoveBatchUndo(
         steps.UpdateStatus(stepId, "Started");
         try
         {
+            TraceBroker(root, $"undo-move-item-start transaction={transaction.Id:D} step={stepId:D} current={item.CurrentPath} original={item.OriginalPath} currentExists={PathExistsForBroker(item.CurrentPath)} originalExists={PathExistsForBroker(item.OriginalPath)}");
             EnsureCurrentItemMatchesRecordedSnapshot(item);
             UndoObservedMovePath(item.CurrentPath!, item.OriginalPath!);
+            VerifyMoveUndoPostcondition(item.CurrentPath!, item.OriginalPath!);
+            TraceBroker(root, $"undo-move-item-complete transaction={transaction.Id:D} step={stepId:D} current={item.CurrentPath} original={item.OriginalPath} currentExists={PathExistsForBroker(item.CurrentPath)} originalExists={PathExistsForBroker(item.OriginalPath)}");
             steps.UpdateStatus(stepId, "Completed");
         }
-        catch
+        catch (Exception ex)
         {
+            TraceBroker(root, $"undo-move-item-failed transaction={transaction.Id:D} step={stepId:D} current={item.CurrentPath} original={item.OriginalPath} error={ex.GetType().Name}: {ex.Message}");
             MarkBatchUndoFailed(transactions, steps, transaction, stepId);
             throw;
         }
@@ -2312,7 +2322,45 @@ static void UndoObservedMovePath(string currentPath, string originalPath)
     MovePathForBatchUndo(currentPath, originalPath);
 }
 
+static void VerifyMoveUndoPostcondition(string currentPath, string originalPath)
+{
+    if (!PathExistsForBroker(originalPath))
+    {
+        throw new IOException($"Move undo did not restore the original path: {originalPath}");
+    }
+
+    if (PathExistsForBroker(currentPath))
+    {
+        throw new IOException($"Move undo left the moved path behind: {currentPath}");
+    }
+}
+
+static void VerifyDeleteUndoPostcondition(string payloadPath, string originalPath)
+{
+    if (!PathExistsForBroker(originalPath))
+    {
+        throw new IOException($"Delete undo did not restore the original path: {originalPath}");
+    }
+
+    if (PathExistsForBroker(payloadPath))
+    {
+        throw new IOException($"Delete undo left the payload path behind: {payloadPath}");
+    }
+}
+
+static void VerifyDeleteBatchPostcondition(Guid transactionId, IReadOnlyList<(string PayloadPath, string OriginalPath)> expected)
+{
+    foreach ((string payloadPath, string originalPath) in expected)
+    {
+        if (!PathExistsForBroker(originalPath) || PathExistsForBroker(payloadPath))
+        {
+            throw new IOException($"Delete batch undo postcondition failed for transaction {transactionId:D}: original={originalPath} originalExists={PathExistsForBroker(originalPath)} payload={payloadPath} payloadExists={PathExistsForBroker(payloadPath)}");
+        }
+    }
+}
+
 static TransactionRecord RunDeleteBatchUndo(
+    string root,
     TransactionRecord transaction,
     SqliteTransactionRepository transactions,
     SqliteTransactionStepRepository steps,
@@ -2353,12 +2401,16 @@ static TransactionRecord RunDeleteBatchUndo(
         steps.UpdateStatus(stepId, "Started");
         try
         {
+            TraceBroker(root, $"undo-delete-item-start transaction={transaction.Id:D} step={stepId:D} payload={deleteStep.PayloadPath} original={deleteStep.FromPath} payloadExists={PathExistsForBroker(deleteStep.PayloadPath)} originalExists={PathExistsForBroker(deleteStep.FromPath)} payloadStatus={payload.Status}");
             MovePathForBatchUndo(deleteStep.PayloadPath!, deleteStep.FromPath!);
+            VerifyDeleteUndoPostcondition(deleteStep.PayloadPath!, deleteStep.FromPath!);
             payloads.UpdateStatus(payload.Id, "Restored");
             steps.UpdateStatus(stepId, "Completed");
+            TraceBroker(root, $"undo-delete-item-complete transaction={transaction.Id:D} step={stepId:D} payload={deleteStep.PayloadPath} original={deleteStep.FromPath} payloadExists={PathExistsForBroker(deleteStep.PayloadPath)} originalExists={PathExistsForBroker(deleteStep.FromPath)}");
         }
-        catch
+        catch (Exception ex)
         {
+            TraceBroker(root, $"undo-delete-item-failed transaction={transaction.Id:D} step={stepId:D} payload={deleteStep.PayloadPath} original={deleteStep.FromPath} error={ex.GetType().Name}: {ex.Message}");
             MarkBatchUndoFailed(transactions, steps, transaction, stepId);
             throw;
         }
@@ -2366,6 +2418,8 @@ static TransactionRecord RunDeleteBatchUndo(
 
     transaction = TransactionStateMachine.Transition(transaction, TransactionStatus.Undone, DateTimeOffset.UtcNow);
     transactions.Upsert(transaction);
+    VerifyDeleteBatchPostcondition(transaction.Id, undoSteps.Select(step => (step.DeleteStep.PayloadPath!, step.DeleteStep.FromPath!)).ToArray());
+    TraceBroker(root, $"undo-delete-batch-verified transaction={transaction.Id:D} count={undoSteps.Count}");
     return transaction;
 }
 
@@ -2599,6 +2653,49 @@ static void DeletePathForBatchUndo(string path)
     }
 
     File.Delete(path);
+}
+
+static bool PathExistsForBroker(string? path)
+{
+    return !string.IsNullOrWhiteSpace(path) &&
+        (File.Exists(path) || Directory.Exists(path));
+}
+
+static void TraceBroker(string root, string message)
+{
+    try
+    {
+        Directory.CreateDirectory(root);
+        string tracePath = Path.Combine(root, "broker-operation-trace.log");
+        RotateTraceIfNeeded(tracePath, 2 * 1024 * 1024);
+        File.AppendAllText(tracePath, $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+    {
+    }
+}
+
+static void RotateTraceIfNeeded(string tracePath, long maxBytes)
+{
+    var file = new FileInfo(tracePath);
+    if (!file.Exists || file.Length < maxBytes)
+    {
+        return;
+    }
+
+    string rotatedPath = tracePath + ".1";
+    try
+    {
+        if (File.Exists(rotatedPath))
+        {
+            File.Delete(rotatedPath);
+        }
+
+        File.Move(tracePath, rotatedPath);
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+    {
+    }
 }
 
 static void EnsureCurrentItemMatchesRecordedSnapshot(TransactionItemRecord item)

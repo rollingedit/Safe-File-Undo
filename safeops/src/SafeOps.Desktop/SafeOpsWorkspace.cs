@@ -741,6 +741,13 @@ public sealed class SafeOpsWorkspace : IDisposable
             TransactionRecord? transaction = _transactions.Get(transactionId);
             if (transaction is null)
             {
+                RemoveActiveUndo(transactionId);
+                TraceWorkspace($"active-cleanup transaction={transactionId:D} reason=missing");
+                continue;
+            }
+
+            if (CleanupPoisonActiveCandidate(transaction))
+            {
                 continue;
             }
 
@@ -760,6 +767,13 @@ public sealed class SafeOpsWorkspace : IDisposable
         {
             TransactionRecord? transaction = _transactions.Get(transactionId);
             if (transaction is null)
+            {
+                RemoveActiveUndo(transactionId);
+                TraceWorkspace($"active-cleanup transaction={transactionId:D} reason=missing");
+                continue;
+            }
+
+            if (CleanupPoisonActiveCandidate(transaction))
             {
                 continue;
             }
@@ -984,6 +998,28 @@ public sealed class SafeOpsWorkspace : IDisposable
             }
         };
         _transactions.Upsert(invalidated);
+        TraceWorkspace($"active-invalidated transaction={transactionId:D} status={transaction.Status}->{invalidated.Status} undo={transaction.UndoStatus}->{invalidated.UndoStatus}");
+    }
+
+    private bool CleanupPoisonActiveCandidate(TransactionRecord transaction)
+    {
+        if (transaction.UndoStatus == UndoStatus.Invalidated ||
+            transaction.Status is TransactionStatus.Failed or TransactionStatus.Invalidated)
+        {
+            InvalidateUndo(transaction.Id);
+            TraceWorkspace($"active-cleanup transaction={transaction.Id:D} reason=poison status={transaction.Status} undo={transaction.UndoStatus}");
+            return true;
+        }
+
+        if (transaction.UndoStatus == UndoStatus.Available &&
+            transaction.Status != TransactionStatus.Completed)
+        {
+            InvalidateUndo(transaction.Id);
+            TraceWorkspace($"active-cleanup transaction={transaction.Id:D} reason=available-but-not-completed status={transaction.Status}");
+            return true;
+        }
+
+        return false;
     }
 
     internal IReadOnlyList<Guid> ListActiveUndoTransactionIdsForSelfTest(int limit) => ListActiveUndoTransactionIds(limit);
@@ -1437,6 +1473,43 @@ public sealed class SafeOpsWorkspace : IDisposable
     {
         return !string.IsNullOrWhiteSpace(path) &&
             (File.Exists(path) || Directory.Exists(path));
+    }
+
+    private void TraceWorkspace(string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(Root);
+            string tracePath = Path.Combine(Root, "workspace-operation-trace.log");
+            RotateTraceIfNeeded(tracePath, 2 * 1024 * 1024);
+            File.AppendAllText(tracePath, $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+        }
+    }
+
+    private static void RotateTraceIfNeeded(string tracePath, long maxBytes)
+    {
+        var file = new FileInfo(tracePath);
+        if (!file.Exists || file.Length < maxBytes)
+        {
+            return;
+        }
+
+        string rotatedPath = tracePath + ".1";
+        try
+        {
+            if (File.Exists(rotatedPath))
+            {
+                File.Delete(rotatedPath);
+            }
+
+            File.Move(tracePath, rotatedPath);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+        }
     }
 
     private static UndoPromptText? BuildSinglePathUndoPrompt(

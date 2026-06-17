@@ -896,6 +896,47 @@ function New-SparseLargeFile {
     }
 }
 
+function Invoke-LiveProcessWithTimeout {
+    param(
+        [string]$FilePath,
+        [string[]]$ArgumentList,
+        [int]$TimeoutSeconds,
+        [string]$Context
+    )
+
+    $stdout = Join-Path $env:TEMP ("safe-file-undo-live-stdout-{0}.log" -f ([guid]::NewGuid().ToString("N")))
+    $stderr = Join-Path $env:TEMP ("safe-file-undo-live-stderr-{0}.log" -f ([guid]::NewGuid().ToString("N")))
+    $process = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -NoNewWindow -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
+    if (-not $process.WaitForExit($TimeoutSeconds * 1000)) {
+        try {
+            $process.Kill()
+            $process.WaitForExit(5000) | Out-Null
+        }
+        catch {
+        }
+
+        $out = if (Test-Path -LiteralPath $stdout) { Get-Content -LiteralPath $stdout -Raw } else { "" }
+        $err = if (Test-Path -LiteralPath $stderr) { Get-Content -LiteralPath $stderr -Raw } else { "" }
+        Remove-Item -LiteralPath $stdout, $stderr -Force -ErrorAction SilentlyContinue
+        throw "$Context timed out after ${TimeoutSeconds}s. Stdout=$out Stderr=$err"
+    }
+
+    $output = @()
+    if (Test-Path -LiteralPath $stdout) {
+        $output += Get-Content -LiteralPath $stdout
+    }
+    if (Test-Path -LiteralPath $stderr) {
+        $output += Get-Content -LiteralPath $stderr
+    }
+
+    $exitCode = $process.ExitCode
+    Remove-Item -LiteralPath $stdout, $stderr -Force -ErrorAction SilentlyContinue
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        Output = $output
+    }
+}
+
 function New-TestVhdDriveRoot {
     param(
         [string]$Root
@@ -919,15 +960,26 @@ exit
 "@ | Set-Content -LiteralPath $diskpartScript
 
     Write-LiveLog "Creating VHD-backed cross-volume test drive ${letter}: at $vhdPath"
-    $output = & diskpart.exe /s $diskpartScript 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        Write-LiveLog "DiskPart could not create a VHD-backed drive in this Sandbox. Falling back to subst drive-letter proof. Exit=$LASTEXITCODE Output=$($output -join ' | ')"
+    $vds = Get-Service -Name vds -ErrorAction SilentlyContinue
+    if ($vds -ne $null) {
+        Write-LiveLog "Virtual Disk Service state before VHD proof: $($vds.Status)"
+    }
+    else {
+        Write-LiveLog "Virtual Disk Service was not present before VHD proof."
+    }
+
+    $diskpartResult = Invoke-LiveProcessWithTimeout -FilePath "diskpart.exe" -ArgumentList @("/s", $diskpartScript) -TimeoutSeconds 45 -Context "DiskPart VHD-backed cross-volume setup"
+    if ($diskpartResult.ExitCode -ne 0) {
+        Write-LiveLog "DiskPart could not create a VHD-backed drive in this Sandbox. Falling back to subst drive-letter proof. Exit=$($diskpartResult.ExitCode) Output=$($diskpartResult.Output -join ' | ')"
         $substTarget = Join-Path $Root "SubstDriveRoot"
         New-Item -ItemType Directory -Path $substTarget -Force | Out-Null
-        $substOutput = & subst.exe ("{0}:" -f $letter) $substTarget 2>&1
-        if ($LASTEXITCODE -ne 0) {
-            throw "Could not create VHD or subst drive-letter proof drive. Subst exit=$LASTEXITCODE Output=$($substOutput -join ' | ')"
+        $substResult = Invoke-LiveProcessWithTimeout -FilePath "subst.exe" -ArgumentList @(("{0}:" -f $letter), $substTarget) -TimeoutSeconds 10 -Context "subst fallback drive-letter setup"
+        if ($substResult.ExitCode -ne 0) {
+            throw "Could not create VHD or subst drive-letter proof drive. Subst exit=$($substResult.ExitCode) Output=$($substResult.Output -join ' | ')"
         }
+    }
+    else {
+        Write-LiveLog "DiskPart VHD-backed cross-volume setup completed. Output=$($diskpartResult.Output -join ' | ')"
     }
 
     $driveRoot = "{0}:\" -f $letter

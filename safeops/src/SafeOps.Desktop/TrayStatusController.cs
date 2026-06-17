@@ -148,7 +148,7 @@ public sealed class TrayStatusController : IDisposable
 
                 if (result.ExitCode != 0)
                 {
-                    TraceCtrlZ("ctrl-z-undo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
+                    TraceCtrlZ("ctrl-z-undo-failed output=" + TrimForTrace(result.Output) + " error=" + TrimForTrace(result.Error));
                     _workspace.InvalidateUndo(preview.TransactionId);
                     _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Z";
                     _notifyIcon.BalloonTipText = "Undo failed. No file changes were confirmed.";
@@ -156,7 +156,7 @@ public sealed class TrayStatusController : IDisposable
                 }
                 else
                 {
-                    TraceCtrlZ($"ctrl-z-undo-completed transaction={preview.TransactionId:D}");
+                    TraceCtrlZ($"ctrl-z-undo-completed transaction={preview.TransactionId:D} output={TrimForTrace(result.Output)} error={TrimForTrace(result.Error)}");
                 }
             }
 
@@ -186,11 +186,15 @@ public sealed class TrayStatusController : IDisposable
 
                     if (result.ExitCode != 0)
                     {
-                        TraceCtrlZ("ctrl-shift-z-redo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
+                        TraceCtrlZ("ctrl-shift-z-redo-failed output=" + TrimForTrace(result.Output) + " error=" + TrimForTrace(result.Error));
                         _workspace.InvalidateUndo(preview.TransactionId);
                         _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Shift+Z";
                         _notifyIcon.BalloonTipText = "Redo failed. No file changes were confirmed.";
                         _notifyIcon.ShowBalloonTip(4000);
+                    }
+                    else
+                    {
+                        TraceCtrlZ($"ctrl-shift-z-redo-completed transaction={preview.TransactionId:D} output={TrimForTrace(result.Output)} error={TrimForTrace(result.Error)}");
                     }
                 }
 
@@ -217,6 +221,17 @@ public sealed class TrayStatusController : IDisposable
         {
             TraceCtrlZ($"retention-sweep-failed {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private static string TrimForTrace(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return "";
+        }
+
+        string singleLine = text.Replace("\r", "\\r", StringComparison.Ordinal).Replace("\n", "\\n", StringComparison.Ordinal).Trim();
+        return singleLine.Length <= 1000 ? singleLine : singleLine[..1000] + "...";
     }
 
     private void RepairCtrlZBridgeIfNeeded()

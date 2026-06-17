@@ -22,7 +22,9 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private const int WmClipboardUpdate = 0x031D;
     private static readonly TimeSpan PendingClipboardBatchDelay = TimeSpan.FromMilliseconds(650);
     private static readonly TimeSpan PendingRenameBatchDelay = TimeSpan.FromMilliseconds(450);
-    private static readonly TimeSpan PendingDeleteBatchDelay = TimeSpan.FromMilliseconds(650);
+    private static readonly TimeSpan PendingDeleteBatchDelay = TimeSpan.FromMilliseconds(2500);
+    private static readonly TimeSpan RecycleRecoveryBatchWindow = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan RecycleRecoveryContiguousGap = TimeSpan.FromSeconds(5);
     private readonly SafeOpsWorkspace _workspace;
     private readonly Dispatcher _dispatcher;
     private readonly List<FileSystemWatcher> _watchers = [];
@@ -100,8 +102,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         FlushPendingClipboardBatches(force: true);
         FlushPendingMoveBatches(force: true);
         FlushPendingRenameBatches(force: true);
-        FlushPendingDeleteBatches(force: true);
         RecoverFocusedRecycleBinDeletesForActiveExplorerUndo();
+        FlushPendingDeleteBatches(force: true);
     }
 
     public IDisposable SuppressSelfOperationTracking()
@@ -1373,9 +1375,8 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
                 return;
             }
 
-            DateTime latest = candidates[0].InfoLastWriteUtc;
-            RecycleBinPayload[] latestBatch = candidates
-                .Where(payload => latest - payload.InfoLastWriteUtc <= TimeSpan.FromSeconds(2))
+            Trace($"native recycle recovery candidates count={candidates.Length} folder={focusedFolder} latest={candidates[0].InfoLastWriteUtc:O}");
+            RecycleBinPayload[] latestBatch = SelectLatestRecycleRecoveryBatch(candidates)
                 .OrderBy(payload => payload.OriginalPath, StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
@@ -1384,6 +1385,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             {
                 if (!TryMarkRecorded(payload.OriginalPath))
                 {
+                    Trace($"native recycle recovery skipped reason=already-recorded original={payload.OriginalPath} payload={payload.ResourcePath}");
                     continue;
                 }
 
@@ -1394,7 +1396,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             if (queued > 0)
             {
                 FlushPendingDeleteBatches(force: true);
-                Trace($"native recycle recovery queued count={queued} folder={focusedFolder}");
+                Trace($"native recycle recovery queued count={queued} batchCandidates={latestBatch.Length} folder={focusedFolder} windowSeconds={RecycleRecoveryBatchWindow.TotalSeconds}");
+            }
+            else
+            {
+                Trace($"native recycle recovery skipped reason=no-new-candidates batchCandidates={latestBatch.Length} folder={focusedFolder}");
             }
         }
         catch (Exception ex) when (IsRecoverableWatcherException(ex))
@@ -1415,6 +1421,31 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         _recordedDestinations[fullPath] = DateTimeOffset.UtcNow;
         return true;
+    }
+
+    private static IReadOnlyList<RecycleBinPayload> SelectLatestRecycleRecoveryBatch(IReadOnlyList<RecycleBinPayload> candidates)
+    {
+        if (candidates.Count == 0)
+        {
+            return [];
+        }
+
+        var selected = new List<RecycleBinPayload> { candidates[0] };
+        DateTime latest = candidates[0].InfoLastWriteUtc;
+        DateTime previous = latest;
+        foreach (RecycleBinPayload payload in candidates.Skip(1))
+        {
+            if (latest - payload.InfoLastWriteUtc > RecycleRecoveryBatchWindow ||
+                previous - payload.InfoLastWriteUtc > RecycleRecoveryContiguousGap)
+            {
+                break;
+            }
+
+            selected.Add(payload);
+            previous = payload.InfoLastWriteUtc;
+        }
+
+        return selected;
     }
 
     private void PruneRecordedDestinations()

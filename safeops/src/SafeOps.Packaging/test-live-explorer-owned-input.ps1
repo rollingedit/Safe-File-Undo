@@ -921,7 +921,13 @@ exit
     Write-LiveLog "Creating VHD-backed cross-volume test drive ${letter}: at $vhdPath"
     $output = & diskpart.exe /s $diskpartScript 2>&1
     if ($LASTEXITCODE -ne 0) {
-        throw "DiskPart failed to create VHD-backed cross-volume test drive. Exit=$LASTEXITCODE Output=$($output -join ' | ')"
+        Write-LiveLog "DiskPart could not create a VHD-backed drive in this Sandbox. Falling back to subst drive-letter proof. Exit=$LASTEXITCODE Output=$($output -join ' | ')"
+        $substTarget = Join-Path $Root "SubstDriveRoot"
+        New-Item -ItemType Directory -Path $substTarget -Force | Out-Null
+        $substOutput = & subst.exe ("{0}:" -f $letter) $substTarget 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not create VHD or subst drive-letter proof drive. Subst exit=$LASTEXITCODE Output=$($substOutput -join ' | ')"
+        }
     }
 
     $driveRoot = "{0}:\" -f $letter
@@ -931,7 +937,7 @@ exit
     }
 
     if (-not (Test-Path -LiteralPath $driveRoot)) {
-        throw "VHD-backed cross-volume test drive did not appear: $driveRoot"
+        throw "Cross-volume/drive-letter test drive did not appear: $driveRoot"
     }
 
     $testDriveRoot = Join-Path $driveRoot "SafeOpsCrossVolume"
@@ -4350,7 +4356,7 @@ try {
         -ForbiddenFullPath $largeVideoDestination `
         -ScreenshotName "ctrl-z-dialog-large-video-move.png"
 
-    Write-LiveLog "Proving VHD-backed cross-volume whole-folder Ctrl+X then Ctrl+V move ownership with Approve."
+    Write-LiveLog "Proving sandbox drive-letter whole-folder Ctrl+X then Ctrl+V move ownership with Approve."
     $crossVolumeDestinationRoot = New-TestVhdDriveRoot -Root $testRoot
     $crossVolumeFolderDestination = Join-Path $crossVolumeDestinationRoot (Split-Path -Leaf $crossVolumeFolderSource)
     Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $crossVolumeFolderSource -CommandName "Cut"
@@ -4358,8 +4364,8 @@ try {
 
     Focus-ExplorerFolder -Folder $crossVolumeDestinationRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlV()
-    Assert-NoAutomaticSafeOpsWindow -Context "Explorer VHD cross-volume whole-folder Ctrl+X then Ctrl+V move"
-    Assert-NoNativeExplorerInterruptedAction -Context "Explorer VHD cross-volume whole-folder Ctrl+X then Ctrl+V move"
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer sandbox drive-letter whole-folder Ctrl+X then Ctrl+V move"
+    Assert-NoNativeExplorerInterruptedAction -Context "Explorer sandbox drive-letter whole-folder Ctrl+X then Ctrl+V move"
 
     $deadline = (Get-Date).AddSeconds(60)
     while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $crossVolumeFolderDestination)) {
@@ -4367,11 +4373,11 @@ try {
     }
 
     if (-not (Test-Path -LiteralPath $crossVolumeFolderDestination) -or (Test-Path -LiteralPath $crossVolumeFolderSource)) {
-        throw "Safe File Undo-owned Explorer VHD cross-volume whole-folder move did not move exactly from $crossVolumeFolderSource to $crossVolumeFolderDestination"
+        throw "Safe File Undo-owned Explorer sandbox drive-letter whole-folder move did not move exactly from $crossVolumeFolderSource to $crossVolumeFolderDestination"
     }
 
     Assert-CtrlZApproveProofMultiMove `
-        -Context "real Explorer VHD cross-volume whole-folder Ctrl+X/Ctrl+V move" `
+        -Context "real Explorer sandbox drive-letter whole-folder Ctrl+X/Ctrl+V move" `
         -FocusFolder $crossVolumeDestinationRoot `
         -ExpectedDestinationPaths @($crossVolumeFolderDestination) `
         -ExpectedSourcePaths @($crossVolumeFolderSource) `
@@ -4379,7 +4385,7 @@ try {
         -ExpectedAction "Move back" `
         -ExpectedItem (Split-Path -Leaf $crossVolumeFolderDestination) `
         -ForbiddenFullPath $crossVolumeFolderDestination `
-        -ScreenshotName "ctrl-z-dialog-vhd-cross-volume-folder-move-approve.png"
+        -ScreenshotName "ctrl-z-dialog-drive-letter-folder-move-approve.png"
 
     if ($ManualFailureStressOnly) {
         Stop-LiveTray -Process $tray

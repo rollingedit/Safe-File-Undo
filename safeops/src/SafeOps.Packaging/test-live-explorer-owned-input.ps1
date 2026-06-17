@@ -896,6 +896,49 @@ function New-SparseLargeFile {
     }
 }
 
+function New-TestVhdDriveRoot {
+    param(
+        [string]$Root
+    )
+
+    $letter = @(86..90 | ForEach-Object { [char]$_ } | Where-Object { -not (Test-Path ("{0}:\" -f $_)) } | Select-Object -First 1)[0]
+    if ($letter -eq $null) {
+        throw "No free drive letter was available for VHD-backed cross-volume proof."
+    }
+
+    $vhdPath = Join-Path $Root "safeops-cross-volume.vhdx"
+    $diskpartScript = Join-Path $Root "create-safeops-cross-volume-vhd.txt"
+    @"
+create vdisk file="$vhdPath" maximum=512 type=expandable
+select vdisk file="$vhdPath"
+attach vdisk
+create partition primary
+format fs=ntfs quick label=SafeOpsXVol
+assign letter=$letter
+exit
+"@ | Set-Content -LiteralPath $diskpartScript
+
+    Write-LiveLog "Creating VHD-backed cross-volume test drive ${letter}: at $vhdPath"
+    $output = & diskpart.exe /s $diskpartScript 2>&1
+    if ($LASTEXITCODE -ne 0) {
+        throw "DiskPart failed to create VHD-backed cross-volume test drive. Exit=$LASTEXITCODE Output=$($output -join ' | ')"
+    }
+
+    $driveRoot = "{0}:\" -f $letter
+    $deadline = (Get-Date).AddSeconds(20)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $driveRoot)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $driveRoot)) {
+        throw "VHD-backed cross-volume test drive did not appear: $driveRoot"
+    }
+
+    $testDriveRoot = Join-Path $driveRoot "SafeOpsCrossVolume"
+    New-Item -ItemType Directory -Path $testDriveRoot -Force | Out-Null
+    return $testDriveRoot
+}
+
 function Join-LeafPaths {
     param(
         [string]$Folder,
@@ -3448,6 +3491,8 @@ $folderCopySource = Join-Path $sourceRoot "folder-copy-source"
 $folderCopyDestination = Join-Path $destinationRoot "folder-copy-source"
 $folderMoveSource = Join-Path $sourceRoot "folder-move-source"
 $folderMoveDestination = Join-Path $destinationRoot "folder-move-source"
+$crossVolumeFolderSourceRoot = Join-Path $testRoot "CrossVolumeFolderSource"
+$crossVolumeFolderSource = Join-Path $crossVolumeFolderSourceRoot "cross-volume-folder"
 $folderDeleteSource = Join-Path $sourceRoot "folder-delete-source"
 $folderRenameSource = Join-Path $sourceRoot "folder-rename-source"
 $folderRenameDestination = Join-Path $sourceRoot "folder-renamed-by-safeops"
@@ -3473,6 +3518,7 @@ try {
         $contextDestinationRoot,
         $dragSourceRoot,
         $dragDestinationRoot,
+        $crossVolumeFolderSourceRoot,
         $createRoot,
         $multiCopySourceRoot,
         $multiCopyDestinationRoot,
@@ -3608,8 +3654,11 @@ try {
     Set-Content -LiteralPath $renameSource -Value "Safe File Undo live owned input rename validation"
     Set-Content -LiteralPath $inlineRenameSource -Value "Safe File Undo live owned inline rename validation"
     New-Item -ItemType Directory -Path @($folderCopySource, $folderMoveSource, $folderDeleteSource, $folderRenameSource) | Out-Null
+    New-Item -ItemType Directory -Path $crossVolumeFolderSource | Out-Null
     Set-Content -LiteralPath (Join-Path $folderCopySource "payload.txt") -Value "Safe File Undo live owned folder copy validation"
     Set-Content -LiteralPath (Join-Path $folderMoveSource "payload.txt") -Value "Safe File Undo live owned folder move validation"
+    Set-Content -LiteralPath (Join-Path $crossVolumeFolderSource "payload.txt") -Value "Safe File Undo live owned VHD cross-volume folder move validation"
+    Set-Content -LiteralPath (Join-Path $crossVolumeFolderSource "nested.bin") -Value "Safe File Undo cross-volume nested payload"
     Set-Content -LiteralPath (Join-Path $folderDeleteSource "payload.txt") -Value "Safe File Undo live owned folder delete validation"
     Set-Content -LiteralPath (Join-Path $folderRenameSource "payload.txt") -Value "Safe File Undo live owned folder rename validation"
 
@@ -4300,6 +4349,37 @@ try {
         -ExpectedItem (Split-Path -Leaf $largeVideoDestination) `
         -ForbiddenFullPath $largeVideoDestination `
         -ScreenshotName "ctrl-z-dialog-large-video-move.png"
+
+    Write-LiveLog "Proving VHD-backed cross-volume whole-folder Ctrl+X then Ctrl+V move ownership with Approve."
+    $crossVolumeDestinationRoot = New-TestVhdDriveRoot -Root $testRoot
+    $crossVolumeFolderDestination = Join-Path $crossVolumeDestinationRoot (Split-Path -Leaf $crossVolumeFolderSource)
+    Invoke-ExplorerKeyboardClipboardCommandAndVerify -Path $crossVolumeFolderSource -CommandName "Cut"
+    Start-Sleep -Milliseconds 750
+
+    Focus-ExplorerFolder -Folder $crossVolumeDestinationRoot | Out-Null
+    [SafeOpsOwnedInputNative]::SendCtrlV()
+    Assert-NoAutomaticSafeOpsWindow -Context "Explorer VHD cross-volume whole-folder Ctrl+X then Ctrl+V move"
+    Assert-NoNativeExplorerInterruptedAction -Context "Explorer VHD cross-volume whole-folder Ctrl+X then Ctrl+V move"
+
+    $deadline = (Get-Date).AddSeconds(60)
+    while ((Get-Date) -lt $deadline -and -not (Test-Path -LiteralPath $crossVolumeFolderDestination)) {
+        Start-Sleep -Milliseconds 250
+    }
+
+    if (-not (Test-Path -LiteralPath $crossVolumeFolderDestination) -or (Test-Path -LiteralPath $crossVolumeFolderSource)) {
+        throw "Safe File Undo-owned Explorer VHD cross-volume whole-folder move did not move exactly from $crossVolumeFolderSource to $crossVolumeFolderDestination"
+    }
+
+    Assert-CtrlZApproveProofMultiMove `
+        -Context "real Explorer VHD cross-volume whole-folder Ctrl+X/Ctrl+V move" `
+        -FocusFolder $crossVolumeDestinationRoot `
+        -ExpectedDestinationPaths @($crossVolumeFolderDestination) `
+        -ExpectedSourcePaths @($crossVolumeFolderSource) `
+        -ExpectedTitle "Undo move?" `
+        -ExpectedAction "Move back" `
+        -ExpectedItem (Split-Path -Leaf $crossVolumeFolderDestination) `
+        -ForbiddenFullPath $crossVolumeFolderDestination `
+        -ScreenshotName "ctrl-z-dialog-vhd-cross-volume-folder-move-approve.png"
 
     if ($ManualFailureStressOnly) {
         Stop-LiveTray -Process $tray

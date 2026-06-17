@@ -39,6 +39,49 @@ public sealed class SafeMoveServiceTests
     }
 
     [Fact]
+    public void Undo_MovedFolderAcrossDriveLetterRoot_RestoresTree()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string root = CreateRoot();
+        string source = Path.Combine(root, "source");
+        string backingRoot = Path.Combine(root, "subst-backing");
+        Directory.CreateDirectory(source);
+        Directory.CreateDirectory(backingRoot);
+        File.WriteAllText(Path.Combine(source, "file.txt"), "tree");
+
+        string? driveLetter = FindFreeDriveLetter();
+        if (driveLetter is null)
+        {
+            return;
+        }
+
+        RunSubst($"{driveLetter}:", backingRoot);
+        try
+        {
+            string destination = Path.Combine($@"{driveLetter}:\", "destination");
+            var service = new SafeMoveService();
+
+            SafeMovePlan plan = service.Execute(service.Preflight(source, destination));
+            Assert.False(Directory.Exists(source));
+            Assert.Equal("tree", File.ReadAllText(Path.Combine(destination, "file.txt")));
+
+            service.Undo(plan);
+
+            Assert.True(Directory.Exists(source));
+            Assert.False(Directory.Exists(destination));
+            Assert.Equal("tree", File.ReadAllText(Path.Combine(source, "file.txt")));
+        }
+        finally
+        {
+            RunSubst($"{driveLetter}:", "/D");
+        }
+    }
+
+    [Fact]
     public void Undo_BlocksWhenSourcePathIsReused()
     {
         string root = CreateRoot();
@@ -112,5 +155,37 @@ public sealed class SafeMoveServiceTests
         string root = Path.Combine(Path.GetTempPath(), "SafeOps.Tests", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         return root;
+    }
+
+    private static string? FindFreeDriveLetter()
+    {
+        for (char letter = 'Z'; letter >= 'P'; letter--)
+        {
+            string root = $@"{letter}:\";
+            if (!Directory.Exists(root))
+            {
+                return letter.ToString();
+            }
+        }
+
+        return null;
+    }
+
+    private static void RunSubst(string drive, string target)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "subst.exe",
+            Arguments = string.Equals(target, "/D", StringComparison.OrdinalIgnoreCase)
+                ? $"{drive} /D"
+                : $"{drive} \"{target}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        }) ?? throw new InvalidOperationException("Could not start subst.exe.");
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"subst failed with exit code {process.ExitCode}.");
+        }
     }
 }

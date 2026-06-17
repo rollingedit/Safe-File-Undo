@@ -96,7 +96,7 @@ public sealed class SafeMoveService
 
         if (plan.IsDirectory)
         {
-            Directory.Move(plan.SourcePath, plan.DestinationPath);
+            MoveDirectory(plan.SourcePath, plan.DestinationPath);
             return plan;
         }
 
@@ -120,7 +120,7 @@ public sealed class SafeMoveService
                 throw new DirectoryNotFoundException($"Undo blocked: moved directory is missing: {plan.DestinationPath}");
             }
 
-            Directory.Move(plan.DestinationPath, plan.SourcePath);
+            MoveDirectory(plan.DestinationPath, plan.SourcePath);
             RestorePreservedDestination(plan);
             return;
         }
@@ -183,6 +183,41 @@ public sealed class SafeMoveService
         else
         {
             throw new FileNotFoundException("Undo expired or unavailable: preserved destination payload is missing.", plan.PreservedDestinationPayloadPath);
+        }
+    }
+
+    private static void MoveDirectory(string sourcePath, string destinationPath)
+    {
+        if (RootsMatch(sourcePath, destinationPath))
+        {
+            Directory.Move(sourcePath, destinationPath);
+            return;
+        }
+
+        CopyDirectory(sourcePath, destinationPath);
+        Directory.Delete(sourcePath, recursive: true);
+    }
+
+    private static bool RootsMatch(string sourcePath, string destinationPath)
+    {
+        return string.Equals(
+            Path.GetPathRoot(Path.GetFullPath(sourcePath)),
+            Path.GetPathRoot(Path.GetFullPath(destinationPath)),
+            StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static void CopyDirectory(string sourceDirectory, string destinationDirectory)
+    {
+        Directory.CreateDirectory(destinationDirectory);
+
+        foreach (string file in Directory.EnumerateFiles(sourceDirectory))
+        {
+            File.Copy(file, Path.Combine(destinationDirectory, Path.GetFileName(file)), overwrite: false);
+        }
+
+        foreach (string directory in Directory.EnumerateDirectories(sourceDirectory))
+        {
+            CopyDirectory(directory, Path.Combine(destinationDirectory, Path.GetFileName(directory)));
         }
     }
 }

@@ -15,6 +15,7 @@ public sealed class TrayStatusController : IDisposable
     private readonly bool _allowCtrlZBridge;
     private readonly bool _allowNativeOperationWatcher;
     private readonly DispatcherTimer _retentionTimer;
+    private readonly DispatcherTimer _bridgeWatchdogTimer;
     private ExplorerCtrlZBridge? _ctrlZBridge;
     private ExplorerNativeOperationWatcher? _nativeOperationWatcher;
     private bool _disposed;
@@ -52,6 +53,13 @@ public sealed class TrayStatusController : IDisposable
         _retentionTimer.Tick += (_, _) => RunRetentionSweepQuietly();
         RunRetentionSweepQuietly();
         _retentionTimer.Start();
+
+        _bridgeWatchdogTimer = new DispatcherTimer(DispatcherPriority.Background, System.Windows.Application.Current.Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(10)
+        };
+        _bridgeWatchdogTimer.Tick += (_, _) => RepairCtrlZBridgeIfNeeded();
+        _bridgeWatchdogTimer.Start();
 
         SetProtectionEnabled(enableCtrlZBridge || enableNativeOperationWatcher);
     }
@@ -112,6 +120,7 @@ public sealed class TrayStatusController : IDisposable
 
         _notifyIcon.Visible = false;
         _retentionTimer.Stop();
+        _bridgeWatchdogTimer.Stop();
         SetProtectionEnabled(false);
         _notifyIcon.Dispose();
         _workspace.Dispose();
@@ -138,7 +147,7 @@ public sealed class TrayStatusController : IDisposable
                 if (result.ExitCode != 0)
                 {
                     TraceCtrlZ("ctrl-z-undo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
-                    _workspace.RemoveActiveUndo(preview.TransactionId);
+                    _workspace.InvalidateUndo(preview.TransactionId);
                     _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Z";
                     _notifyIcon.BalloonTipText = "Undo failed. No file changes were confirmed.";
                     _notifyIcon.ShowBalloonTip(4000);
@@ -176,7 +185,7 @@ public sealed class TrayStatusController : IDisposable
                     if (result.ExitCode != 0)
                     {
                         TraceCtrlZ("ctrl-shift-z-redo-failed " + (string.IsNullOrWhiteSpace(result.Error) ? result.Output.Trim() : result.Error.Trim()));
-                        _workspace.RemoveActiveUndo(preview.TransactionId);
+                        _workspace.InvalidateUndo(preview.TransactionId);
                         _notifyIcon.BalloonTipTitle = "Safe File Undo Ctrl+Shift+Z";
                         _notifyIcon.BalloonTipText = "Redo failed. No file changes were confirmed.";
                         _notifyIcon.ShowBalloonTip(4000);
@@ -206,6 +215,39 @@ public sealed class TrayStatusController : IDisposable
         {
             TraceCtrlZ($"retention-sweep-failed {ex.GetType().Name}: {ex.Message}");
         }
+    }
+
+    private void RepairCtrlZBridgeIfNeeded()
+    {
+        if (_disposed || !_allowCtrlZBridge || !_enabledMenuItem.Checked)
+        {
+            return;
+        }
+
+        if (_ctrlZBridge is null)
+        {
+            SetProtectionEnabled(true);
+            return;
+        }
+
+        if (_ctrlZBridge.IsRegistered)
+        {
+            return;
+        }
+
+        TraceCtrlZ("ctrl-z-bridge-watchdog-repair-start");
+        try
+        {
+            _ctrlZBridge.Dispose();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            TraceCtrlZ($"ctrl-z-bridge-watchdog-dispose-failed {ex.GetType().Name}: {ex.Message}");
+        }
+
+        _ctrlZBridge = null;
+        SetProtectionEnabled(true);
+        TraceCtrlZ($"ctrl-z-bridge-watchdog-repair-complete registered={_ctrlZBridge?.IsRegistered == true}");
     }
 
     private void Exit()

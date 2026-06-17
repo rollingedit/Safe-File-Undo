@@ -2629,7 +2629,13 @@ static void MarkBatchUndoFailed(
     Guid stepId)
 {
     steps.UpdateStatus(stepId, "Failed");
-    transactions.Upsert(TransactionStateMachine.Transition(transaction, TransactionStatus.Failed, DateTimeOffset.UtcNow));
+    TransactionRecord failed = TransactionStateMachine
+        .Transition(transaction, TransactionStatus.Failed, DateTimeOffset.UtcNow)
+        with
+        {
+            UndoStatus = UndoStatus.Invalidated
+        };
+    transactions.Upsert(failed);
 }
 
 static FolderMergeOperationPlan ReconstructFolderMergePlan(TransactionRecord transaction, SqliteTransactionItemRepository items)

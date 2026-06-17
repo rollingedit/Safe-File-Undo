@@ -153,14 +153,45 @@ if (`$LASTEXITCODE -ne `$null -and `$LASTEXITCODE -ne 0) { exit `$LASTEXITCODE }
             $liveWrapper
         ) -PassThru -WindowStyle Hidden -RedirectStandardOutput $liveStdout -RedirectStandardError $liveStderr
         $ownedInputLiveTimeoutSeconds = 3600
-        if (-not $liveProcess.WaitForExit($ownedInputLiveTimeoutSeconds * 1000)) {
-            try {
-                $liveProcess.Kill()
-            }
-            catch {
+        $ownedInputIdleTimeoutSeconds = 180
+        $liveDeadline = (Get-Date).AddSeconds($ownedInputLiveTimeoutSeconds)
+        $liveLastProgressUtc = [DateTime]::UtcNow
+        $liveLastProgressSignature = ""
+        while (-not $liveProcess.HasExited) {
+            $progressFiles = @($liveStdout, $liveStderr, (Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "live.log"), (Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "launcher.log")) |
+                Where-Object { Test-Path -LiteralPath $_ }
+            $progressSignature = ($progressFiles | ForEach-Object {
+                $item = Get-Item -LiteralPath $_
+                "$($item.FullName)|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)"
+            }) -join ";"
+            if ($progressSignature -ne $liveLastProgressSignature) {
+                $liveLastProgressSignature = $progressSignature
+                $liveLastProgressUtc = [DateTime]::UtcNow
+                "PROGRESS owned-input-live $([DateTimeOffset]::Now.ToString('O'))" | Add-Content -Path $resultPath
             }
 
-            throw "Live owned-input Explorer validation timed out after ${ownedInputLiveTimeoutSeconds}s. See $liveStdout and $liveStderr."
+            if ((Get-Date) -gt $liveDeadline) {
+                try {
+                    $liveProcess.Kill()
+                }
+                catch {
+                }
+
+                throw "Live owned-input Explorer validation timed out after ${ownedInputLiveTimeoutSeconds}s. See $liveStdout and $liveStderr."
+            }
+
+            if (([DateTime]::UtcNow - $liveLastProgressUtc).TotalSeconds -gt $ownedInputIdleTimeoutSeconds) {
+                try {
+                    $liveProcess.Kill()
+                }
+                catch {
+                }
+
+                throw "Live owned-input Explorer validation made no log/stdout/stderr progress for ${ownedInputIdleTimeoutSeconds}s. See $liveStdout and $liveStderr."
+            }
+
+            Start-Sleep -Seconds 2
+            $liveProcess.Refresh()
         }
 
         $livePassMarker = Join-Path $env:SAFEOPS_LIVE_OWNED_INPUT_LOG_ROOT "owned-input-live.pass"
@@ -245,12 +276,22 @@ if ($Launch) {
     Write-Host "Windows Sandbox launched. Waiting for completion..."
 
     $deadline = (Get-Date).AddMinutes(75)
+    $noResultDeadline = (Get-Date).AddMinutes(3)
+    $idleDeadline = (Get-Date).AddMinutes(5)
     $lastPrintedLine = $null
+    $lastProgressSignature = $null
     $finalResult = $null
     while ((Get-Date) -lt $deadline) {
         if (Test-Path -LiteralPath $resultPath) {
             $content = @(Get-Content -LiteralPath $resultPath -ErrorAction SilentlyContinue)
             if ($content.Count -gt 0) {
+                $resultItem = Get-Item -LiteralPath $resultPath
+                $progressSignature = "$($resultItem.Length)|$($resultItem.LastWriteTimeUtc.Ticks)"
+                if ($progressSignature -ne $lastProgressSignature) {
+                    $lastProgressSignature = $progressSignature
+                    $idleDeadline = (Get-Date).AddMinutes(5)
+                }
+
                 $lastLine = $content[-1]
                 if ($lastLine -ne $lastPrintedLine) {
                     Write-Host $lastLine
@@ -268,6 +309,15 @@ if ($Launch) {
                     break
                 }
             }
+        }
+        elseif ((Get-Date) -gt $noResultDeadline) {
+            $finalResult = "NO_RESULT_TIMEOUT"
+            break
+        }
+
+        if ((Get-Date) -gt $idleDeadline) {
+            $finalResult = "IDLE_TIMEOUT"
+            break
         }
 
         Start-Sleep -Seconds 2
@@ -293,6 +343,14 @@ if ($Launch) {
 
     if ($finalResult -eq "TIMEOUT") {
         throw "Windows Sandbox validation timed out. Result log: $resultPath"
+    }
+
+    if ($finalResult -eq "NO_RESULT_TIMEOUT") {
+        throw "Windows Sandbox validation did not create a result log within 3 minutes. Result log: $resultPath"
+    }
+
+    if ($finalResult -eq "IDLE_TIMEOUT") {
+        throw "Windows Sandbox validation made no result-log progress for 5 minutes. Last line: $lastPrintedLine"
     }
 
     throw "Windows Sandbox validation failed: $finalResult"

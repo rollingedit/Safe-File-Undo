@@ -960,19 +960,23 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         try
         {
-            IReadOnlyList<ObservedPathPair> pairs = batch.Pairs
+            ObservedPathPair[] rawPairs = batch.Pairs
                 .Select(pair => new ObservedPathPair(pair.Value, pair.Key))
                 .Where(pair => !string.Equals(pair.SourcePath, pair.DestinationPath, StringComparison.OrdinalIgnoreCase))
                 .Where(pair => File.Exists(pair.DestinationPath) || Directory.Exists(pair.DestinationPath))
-                .GroupBy(pair => pair.SourcePath, StringComparer.OrdinalIgnoreCase)
-                .Select(ChooseBestDestinationForSource)
                 .ToArray();
+            bool isMove = batch.Snapshot.Move || rawPairs.Any(pair => !File.Exists(pair.SourcePath) && !Directory.Exists(pair.SourcePath));
+            IReadOnlyList<ObservedPathPair> pairs = isMove
+                ? rawPairs
+                    .GroupBy(pair => pair.SourcePath, StringComparer.OrdinalIgnoreCase)
+                    .Select(ChooseBestDestinationForSource)
+                    .ToArray()
+                : rawPairs;
             if (pairs.Count == 0)
             {
                 return;
             }
 
-            bool isMove = batch.Snapshot.Move || pairs.Any(pair => !File.Exists(pair.SourcePath) && !Directory.Exists(pair.SourcePath));
             Guid transactionId = isMove
                 ? _workspace.RecordObservedMoveBatch(pairs, batch.LastUpdatedUtc)
                 : _workspace.RecordObservedCopyBatch(pairs, batch.LastUpdatedUtc);

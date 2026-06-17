@@ -305,11 +305,7 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             if (wasRegistered && !_disposed)
             {
-                _undoRegistered = RegisterHotKey(_window.Handle, HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ);
-                if (!_undoRegistered)
-                {
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not restore Explorer Ctrl+Z interception.");
-                }
+                _undoRegistered = TryRestoreHotKey(HotKeyId, ModControl | ModNoRepeat, VirtualKeyZ, "Ctrl+Z");
             }
         }
     }
@@ -344,13 +340,32 @@ public sealed class ExplorerCtrlZBridge : IDisposable
         {
             if (wasRegistered && !_disposed)
             {
-                _redoRegistered = RegisterHotKey(_window.Handle, RedoHotKeyId, ModControl | ModShift | ModNoRepeat, VirtualKeyZ);
-                if (!_redoRegistered)
-                {
-                    throw new Win32Exception(Marshal.GetLastWin32Error(), "Safe File Undo could not restore Explorer Ctrl+Shift+Z interception.");
-                }
+                _redoRegistered = TryRestoreHotKey(RedoHotKeyId, ModControl | ModShift | ModNoRepeat, VirtualKeyZ, "Ctrl+Shift+Z");
             }
         }
+    }
+
+    private bool TryRestoreHotKey(int id, uint modifiers, uint virtualKey, string label)
+    {
+        for (int attempt = 1; attempt <= 5; attempt++)
+        {
+            if (RegisterHotKey(_window.Handle, id, modifiers, virtualKey))
+            {
+                if (attempt > 1)
+                {
+                    Trace($"restore-hotkey label={label} attempt={attempt} result=success");
+                }
+
+                return true;
+            }
+
+            int error = Marshal.GetLastWin32Error();
+            Trace($"restore-hotkey label={label} attempt={attempt} result=failed error={error}");
+            Thread.Sleep(25 * attempt);
+        }
+
+        Trace($"restore-hotkey label={label} result=unregistered");
+        return false;
     }
 
     private void Unregister()

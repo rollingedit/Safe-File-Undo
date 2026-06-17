@@ -471,6 +471,83 @@ public partial class App : System.Windows.Application
             }
             TraceSelfTest("generated copy name matching passed");
 
+            using (SafeOpsWorkspace duplicateCopyWorkspace = SafeOpsWorkspace.Open(Path.Combine(root, "DuplicateCopyBatch")))
+            {
+                string duplicateRoot = Path.Combine(root, "DuplicateCopyBatchData");
+                Directory.CreateDirectory(duplicateRoot);
+                string duplicateSource = Path.Combine(duplicateRoot, "song.flac");
+                string duplicateOne = Path.Combine(duplicateRoot, "song - Copy.flac");
+                string duplicateTwo = Path.Combine(duplicateRoot, "song - Copy (2).flac");
+                File.WriteAllText(duplicateSource, "source");
+                File.WriteAllText(duplicateOne, "copy one");
+                File.WriteAllText(duplicateTwo, "copy two");
+                Guid duplicateCopyTransactionId = duplicateCopyWorkspace.RecordObservedCopyBatch([
+                    new ObservedPathPair(duplicateSource, duplicateOne),
+                    new ObservedPathPair(duplicateSource, duplicateTwo)
+                ]);
+                OwnedUndoPreview duplicateCopyPreview = duplicateCopyWorkspace.FindMostRecentAvailableUndoPreview()
+                    ?? throw new InvalidOperationException("Safe File Undo duplicate-copy smoke did not find an owned undo transaction.");
+                if (duplicateCopyPreview.TransactionId != duplicateCopyTransactionId ||
+                    duplicateCopyPreview.Title != "Undo copy?" ||
+                    duplicateCopyPreview.AffectedItems.Count != 2)
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+
+                BrokerResult duplicateCopyUndo = duplicateCopyWorkspace.RunBroker(["--undo", duplicateCopyTransactionId.ToString("D")]);
+                if (duplicateCopyUndo.ExitCode != 0 ||
+                    !File.Exists(duplicateSource) ||
+                    File.Exists(duplicateOne) ||
+                    File.Exists(duplicateTwo))
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+            }
+            TraceSelfTest("duplicate copy batch preservation passed");
+
+            using (SafeOpsWorkspace stalePreviewWorkspace = SafeOpsWorkspace.Open(Path.Combine(root, "StalePreviewInvalidation")))
+            {
+                string staleRoot = Path.Combine(root, "StalePreviewInvalidationData");
+                Directory.CreateDirectory(staleRoot);
+                string staleSource = Path.Combine(staleRoot, "source.txt");
+                string staleDestination = Path.Combine(staleRoot, "source - Copy.txt");
+                File.WriteAllText(staleSource, "source");
+                File.WriteAllText(staleDestination, "copy");
+                Guid staleTransactionId = stalePreviewWorkspace.RecordObservedCopy(staleSource, staleDestination);
+                File.Delete(staleDestination);
+                if (stalePreviewWorkspace.FindMostRecentAvailableUndoPreview()?.TransactionId == staleTransactionId)
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+            }
+            TraceSelfTest("stale undo preview invalidation passed");
+
+            using (SafeOpsWorkspace failedUndoWorkspace = SafeOpsWorkspace.Open(Path.Combine(root, "FailedUndoInvalidation")))
+            {
+                string failedRoot = Path.Combine(root, "FailedUndoInvalidationData");
+                Directory.CreateDirectory(failedRoot);
+                string failedSource = Path.Combine(failedRoot, "source.txt");
+                string failedDestination = Path.Combine(failedRoot, "source - Copy.txt");
+                File.WriteAllText(failedSource, "source");
+                File.WriteAllText(failedDestination, "copy");
+                Guid failedTransactionId = failedUndoWorkspace.RecordObservedCopy(failedSource, failedDestination);
+                File.WriteAllText(failedDestination, "changed after tracking");
+                BrokerResult failedUndo = failedUndoWorkspace.RunBroker(["--undo", failedTransactionId.ToString("D")]);
+                string failedDetail = failedUndoWorkspace.GetTransactionDetail(failedTransactionId);
+                if (failedUndo.ExitCode == 0 ||
+                    failedUndoWorkspace.FindMostRecentAvailableUndoPreview()?.TransactionId == failedTransactionId ||
+                    !failedDetail.Contains("Status: Failed", StringComparison.Ordinal) ||
+                    !failedDetail.Contains("Undo: Invalidated", StringComparison.Ordinal))
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+            }
+            TraceSelfTest("failed undo invalidation passed");
+
             if (ExplorerNativeOperationWatcher.ShouldFlushPendingClipboardBatchForSelfTest(
                     force: false,
                     idleTime: TimeSpan.FromMilliseconds(100)) ||

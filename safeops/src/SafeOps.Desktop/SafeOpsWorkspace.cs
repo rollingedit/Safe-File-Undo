@@ -964,6 +964,28 @@ public sealed class SafeOpsWorkspace : IDisposable
         command.ExecuteNonQuery();
     }
 
+    public void InvalidateUndo(Guid transactionId)
+    {
+        RemoveActiveUndo(transactionId);
+        TransactionRecord? transaction = _transactions.Get(transactionId);
+        if (transaction is null || transaction.UndoStatus == UndoStatus.Invalidated)
+        {
+            return;
+        }
+
+        TransactionRecord invalidated = transaction.Status switch
+        {
+            TransactionStatus.Completed when TransactionStateMachine.CanTransition(transaction.Status, TransactionStatus.Invalidated) =>
+                TransactionStateMachine.Transition(transaction, TransactionStatus.Invalidated, DateTimeOffset.UtcNow),
+            _ => transaction with
+            {
+                UndoStatus = UndoStatus.Invalidated,
+                UpdatedAtUtc = DateTimeOffset.UtcNow
+            }
+        };
+        _transactions.Upsert(invalidated);
+    }
+
     internal IReadOnlyList<Guid> ListActiveUndoTransactionIdsForSelfTest(int limit) => ListActiveUndoTransactionIds(limit);
 
     private void RegisterActiveUndo(Guid transactionId, DateTimeOffset createdAtUtc)
@@ -1118,6 +1140,13 @@ public sealed class SafeOpsWorkspace : IDisposable
 
         if (!RequiredPayloadsAreAvailable(transaction.Id, completedSteps))
         {
+            InvalidateUndo(transaction.Id);
+            return null;
+        }
+
+        if (!UndoFilesystemStateIsFeasible(transaction.OperationType, completedSteps))
+        {
+            InvalidateUndo(transaction.Id);
             return null;
         }
 
@@ -1354,6 +1383,60 @@ public sealed class SafeOpsWorkspace : IDisposable
         }
 
         return true;
+    }
+
+    private static bool UndoFilesystemStateIsFeasible(OperationType operationType, IReadOnlyList<TransactionStepRecord> completedSteps)
+    {
+        return operationType switch
+        {
+            OperationType.Copy => RequiredStepPathsExist(completedSteps, "Copy", step => step.ToPath),
+            OperationType.Create => RequiredStepPathsExist(completedSteps, "Create", step => step.ToPath),
+            OperationType.Move => RequiredStepPathsExist(completedSteps, "Move", step => step.ToPath),
+            OperationType.Rename => RequiredStepPathsExist(completedSteps, "Rename", step => step.ToPath),
+            OperationType.Delete => DeleteUndoStateIsFeasible(completedSteps),
+            OperationType.Replace => ReplaceUndoStateIsFeasible(completedSteps),
+            OperationType.FolderMerge => true,
+            _ => false
+        };
+    }
+
+    private static bool RequiredStepPathsExist(
+        IReadOnlyList<TransactionStepRecord> completedSteps,
+        string stepType,
+        Func<TransactionStepRecord, string?> pathSelector)
+    {
+        TransactionStepRecord[] matchingSteps = completedSteps
+            .Where(step => string.Equals(step.StepType, stepType, StringComparison.Ordinal))
+            .ToArray();
+        return matchingSteps.Length > 0 &&
+            matchingSteps.All(step => PathExists(pathSelector(step)));
+    }
+
+    private static bool DeleteUndoStateIsFeasible(IReadOnlyList<TransactionStepRecord> completedSteps)
+    {
+        TransactionStepRecord[] deleteSteps = completedSteps
+            .Where(step => string.Equals(step.StepType, "MoveToPayload", StringComparison.Ordinal))
+            .ToArray();
+        return deleteSteps.Length > 0 &&
+            deleteSteps.All(step =>
+                PathExists(step.PayloadPath) &&
+                !PathExists(step.FromPath));
+    }
+
+    private static bool ReplaceUndoStateIsFeasible(IReadOnlyList<TransactionStepRecord> completedSteps)
+    {
+        TransactionStepRecord? replaceStep = completedSteps.FirstOrDefault(step => string.Equals(step.StepType, "Replace", StringComparison.Ordinal));
+        TransactionStepRecord? preserveStep = completedSteps.FirstOrDefault(step => string.Equals(step.StepType, "PreserveDestination", StringComparison.Ordinal));
+        return replaceStep is not null &&
+            preserveStep is not null &&
+            PathExists(replaceStep.ToPath) &&
+            PathExists(preserveStep.PayloadPath);
+    }
+
+    private static bool PathExists(string? path)
+    {
+        return !string.IsNullOrWhiteSpace(path) &&
+            (File.Exists(path) || Directory.Exists(path));
     }
 
     private static UndoPromptText? BuildSinglePathUndoPrompt(

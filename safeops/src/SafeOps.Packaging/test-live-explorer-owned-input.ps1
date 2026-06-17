@@ -3707,11 +3707,11 @@ try {
     Start-Sleep -Milliseconds 750
 
     $multiGeneratedBefore = @{}
-    foreach ($existingGeneratedCopy in Get-ChildItem -LiteralPath $multiGeneratedCopyDestinationRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue) {
+    foreach ($existingGeneratedCopy in Get-ChildItem -LiteralPath $multiGeneratedCopySourceRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue) {
         $multiGeneratedBefore[$existingGeneratedCopy.FullName] = $true
     }
 
-    Focus-ExplorerFolder -Folder $multiGeneratedCopyDestinationRoot | Out-Null
+    Focus-ExplorerFolder -Folder $multiGeneratedCopySourceRoot | Out-Null
     [SafeOpsOwnedInputNative]::SendCtrlV()
     Assert-NoAutomaticSafeOpsWindow -Context "Explorer multi-file Ctrl+V generated copy-name copy"
     Assert-NoNativeExplorerInterruptedAction -Context "Explorer multi-file Ctrl+V generated copy-name copy"
@@ -3721,7 +3721,7 @@ try {
     while ((Get-Date) -lt $deadline -and $multiGeneratedCreated.Count -lt 2) {
         Assert-NoNativeExplorerInterruptedAction -Context "Explorer multi-file Ctrl+V generated copy-name copy"
         $multiGeneratedCreated = @(
-            Get-ChildItem -LiteralPath $multiGeneratedCopyDestinationRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue |
+            Get-ChildItem -LiteralPath $multiGeneratedCopySourceRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue |
                 Where-Object { -not $multiGeneratedBefore.ContainsKey($_.FullName) } |
                 Select-Object -ExpandProperty FullName
         )
@@ -3733,21 +3733,21 @@ try {
 
     if ($multiGeneratedCreated.Count -ne 2) {
         $presentGeneratedCopies = @(
-            Get-ChildItem -LiteralPath $multiGeneratedCopyDestinationRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue |
+            Get-ChildItem -LiteralPath $multiGeneratedCopySourceRoot -Filter "multi-generated*.txt" -File -ErrorAction SilentlyContinue |
                 Select-Object -ExpandProperty FullName
         )
-        throw "Safe File Undo-owned Explorer multi generated copy-name paste did not create exactly 2 new copied files. Created: $($multiGeneratedCreated -join '; ') Present: $($presentGeneratedCopies -join '; ')"
+        throw "Safe File Undo-owned Explorer same-folder multi generated copy-name paste did not create exactly 2 new copied files. Created: $($multiGeneratedCreated -join '; ') Present: $($presentGeneratedCopies -join '; ')"
     }
 
     Assert-CtrlZApproveProofMultiCopy `
         -Context "real Explorer multi-file Ctrl+C/Ctrl+V generated copy-name copy" `
-        -FocusFolder $multiGeneratedCopyDestinationRoot `
+        -FocusFolder $multiGeneratedCopySourceRoot `
         -ExpectedCopiedPaths $multiGeneratedCreated `
-        -ExpectedPreservedPaths @($multiGeneratedCopySourceA, $multiGeneratedCopySourceB, $multiGeneratedCopyExistingA, $multiGeneratedCopyExistingB) `
+        -ExpectedPreservedPaths @($multiGeneratedCopySourceA, $multiGeneratedCopySourceB) `
         -ExpectedTitle "Undo copy?" `
         -ExpectedAction "Remove copied items" `
         -ExpectedItem "2 files" `
-        -ForbiddenFullPath $multiGeneratedCopyDestinationRoot `
+        -ForbiddenFullPath $multiGeneratedCopySourceRoot `
         -ScreenshotName "ctrl-z-dialog-copy-generated-name-multi-approve.png"
 
     Write-LiveLog "Proving Explorer Ctrl+Shift+N create ownership."

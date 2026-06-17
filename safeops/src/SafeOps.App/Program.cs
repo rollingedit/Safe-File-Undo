@@ -88,6 +88,12 @@ if (args is ["--self-test-single-instance"])
     return;
 }
 
+if (args is ["--self-test-true-cross-root-observed-undo"])
+{
+    Environment.ExitCode = RunTrueCrossRootObservedUndoSelfTest(Console.Out, Console.Error);
+    return;
+}
+
 if (args is ["--self-test-owned-explorer-operation"])
 {
     Environment.ExitCode = RunOwnedExplorerOperationSelfTest(Console.Out, Console.Error);
@@ -2698,6 +2704,20 @@ static void RotateTraceIfNeeded(string tracePath, long maxBytes)
     }
 }
 
+static void TryDeleteDirectory(string path)
+{
+    try
+    {
+        if (Directory.Exists(path))
+        {
+            Directory.Delete(path, recursive: true);
+        }
+    }
+    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+    {
+    }
+}
+
 static void EnsureCurrentItemMatchesRecordedSnapshot(TransactionItemRecord item)
 {
     if (string.IsNullOrWhiteSpace(item.CurrentPath))
@@ -3136,6 +3156,94 @@ static int RunSingleInstanceSelfTest(TextWriter output, TextWriter error)
 
     output.WriteLine("Safe File Undo single-instance broker self-test passed.");
     return 0;
+}
+
+static int RunTrueCrossRootObservedUndoSelfTest(TextWriter output, TextWriter error)
+{
+    string root = Path.Combine(Path.GetTempPath(), "SafeOps.TrueCrossRootObservedUndo", Guid.NewGuid().ToString("N"));
+    string candidateRoot = Path.Combine(Environment.CurrentDirectory, "artifacts", "TrueCrossRootProof", Guid.NewGuid().ToString("N"));
+    string? rootDrive = Path.GetPathRoot(Path.GetFullPath(root));
+    string? candidateDrive = Path.GetPathRoot(Path.GetFullPath(candidateRoot));
+    if (string.IsNullOrWhiteSpace(rootDrive) ||
+        string.IsNullOrWhiteSpace(candidateDrive) ||
+        string.Equals(rootDrive, candidateDrive, StringComparison.OrdinalIgnoreCase))
+    {
+        output.WriteLine("Safe File Undo true cross-root observed undo self-test skipped: no different writable current drive.");
+        return 0;
+    }
+
+    try
+    {
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(candidateRoot);
+        string original = Path.Combine(root, "Original", "moved-folder");
+        string current = Path.Combine(candidateRoot, "moved-folder");
+        Directory.CreateDirectory(Path.Combine(original, "nested"));
+        File.WriteAllText(Path.Combine(original, "payload.txt"), "true cross-root observed move");
+        File.WriteAllText(Path.Combine(original, "nested", "payload.bin"), "nested true cross-root observed move");
+        CopyDirectoryForBatchUndo(original, current);
+        Directory.Delete(original, recursive: true);
+
+        (SqliteTransactionRepository transactions, SqliteTransactionStepRepository steps, _, SqliteTransactionItemRepository items) = CreateRepositories(root);
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        Guid transactionId = Guid.NewGuid();
+        transactions.Upsert(new TransactionRecord(
+            transactionId,
+            now,
+            now,
+            OperationType.Move,
+            TransactionStatus.Completed,
+            UndoStatus.Available,
+            """{"text":"Move true cross-root observed folder"}"""));
+        steps.Add(new TransactionStepRecord(Guid.NewGuid(), transactionId, 1, "Move", "Completed", original, current, null));
+        items.Add(new TransactionItemRecord(
+            Guid.NewGuid(),
+            transactionId,
+            "Directory",
+            original,
+            current,
+            original,
+            current,
+            null,
+            true,
+            false,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+            "Completed",
+            null));
+
+        TransactionRecord undone = RunUndo(root, transactionId);
+        if (undone.Status != TransactionStatus.Undone ||
+            !Directory.Exists(original) ||
+            Directory.Exists(current) ||
+            !File.Exists(Path.Combine(original, "payload.txt")) ||
+            !File.Exists(Path.Combine(original, "nested", "payload.bin")))
+        {
+            error.WriteLine("Safe File Undo true cross-root observed undo self-test failed filesystem postcondition.");
+            return 1;
+        }
+
+        output.WriteLine($"Safe File Undo true cross-root observed undo self-test passed: {rootDrive} -> {candidateDrive}");
+        return 0;
+    }
+    catch (Exception ex)
+    {
+        error.WriteLine($"Safe File Undo true cross-root observed undo self-test failed: {ex.GetType().Name}: {ex.Message}");
+        return 1;
+    }
+    finally
+    {
+        TryDeleteDirectory(root);
+        TryDeleteDirectory(candidateRoot);
+    }
 }
 
 static string GetSingleInstanceMutexName(string? suffix = null)

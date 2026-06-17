@@ -735,7 +735,7 @@ internal sealed record SetupOptions(
             arguments.Add("-NoStartup");
         }
 
-        if (Quiet || NoLaunch)
+        if (NoLaunch)
         {
             arguments.Add("-NoLaunch");
         }
@@ -787,6 +787,11 @@ internal sealed record SetupOptions(
                 noLaunch,
                 registerSparsePackage);
 
+        var quietInstallArguments = new List<string>();
+        Options(quiet: true).AppendInstallArguments(quietInstallArguments);
+        var explicitNoLaunchArguments = new List<string>();
+        Options(noLaunch: true).AppendInstallArguments(explicitNoLaunchArguments);
+
         return Options().ShouldShowMaintenanceChoice &&
             !Options(quiet: true).ShouldShowMaintenanceChoice &&
             !Options(installRoot: @"C:\Temp\Safe File Undo").ShouldShowMaintenanceChoice &&
@@ -795,7 +800,9 @@ internal sealed record SetupOptions(
             !Options(startMenuProgramsRoot: @"C:\Temp\StartMenu").ShouldShowMaintenanceChoice &&
             !Options(noStartup: true).ShouldShowMaintenanceChoice &&
             !Options(noLaunch: true).ShouldShowMaintenanceChoice &&
-            !Options(registerSparsePackage: true).ShouldShowMaintenanceChoice;
+            !Options(registerSparsePackage: true).ShouldShowMaintenanceChoice &&
+            !quietInstallArguments.Contains("-NoLaunch", StringComparer.Ordinal) &&
+            explicitNoLaunchArguments.Contains("-NoLaunch", StringComparer.Ordinal);
     }
 
     private static void AppendPair(List<string> arguments, string name, string? value)

@@ -2538,7 +2538,7 @@ static void MovePathForBatchUndo(string source, string destination)
     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
     if (Directory.Exists(source))
     {
-        Directory.Move(source, destination);
+        MoveDirectoryForBatchUndo(source, destination);
         return;
     }
 
@@ -2548,6 +2548,36 @@ static void MovePathForBatchUndo(string source, string destination)
     }
 
     File.Move(source, destination);
+}
+
+static void MoveDirectoryForBatchUndo(string source, string destination)
+{
+    if (string.Equals(
+        Path.GetPathRoot(Path.GetFullPath(source)),
+        Path.GetPathRoot(Path.GetFullPath(destination)),
+        StringComparison.OrdinalIgnoreCase))
+    {
+        Directory.Move(source, destination);
+        return;
+    }
+
+    CopyDirectoryForBatchUndo(source, destination);
+    Directory.Delete(source, recursive: true);
+}
+
+static void CopyDirectoryForBatchUndo(string source, string destination)
+{
+    Directory.CreateDirectory(destination);
+
+    foreach (string file in Directory.EnumerateFiles(source))
+    {
+        File.Copy(file, Path.Combine(destination, Path.GetFileName(file)), overwrite: false);
+    }
+
+    foreach (string directory in Directory.EnumerateDirectories(source))
+    {
+        CopyDirectoryForBatchUndo(directory, Path.Combine(destination, Path.GetFileName(directory)));
+    }
 }
 
 static void DeletePathForBatchUndo(string path)

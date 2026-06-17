@@ -328,6 +328,47 @@ public partial class App : System.Windows.Application
             }
             TraceSelfTest("copy-phase move undo passed");
 
+            if (OperatingSystem.IsWindows())
+            {
+                string? driveLetter = FindFreeDriveLetter();
+                if (driveLetter is null)
+                {
+                    Shutdown(1);
+                    return Task.CompletedTask;
+                }
+
+                string crossRootSource = Path.Combine(root, "CrossRootSource", "folder");
+                string crossRootBacking = Path.Combine(root, "CrossRootBacking");
+                Directory.CreateDirectory(crossRootSource);
+                Directory.CreateDirectory(crossRootBacking);
+                File.WriteAllText(Path.Combine(crossRootSource, "payload.txt"), "cross-root folder move undo");
+                RunSubst($"{driveLetter}:", crossRootBacking);
+                try
+                {
+                    string crossRootCurrent = Path.Combine($@"{driveLetter}:\", "folder");
+                    Directory.CreateDirectory(crossRootCurrent);
+                    File.Copy(Path.Combine(crossRootSource, "payload.txt"), Path.Combine(crossRootCurrent, "payload.txt"));
+                    Directory.Delete(crossRootSource, recursive: true);
+                    Guid crossRootMoveTransactionId = setupWorkspace.RecordObservedMoveBatch([
+                        new ObservedPathPair(crossRootSource, crossRootCurrent)
+                    ]);
+                    BrokerResult crossRootMoveUndoResult = setupWorkspace.RunBroker(["--undo", crossRootMoveTransactionId.ToString("D")]);
+                    if (crossRootMoveUndoResult.ExitCode != 0 ||
+                        !Directory.Exists(crossRootSource) ||
+                        Directory.Exists(crossRootCurrent) ||
+                        !File.Exists(Path.Combine(crossRootSource, "payload.txt")))
+                    {
+                        Shutdown(1);
+                        return Task.CompletedTask;
+                    }
+                }
+                finally
+                {
+                    RunSubst($"{driveLetter}:", "/D");
+                }
+            }
+            TraceSelfTest("cross-root move undo passed");
+
             string renameBatchRoot = Path.Combine(root, "RenameBatch");
             Directory.CreateDirectory(renameBatchRoot);
             string renameOriginalA = Path.Combine(renameBatchRoot, "rename-a.txt");
@@ -793,5 +834,36 @@ public partial class App : System.Windows.Application
         }
 
         throw new InvalidOperationException("Safe File Undo broker output did not include a transaction id.");
+    }
+
+    private static string? FindFreeDriveLetter()
+    {
+        for (char letter = 'Z'; letter >= 'P'; letter--)
+        {
+            if (!Directory.Exists($@"{letter}:\"))
+            {
+                return letter.ToString();
+            }
+        }
+
+        return null;
+    }
+
+    private static void RunSubst(string drive, string target)
+    {
+        using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = "subst.exe",
+            Arguments = string.Equals(target, "/D", StringComparison.OrdinalIgnoreCase)
+                ? $"{drive} /D"
+                : $"{drive} \"{target}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        }) ?? throw new InvalidOperationException("Could not start subst.exe.");
+        process.WaitForExit();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"subst failed with exit code {process.ExitCode}.");
+        }
     }
 }

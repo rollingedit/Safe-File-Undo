@@ -549,6 +549,17 @@ public partial class App : System.Windows.Application
             }
             TraceSelfTest("generated copy name matching passed");
 
+            string publicDocumentsProbe = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonDocuments),
+                "SafeOpsInternalPathFilterProbe");
+            if (!ExplorerNativeOperationWatcher.IsIgnoredNoisePathForSelfTest(Path.Combine(publicDocumentsProbe, ".safe-file-undo", "Payloads", "C", "payload.txt")) ||
+                ExplorerNativeOperationWatcher.IsIgnoredNoisePathForSelfTest(Path.Combine(publicDocumentsProbe, "user-file.txt")))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+            TraceSelfTest("internal path filter passed");
+
             using (SafeOpsWorkspace duplicateCopyWorkspace = SafeOpsWorkspace.Open(Path.Combine(root, "DuplicateCopyBatch")))
             {
                 string duplicateRoot = Path.Combine(root, "DuplicateCopyBatchData");

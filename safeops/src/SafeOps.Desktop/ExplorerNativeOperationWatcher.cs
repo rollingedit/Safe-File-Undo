@@ -19,6 +19,7 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
     private static readonly TimeSpan OverwriteSnapshotScanBudget = TimeSpan.FromMilliseconds(75);
     private const int MaxOverwriteSnapshotPaths = 1;
     private const int MaxOverwriteSnapshotCandidates = 32;
+    private const int MaxTraceMessageLength = 4096;
     private const int WmClipboardUpdate = 0x031D;
     private static readonly TimeSpan PendingClipboardBatchDelay = TimeSpan.FromMilliseconds(650);
     private static readonly TimeSpan PendingRenameBatchDelay = TimeSpan.FromMilliseconds(450);
@@ -941,6 +942,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
         return ShouldFlushPendingClipboardBatch(force, idleTime);
     }
 
+    internal static bool IsIgnoredNoisePathForSelfTest(string path)
+    {
+        return IsIgnoredNoisePath(path);
+    }
+
     private static bool ShouldFlushPendingClipboardBatch(bool force, TimeSpan idleTime)
     {
         return force || idleTime >= PendingClipboardBatchDelay;
@@ -1770,6 +1776,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
             }
         }
 
+        if (HasPathComponent(fullPath, ".safe-file-undo"))
+        {
+            return true;
+        }
+
         string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
         string programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
         string programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
@@ -1812,6 +1823,13 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         return fullPath.Equals(normalizedRoot, StringComparison.OrdinalIgnoreCase) ||
             fullPath.StartsWith(normalizedRoot + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static bool HasPathComponent(string fullPath, string component)
+    {
+        return fullPath
+            .Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries)
+            .Any(part => string.Equals(part, component, StringComparison.OrdinalIgnoreCase));
     }
 
     private static bool IsSameOrParent(string parent, string child)
@@ -1949,6 +1967,11 @@ public sealed class ExplorerNativeOperationWatcher : IDisposable
 
         try
         {
+            if (message.Length > MaxTraceMessageLength)
+            {
+                message = message[..MaxTraceMessageLength] + "...<truncated>";
+            }
+
             File.AppendAllText(tracePath, $"{DateTimeOffset.Now:O} {message}{Environment.NewLine}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)

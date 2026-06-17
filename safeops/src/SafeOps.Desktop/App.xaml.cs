@@ -233,6 +233,24 @@ public partial class App : System.Windows.Application
                 return Task.CompletedTask;
             }
 
+            var shortDrivePathPreview = new OwnedUndoPreview(
+                Guid.NewGuid(),
+                "Move",
+                "Move",
+                "Move a folder back.",
+                "Undo move?",
+                "Move back",
+                "cross-volume-folder",
+                @"V:\SafeOpsCrossVolume\cross-volume-folder",
+                Path.Combine(root, "CrossVolumeFolderSource", "cross-volume-folder"),
+                "1. Move",
+                [new AffectedItemPreview("cross-volume-folder", @"V:\SafeOpsCrossVolume", "Folder")]);
+            if (!CtrlZUndoDialog.SelfTestCompactContract(shortDrivePathPreview))
+            {
+                Shutdown(1);
+                return Task.CompletedTask;
+            }
+
             if (!CtrlZUndoDialog.SelfTestMultiItemContract())
             {
                 Shutdown(1);

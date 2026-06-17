@@ -324,14 +324,9 @@ public partial class CtrlZUndoDialog : Window
 
     private static bool ShouldShortenPath(string? value)
     {
-        if (string.IsNullOrWhiteSpace(value) ||
-            !Path.IsPathFullyQualified(value))
-        {
-            return false;
-        }
-
-        char[] separators = ['\\', '/'];
-        return value.Split(separators, StringSplitOptions.RemoveEmptyEntries).Length > 4;
+        return !string.IsNullOrWhiteSpace(value) &&
+            Path.IsPathFullyQualified(value) &&
+            value.IndexOfAny(['\\', '/']) >= 0;
     }
 
     private static string ShortenPath(string value)
@@ -343,13 +338,13 @@ public partial class CtrlZUndoDialog : Window
 
         char[] separators = ['\\', '/'];
         string[] parts = value.Split(separators, StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length <= 4)
+        if (parts.Length <= 1)
         {
             return value;
         }
 
         string separator = value.Contains('\\', StringComparison.Ordinal) ? "\\" : "/";
-        return "..." + separator + string.Join(separator, parts.TakeLast(3));
+        return "..." + separator + string.Join(separator, parts.Skip(1).TakeLast(3));
     }
 
     private static void ConfigureOwnerAndPosition(Window dialog, IntPtr ownerWindow, Action<string>? trace)
